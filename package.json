@@ -1,0 +1,14 @@
+{
+  "name": "multi-agent-workspaces",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Two local-first multi-agent AI workspaces (Nexus + Astra) behind a single launcher.",
+  "scripts": {
+    "build": "node scripts/build-site.mjs",
+    "test": "npm --prefix apps/nexus run test && npm --prefix apps/nexus run test:phone",
+    "dev:launcher": "npm --prefix launcher run dev",
+    "dev:nexus": "npm --prefix apps/nexus run dev",
+    "dev:astra": "npm --prefix apps/astra run dev"
+  }
+}

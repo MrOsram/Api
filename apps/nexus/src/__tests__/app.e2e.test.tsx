@@ -1,0 +1,131 @@
+// @vitest-environment jsdom
+// End-to-end smoke test against a MOCKED provider (this is not a real API connection).
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { act } from "react";
+import App from "../App";
+import { getState, patchSettings, setSecret } from "../state/store";
+import { addProvider, createAgent, createConversation, saveGraph, graphOf, startRun, exportData, importData, createFromTemplate } from "../state/actions";
+import { sendMessage } from "../state/chat";
+import { PRESETS } from "../core/providers/catalog";
+
+(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+(globalThis as any).ResizeObserver = class { observe() {} disconnect() {} unobserve() {} };
+Element.prototype.scrollTo = () => {};
+
+const sse = (lines: object[]) => {
+  const enc = new TextEncoder();
+  return new Response(new ReadableStream({ start(c) { lines.forEach((l) => c.enqueue(enc.encode(`data: ${JSON.stringify(l)}\n\n`))); c.close(); } }), { status: 200 });
+};
+const requests: { url: string; body: any }[] = [];
+let root: Root, el: HTMLElement;
+const tick = (ms = 30) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+const waitFor = async (fn: () => boolean, tries = 60) => { for (let i = 0; i < tries && !fn(); i++) await tick(20); expect(fn()).toBe(true); };
+
+beforeAll(async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+    const body = init?.body ? JSON.parse(init.body as string) : null;
+    requests.push({ url, body });
+    if (url.endsWith("/responses")) {
+      const sys = String(body.instructions ?? "");
+      const text = sys.includes("handoff") ? `Agent says hi.\n<handoff>{"summary":"done","decisions":["d1"],"verdict":"approve"}</handoff>` : "Hello from gpt-6.3-astra";
+      if (!body.stream) return new Response(JSON.stringify({ model: body.model, status: "completed", output: [{ type: "message", content: [{ type: "output_text", text }] }], usage: { input_tokens: 30, output_tokens: 10 } }), { status: 200 });
+      return sse([{ type: "response.output_text.delta", delta: text }, { type: "response.completed", response: { model: body.model, usage: { input_tokens: 12, output_tokens: 6 } } }]);
+    }
+    return new Response("{}", { status: 404 });
+  }));
+  el = document.createElement("div"); el.style.height = "800px"; document.body.appendChild(el);
+  root = createRoot(el);
+  await act(async () => { root.render(createElement(App)); });
+  await waitFor(() => getState().ready);
+});
+afterAll(() => act(() => root.unmount()));
+
+describe("app smoke + mocked end-to-end", () => {
+  it("renders every view without crashing (empty workspace)", async () => {
+    for (const v of ["chat", "agents", "graph", "skills", "repo", "research", "media", "providers", "usage", "settings"]) {
+      await act(async () => patchSettings({ view: v }));
+      await tick();
+      expect(el.textContent!.length).toBeGreaterThan(20);
+    }
+  });
+
+  let providerId = "", modelKey = "";
+  it("adds a provider, stores the key in memory only, and chats with gpt-6.3-astra (Responses API)", async () => {
+    providerId = addProvider("openai", {}, "sk-test-123");
+    modelKey = `${providerId}::gpt-6.3-astra`;
+    expect(getState().models[modelKey]).toBeTruthy();
+    expect(getState().secrets["provider:" + providerId]).toBe("sk-test-123");
+    expect(JSON.stringify(exportData())).not.toContain("sk-test-123");
+    const cid = createConversation(undefined, { modelKey, mode: "think" });
+    await act(async () => { await sendMessage(cid, { text: "Say hello" }); });
+    const msgs = getState().conversations[cid].messages;
+    expect(msgs).toHaveLength(2);
+    expect(msgs[1].content).toBe("Hello from gpt-6.3-astra");
+    expect(msgs[1].usage).toMatchObject({ input: 12, output: 6, estimated: false });
+    expect(msgs[1].cost).toBeCloseTo((12 * 8 + 6 * 40) / 1e6, 8);
+    const req = requests.find((r) => r.url === "https://api.openai.com/v1/responses")!;
+    expect(req.body.model).toBe("gpt-6.3-astra");
+    expect(req.body.reasoning).toEqual({ effort: "high" }); // Think mode -> high effort
+    expect(Object.values(getState().usage)).toHaveLength(1);
+    await act(async () => patchSettings({ view: "chat", activeConversationId: cid }));
+    await tick();
+    expect(el.textContent).toContain("Hello from gpt-6.3-astra");
+  });
+
+  it("switches models per conversation and honours the chosen model", async () => {
+    const other = `${providerId}::gpt-6.1-terra`;
+    const cid = createConversation(undefined, { modelKey: other, mode: "ask" });
+    await act(async () => { await sendMessage(cid, { text: "again" }); });
+    expect(requests[requests.length - 1].body.model).toBe("gpt-6.1-terra");
+    expect(requests[requests.length - 1].body.reasoning).toBeUndefined();
+  });
+
+  it("runs a multi-agent graph with real orchestration (mocked model)", async () => {
+    const pid = getState().settings.activeProjectId;
+    const a = createAgent(pid, { name: "Planner", modelKey, tools: [] });
+    const b = createAgent(pid, { name: "Worker", modelKey, tools: [] });
+    const c = createAgent(pid, { name: "Reviewer", modelKey, tools: [] });
+    const g = graphOf(pid);
+    saveGraph({ ...g, nodes: { [a]: { x: 0, y: 0 }, [b]: { x: 200, y: 0 }, [c]: { x: 400, y: 0 } }, edges: [{ id: "1", from: a, to: b, type: "sequential" }, { id: "2", from: b, to: c, type: "review" }, { id: "3", from: c, to: b, type: "feedback" }] });
+    const runId = startRun(pid, "Build a thing");
+    await waitFor(() => getState().runs[runId]?.status !== "running", 200);
+    const run = getState().runs[runId];
+    expect(run.status).toBe("completed");
+    expect(Object.values(run.tasks).every((t) => t.status === "completed")).toBe(true);
+    expect(run.tasks[c].result?.verdict).toBe("approve");
+    expect(run.finalText).toContain("Agent says hi");
+    await act(async () => patchSettings({ view: "graph" }));
+    await tick(80);
+    expect(el.textContent).toContain("Planner");
+  });
+
+  it("handles 120 agents in the graph view", async () => {
+    const pid = getState().settings.activeProjectId;
+    const ids: string[] = [];
+    for (let i = 0; i < 120; i++) ids.push(createFromTemplate(pid, i % 18));
+    const g = graphOf(pid);
+    saveGraph({ ...g, nodes: { ...g.nodes, ...Object.fromEntries(ids.map((id, i) => [id, { x: (i % 12) * 220, y: Math.floor(i / 12) * 80 }])) } });
+    await act(async () => patchSettings({ view: "agents" }));
+    await tick(60);
+    await act(async () => patchSettings({ view: "graph" }));
+    await tick(60);
+    expect(Object.values(getState().agents).length).toBeGreaterThanOrEqual(123);
+  });
+
+  it("reports provider errors cleanly and exports/imports without secrets", async () => {
+    const bad = addProvider("custom", { baseUrl: "https://example.invalid/v1", name: "Broken" }, "k");
+    setSecret("provider:" + bad, "k");
+    const mk = `${bad}::foo`;
+    const { addCustomModel } = await import("../state/actions");
+    addCustomModel(bad, "foo");
+    const cid = createConversation(undefined, { modelKey: mk });
+    await act(async () => { await sendMessage(cid, { text: "hi" }); });
+    const m = getState().conversations[cid].messages[1];
+    expect(m.error).toBeTruthy();
+    const dump = exportData();
+    expect(importData(JSON.parse(JSON.stringify(dump)))).toBeGreaterThan(5);
+    expect(PRESETS.length).toBeGreaterThan(10);
+  });
+});

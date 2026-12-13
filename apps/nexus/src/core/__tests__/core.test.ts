@@ -1,0 +1,353 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { estimateTokens, costOf, planBudget } from "../tokens";
+import { buildContext, extractiveSummary, compactSummary, dedupeBlocks } from "../context";
+import { buildPlan, loopSegment, validateGraph, topoLayers } from "../graph";
+import { decide } from "../permissions";
+import { routeModel, classifyTask } from "../router";
+import { ApiError, authHeaders, chat, joinUrl, resolveEffort, validateEndpoint, wireId, withRetry } from "../providers/adapters";
+import { newConn, presetById, seedModels, mergeLive, PRESETS } from "../providers/catalog";
+import { decryptSecrets, encryptSecrets } from "../crypto";
+import { diffLines, unifiedDiff } from "../diff";
+import { getAll, putMany } from "../storage";
+import { parseToolCall, stripToolCalls } from "../tools";
+import { parseHandoff } from "../runtime";
+import { createIndexer } from "../indexer";
+import { acquire } from "../limiter";
+import { parseRepo } from "../github";
+import { defaultLimits, blankAgent, TEMPLATES } from "../templates";
+import type { Agent, Graph, ModelInfo } from "../types";
+
+const agent = (id: string): Agent => ({ ...blankAgent(), id, projectId: "p", createdAt: 0, name: id });
+const graph = (ids: string[], edges: [string, string, Graph["edges"][0]["type"]?][]): Graph => ({
+  projectId: "p", nodes: Object.fromEntries(ids.map((i, k) => [i, { x: k * 10, y: 0 }])), groups: [], maxLoops: 2, maxParallel: 3,
+  edges: edges.map(([from, to, type], i) => ({ id: "e" + i, from, to, type: type ?? "sequential" })),
+});
+const agents = (ids: string[]) => Object.fromEntries(ids.map((i) => [i, agent(i)]));
+
+describe("tokens & budget", () => {
+  it("estimates ASCII and non-ASCII text", () => {
+    expect(estimateTokens("")).toBe(0);
+    expect(estimateTokens("hello world")).toBeGreaterThan(1);
+    expect(estimateTokens("سلام دنیا")).toBeGreaterThan(estimateTokens("hi all"));
+  });
+  it("computes cost with cached tokens", () => {
+    const m = { priceIn: 8, priceOut: 40, priceCached: 0.4 };
+    expect(costOf(m, { input: 1_000_000, output: 0, cached: 1_000_000 })).toBeCloseTo(0.4);
+    expect(costOf(m, { input: 1_000_000, output: 1_000_000, cached: 0 })).toBeCloseTo(48);
+    expect(costOf(undefined, { input: 5, output: 5, cached: 0 })).toBe(0);
+  });
+  it("flags over-budget requests", () => {
+    expect(planBudget(500, 100, 1000, null).status).toBe("ok");
+    expect(planBudget(950, 100, 1000, null).status).toBe("over");
+    expect(planBudget(500, 100, 1000, 200).status).toBe("over");
+  });
+});
+
+describe("context manager", () => {
+  const long = Array.from({ length: 40 }, (_, i) => ({ role: (i % 2 ? "assistant" : "user") as "user" | "assistant", content: `message ${i} about topic${i} ` + "x".repeat(400) }));
+  it("keeps the latest turn, summarises older ones and stays under budget", () => {
+    const r = buildContext({ messages: long, budget: 1500, query: "tell me about topic3 and message 3 details" });
+    expect(r.messages[r.messages.length - 1].content).toBe(long[39].content);
+    expect(r.droppedCount).toBeGreaterThan(0);
+    expect(r.summaryText.length).toBeGreaterThan(0);
+    expect(r.tokens).toBeLessThan(3000);
+    expect(r.messages[0].content).toContain("Context memo");
+  });
+  it("removes duplicates", () => {
+    const dup = "this is a repeated long message that appears twice in history";
+    const r = buildContext({ messages: [{ role: "user", content: dup }, { role: "assistant", content: "ok" }, { role: "user", content: dup }, { role: "user", content: "final?" }], budget: 5000 });
+    expect(r.dedupedCount).toBe(1);
+    expect(dedupeBlocks(["a", "a", "b"])).toEqual(["a", "b"]);
+  });
+  it("summarises and compacts hierarchically", () => {
+    expect(extractiveSummary([{ role: "user", content: "Hello there. More" }])).toContain("User: Hello");
+    const big = Array.from({ length: 200 }, (_, i) => `User: line ${i} with words`).join("\n");
+    expect(estimateTokens(compactSummary(big, 200))).toBeLessThan(400);
+  });
+});
+
+describe("graph engine", () => {
+  it("detects cycles but allows feedback loops", () => {
+    const ids = ["a", "b", "c"];
+    const bad = validateGraph(graph(ids, [["a", "b"], ["b", "c"], ["c", "a"]]), agents(ids));
+    expect(bad.cycle).not.toBeNull();
+    expect(bad.errors.join()).toContain("Cycle");
+    const ok = validateGraph(graph(ids, [["a", "b"], ["b", "c"], ["c", "a", "feedback"]]), agents(ids));
+    expect(ok.errors).toHaveLength(0);
+  });
+  it("builds plans with parallel layers and supervisor synthesis", () => {
+    const g = graph(["pm", "w1", "w2", "qa"], [["pm", "w1", "supervisor"], ["pm", "w2", "supervisor"], ["pm", "qa", "review"]]);
+    const plan = buildPlan(g);
+    const synth = plan.find((t) => t.id === "pm#synth")!;
+    expect(synth.deps.sort()).toEqual(["pm", "w1", "w2"]);
+    expect(plan.find((t) => t.id === "qa")!.deps).toEqual(["pm#synth"]);
+    const layers = topoLayers(plan);
+    expect(layers[0]).toEqual(["pm"]);
+    expect(layers[1].sort()).toEqual(["w1", "w2"]);
+  });
+  it("computes the feedback re-run segment", () => {
+    const g = graph(["dev", "rev"], [["dev", "rev", "review"]]);
+    expect([...loopSegment(buildPlan(g), "dev", "rev")].sort()).toEqual(["dev", "rev"]);
+  });
+  it("warns about unconnected nodes", () => {
+    const v = validateGraph(graph(["a", "b", "c"], [["a", "b"]]), agents(["a", "b", "c"]));
+    expect(v.warnings.some((w) => w.includes("not connected"))).toBe(true);
+  });
+});
+
+describe("permissions", () => {
+  const cfg = { enabled: true, requireApproval: false, maxCallsPerRun: 5 };
+  const tool = { id: "t", sensitive: false, readOnly: true };
+  const a = { ...agent("a"), tools: ["t"] };
+  it("allows enabled read-only tools", () => expect(decide(a, tool, cfg).decision).toBe("allow"));
+  it("denies tools the agent lacks, restricted tools and writes for read-only agents", () => {
+    expect(decide({ ...a, tools: [] }, tool, cfg).decision).toBe("deny");
+    expect(decide({ ...a, permissions: { ...a.permissions, restricted: ["t"] } }, tool, cfg).decision).toBe("deny");
+    expect(decide({ ...a, permissions: { ...a.permissions, readOnly: true } }, { ...tool, readOnly: false }, cfg).decision).toBe("deny");
+    expect(decide(a, tool, { ...cfg, enabled: false }).decision).toBe("deny");
+  });
+  it("asks for sensitive tools or when approval is required", () => {
+    expect(decide(a, { ...tool, sensitive: true }, cfg).decision).toBe("ask");
+    expect(decide({ ...a, permissions: { ...a.permissions, approvalRequired: true } }, tool, cfg).decision).toBe("ask");
+    expect(decide(null, tool, { ...cfg, requireApproval: true }).decision).toBe("ask");
+  });
+});
+
+describe("router", () => {
+  const mk = (id: string, tier: 1 | 2 | 3 | 4, p: number, caps = {}): ModelInfo => ({ key: "p::" + id, providerId: "p", id, name: id, kind: "chat", tier, priceIn: p, priceOut: p * 5, caps, source: "seed" });
+  const pool = [mk("cheap", 1, 0.1), mk("mid", 2, 1), mk("code", 3, 3), mk("big", 4, 8, { imageInput: true })];
+  it("classifies tasks", () => {
+    expect(classifyTask("hi")).toBe("simple");
+    expect(classifyTask("summarize this article")).toBe("summarize");
+    expect(classifyTask("fix this typescript bug in my function")).toBe("code");
+    expect(classifyTask("analyze the trade-offs of these architectures")).toBe("complex");
+  });
+  it("routes by complexity and capability", () => {
+    expect(routeModel("hi", pool)?.model.id).toBe("cheap");
+    expect(routeModel("analyze the architecture trade-offs", pool)?.model.id).toBe("big");
+    expect(routeModel("describe", pool, { needs: { images: true } })?.model.id).toBe("big");
+    expect(routeModel("x", [])).toBeNull();
+  });
+});
+
+describe("provider catalog & adapters", () => {
+  it("registers all required providers", () => {
+    const ids = PRESETS.map((p) => p.id);
+    for (const id of ["openai", "anthropic", "gemini", "deepseek", "mistral", "xai", "qwen", "openrouter", "miarouter", "coarena", "coarena-anthropic", "openai-compat", "anthropic-compat", "custom"]) expect(ids).toContain(id);
+    expect(presetById("coarena")!.baseUrl).toBe("https://coarena.ai/api/v1");
+    expect(presetById("coarena-anthropic")!.baseUrl).toBe("https://coarena.ai/api");
+    expect(presetById("miarouter")!.baseUrl).toBe("https://miarouter.online/v1");
+    expect(presetById("coarena")!.policyNotice).toMatch(/stores/);
+  });
+  it("includes gpt-6.3-astra with verified capabilities", () => {
+    const m = seedModels("openai", "o").find((x) => x.id === "gpt-6.3-astra")!;
+    expect(m).toBeTruthy();
+    expect(m.contextWindow).toBe(1_050_000);
+    expect(m.maxOutput).toBe(128_000);
+    expect(m.priceIn).toBe(8);
+    expect(m.priceOut).toBe(40);
+    expect(m.efforts).toEqual(["low", "medium", "high", "xhigh", "max"]);
+  });
+  it("clamps reasoning effort to what the model supports", () => {
+    const m = seedModels("openai", "o").find((x) => x.id === "gpt-6.3-astra")!;
+    expect(resolveEffort(m, "default")).toBeUndefined();
+    expect(resolveEffort(m, "max")).toBe("max");
+    expect(resolveEffort(m, "none")).toBe("low"); // cannot disable: clamps to the lowest supported effort
+    const unknown: ModelInfo = { ...m, efforts: undefined, caps: {} };
+    expect(resolveEffort(unknown, "high")).toBeUndefined();
+    expect(resolveEffort({ ...unknown, caps: { reasoning: true } }, "max")).toBe("high");
+  });
+  it("validates endpoints and builds urls/headers", () => {
+    expect(validateEndpoint("https://api.x.ai/v1")).toBeNull();
+    expect(validateEndpoint("http://localhost:11434/v1")).toBeNull();
+    expect(validateEndpoint("http://evil.com")).not.toBeNull();
+    expect(validateEndpoint("https://user:pw@x.com")).not.toBeNull();
+    expect(validateEndpoint("javascript:alert(1)")).not.toBeNull();
+    expect(joinUrl("https://a.com/v1/", "/chat/completions")).toBe("https://a.com/v1/chat/completions");
+    const c = newConn("anthropic", "x");
+    expect(authHeaders(c, "k")["x-api-key"]).toBe("k");
+    expect(authHeaders(newConn("openai", "y"), "k").Authorization).toBe("Bearer k");
+    expect(wireId(newConn("coarena", "z"), "gpt-6.3-astra")).toBe("gpt-6-3-astra");
+  });
+  it("applies documented gpt-6.3-astra capabilities (not prices) to gateways such as MiaRouter/Coarena", () => {
+    const merged = mergeLive("mia", seedModels("miarouter", "mia"), [{ id: "gpt-6.3-astra" }]);
+    const m = merged.find((x) => x.id === "gpt-6.3-astra")!;
+    expect(m.efforts).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(m.contextWindow).toBe(1_050_000);
+    expect(m.priceIn).toBeUndefined();
+    expect(m.note).toMatch(/gateway may differ/);
+  });
+  it("merges live model lists without losing seed capabilities", () => {
+    const seed = seedModels("openai", "o");
+    const merged = mergeLive("o", seed, [{ id: "gpt-6.3-astra" }, { id: "brand-new-model", priceIn: 0.2 }, { id: "text-embedding-x" }]);
+    expect(merged.find((m) => m.id === "gpt-6.3-astra")!.contextWindow).toBe(1_050_000);
+    expect(merged.find((m) => m.id === "brand-new-model")!.tier).toBe(1);
+    expect(merged.find((m) => m.id === "text-embedding-x")!.kind).toBe("embedding");
+  });
+});
+
+function sse(lines: string[]) {
+  const enc = new TextEncoder();
+  return new Response(new ReadableStream({ start(c) { lines.forEach((l) => c.enqueue(enc.encode(l + "\n\n"))); c.close(); } }), { status: 200, headers: { "content-type": "text/event-stream" } });
+}
+describe("adapters with mocked network (not a real provider)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const openai = () => { const conn = newConn("openai", "o"); const model = seedModels("openai", "o").find((m) => m.id === "gpt-6.3-astra")!; return { conn, model }; };
+
+  it("sends a correct Responses API request for gpt-6.3-astra and parses the stream + usage", async () => {
+    let body: any, url = "", headers: any;
+    vi.stubGlobal("fetch", vi.fn(async (u: string, init: RequestInit) => {
+      url = u; body = JSON.parse(init.body as string); headers = init.headers;
+      return sse([
+        `data: ${JSON.stringify({ type: "response.output_text.delta", delta: "Hel" })}`, `data: ${JSON.stringify({ type: "response.output_text.delta", delta: "lo" })}`,
+        `data: ${JSON.stringify({ type: "response.completed", response: { model: "gpt-6.3-astra", status: "completed", usage: { input_tokens: 20, output_tokens: 5, input_tokens_details: { cached_tokens: 8 }, output_tokens_details: { reasoning_tokens: 3 } } } })}`,
+      ]);
+    }));
+    const { conn, model } = openai();
+    const deltas: string[] = [];
+    const r = await chat({ conn, apiKey: "sk-test", model, system: "sys", messages: [{ role: "user", content: "hi" }], reasoning: "max", temperature: 0.7, maxOutput: 500, onDelta: (d) => deltas.push(d) });
+    expect(url).toBe("https://api.openai.com/v1/responses");
+    expect(body.model).toBe("gpt-6.3-astra");
+    expect(body.reasoning).toEqual({ effort: "max" });
+    expect(body.temperature).toBeUndefined();
+    expect(body.store).toBe(false);
+    expect(body.stream).toBe(true);
+    expect(body.instructions).toBe("sys");
+    expect(body.max_output_tokens).toBe(500);
+    expect(headers.Authorization).toBe("Bearer sk-test");
+    expect(deltas.join("")).toBe("Hello");
+    expect(r.text).toBe("Hello");
+    expect(r.usage).toMatchObject({ input: 20, output: 5, cached: 8, reasoning: 3, estimated: false });
+  });
+
+  it("falls back from Responses to Chat Completions when the endpoint is missing", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (u: string) => {
+      calls.push(u);
+      return u.endsWith("/responses") ? new Response('{"error":{"message":"not found"}}', { status: 404 }) : new Response(JSON.stringify({ model: "m", choices: [{ message: { content: "ok" }, finish_reason: "stop" }], usage: { prompt_tokens: 3, completion_tokens: 1 } }), { status: 200 });
+    }));
+    const { conn, model } = openai();
+    const r = await chat({ conn: { ...conn, retries: 0 }, apiKey: "k", model, messages: [{ role: "user", content: "x" }] });
+    expect(calls).toHaveLength(2);
+    expect(r.text).toBe("ok");
+    expect(r.protocolUsed).toBe("openai-chat");
+  });
+
+  it("builds Anthropic requests (thinking budget, cache control) and parses SSE", async () => {
+    let body: any;
+    vi.stubGlobal("fetch", vi.fn(async (_u: string, init: RequestInit) => {
+      body = JSON.parse(init.body as string);
+      return sse([`data: ${JSON.stringify({ type: "message_start", message: { model: "claude", usage: { input_tokens: 10, cache_read_input_tokens: 4 } } })}`, `data: ${JSON.stringify({ type: "content_block_delta", delta: { type: "text_delta", text: "yo" } })}`, `data: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 2 } })}`]);
+    }));
+    const conn = newConn("anthropic", "a");
+    const model: ModelInfo = { ...seedModels("anthropic", "a").find((m) => m.id === "claude-sonnet-4-5")! };
+    const r = await chat({ conn, apiKey: "k", model, system: "S", messages: [{ role: "user", content: "a" }, { role: "user", content: "b" }], reasoning: "medium", temperature: 0.3, cacheSystem: true, onDelta: () => {} });
+    expect(body.system[0].cache_control).toEqual({ type: "ephemeral" });
+    expect(body.thinking.budget_tokens).toBe(6000);
+    expect(body.max_tokens).toBeGreaterThan(6000);
+    expect(body.temperature).toBeUndefined();
+    expect(body.messages).toHaveLength(1); // consecutive user turns merged
+    expect(r.usage).toMatchObject({ input: 14, cached: 4, output: 2 });
+  });
+
+  it("converts dotted ids for Coarena and classifies errors", async () => {
+    let body: any;
+    vi.stubGlobal("fetch", vi.fn(async (_u: string, init: RequestInit) => { body = JSON.parse(init.body as string); return new Response('{"error":{"message":"model_api_terms_required"}}', { status: 403 }); }));
+    const conn = newConn("coarena", "c");
+    const model: ModelInfo = { key: "c::gpt-6.3-astra", providerId: "c", id: "gpt-6.3-astra", name: "x", kind: "chat", caps: {}, source: "custom" };
+    await expect(chat({ conn, apiKey: "k", model, messages: [{ role: "user", content: "x" }] })).rejects.toMatchObject({ kind: "auth", status: 403 });
+    expect(body.model).toBe("gpt-6-3-astra");
+  });
+
+  it("retries 429 with backoff but never retries timeouts", async () => {
+    vi.useFakeTimers();
+    let n = 0;
+    const p = withRetry(async () => { if (n++ < 2) throw new ApiError("rate_limit", "429", 429, 0.01); return "done"; }, 3);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await p).toBe("done");
+    let t = 0;
+    await expect(withRetry(async () => { t++; throw new ApiError("timeout", "t"); }, 3)).rejects.toThrow();
+    expect(t).toBe(1);
+    vi.useRealTimers();
+  });
+});
+
+describe("crypto vault", () => {
+  it("round-trips secrets and rejects wrong passphrases", async () => {
+    const blob = await encryptSecrets({ "provider:1": "sk-secret" }, "correct horse");
+    expect(JSON.stringify(blob)).not.toContain("sk-secret");
+    expect(await decryptSecrets(blob, "correct horse")).toEqual({ "provider:1": "sk-secret" });
+    await expect(decryptSecrets(blob, "nope")).rejects.toThrow("wrong_passphrase");
+  });
+});
+
+describe("storage layer", () => {
+  it("stores and lists documents by collection", async () => {
+    await putMany("t", [{ id: "1", value: { a: 1 } }, { id: "2", value: { a: 2 } }]);
+    await putMany("t", [], ["1"]);
+    expect(await getAll("t")).toEqual({ "2": { a: 2 } });
+  });
+});
+
+describe("diff", () => {
+  it("diffs lines and renders unified output", () => {
+    const d = diffLines("a\nb\nc", "a\nB\nc\nd");
+    expect(d.filter((l) => l.type === "add").map((l) => l.text)).toEqual(["B", "d"]);
+    expect(d.filter((l) => l.type === "del").map((l) => l.text)).toEqual(["b"]);
+    expect(unifiedDiff("x", "x", "f")).toBe("");
+    expect(unifiedDiff("a", "b", "f.ts")).toContain("+b");
+  });
+});
+
+describe("tool protocol", () => {
+  it("parses and strips tool calls", () => {
+    const t = 'Let me look. <tool_call>{"name":"web_search","arguments":{"query":"x"}}</tool_call>';
+    expect(parseToolCall(t)).toMatchObject({ name: "web_search", args: { query: "x" }, before: "Let me look." });
+    expect(stripToolCalls(t)).toBe("Let me look.");
+    expect(parseToolCall("<tool_call>{bad</tool_call>")).toBeNull();
+    expect(parseToolCall("plain")).toBeNull();
+  });
+  it("parses handoff blocks", () => {
+    const r = parseHandoff('Result text\n<handoff>{"summary":"s","verdict":"revise","nextActions":["a"]}</handoff>');
+    expect(r.clean).toBe("Result text");
+    expect(r.h).toMatchObject({ summary: "s", verdict: "revise" });
+    expect(parseHandoff("no block").h).toBeNull();
+  });
+});
+
+describe("repo index", () => {
+  it("indexes chunks and ranks relevant code first", () => {
+    const ix = createIndexer();
+    ix.add([
+      { path: "src/auth/login.ts", text: "export function loginUser(email: string) {\n  return verifyPassword(email);\n}" },
+      { path: "src/ui/Button.tsx", text: "export function Button() { return <button>Click</button>; }" },
+    ]);
+    const hits = ix.search("login user password", 3);
+    expect(hits[0].path).toBe("src/auth/login.ts");
+    ix.remove(["src/auth/login.ts"]);
+    expect(ix.stats().files).toBe(1);
+    expect(parseRepo("https://github.com/facebook/react")).toEqual({ owner: "facebook", name: "react" });
+    expect(parseRepo("a/b")).toEqual({ owner: "a", name: "b" });
+    expect(parseRepo("nonsense")).toBeNull();
+  });
+});
+
+describe("limiter & agents", () => {
+  it("limits concurrency per key", async () => {
+    const r1 = await acquire("k", 1);
+    let got = false;
+    const p = acquire("k", 1).then((r) => { got = true; r(); });
+    await Promise.resolve();
+    expect(got).toBe(false);
+    r1();
+    await p;
+    expect(got).toBe(true);
+  });
+  it("supports 100+ agents with independent settings", () => {
+    const many = Array.from({ length: 150 }, (_, i) => ({ ...blankAgent(), name: "A" + i, limits: { ...defaultLimits(), priority: i } }));
+    expect(new Set(many.map((m) => m.name)).size).toBe(150);
+    expect(TEMPLATES.length).toBeGreaterThanOrEqual(18);
+    expect(many[149].limits.priority).toBe(149);
+    expect(many[0].limits).not.toBe(many[1].limits);
+  });
+});
