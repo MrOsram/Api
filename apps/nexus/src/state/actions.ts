@@ -36,8 +36,31 @@ export function createConversation(projectId?: string, over: Partial<Conversatio
 }
 export const updateConversation = (id: string, p: Partial<Conversation>) => update("conversations", id, (o) => ({ ...o!, ...p }));
 export function deleteConversation(id: string) {
+  // capture first so the destructive action can be undone from a toast instead
+  // of being gated behind a blocking confirm() dialog
+  const snapshot = getState().conversations[id];
+  const wasActive = getState().settings.activeConversationId === id;
   remove("conversations", id);
-  if (getState().settings.activeConversationId === id) patchSettings({ activeConversationId: undefined });
+  if (wasActive) patchSettings({ activeConversationId: undefined });
+  if (snapshot) {
+    toast(`“${snapshot.title}” deleted`, "info");
+    lastUndo = () => {
+      setState((s) => ({ conversations: { ...s.conversations, [id]: snapshot } }));
+      if (wasActive) patchSettings({ activeConversationId: id });
+    };
+  }
+}
+
+/* A single-slot undo, wired to Ctrl/⌘+Z by the app shell. Only the most recent
+   destructive action is recoverable, which matches what a toast can offer. */
+let lastUndo: (() => void) | null = null;
+export function undoLast() {
+  const fn = lastUndo;
+  lastUndo = null;
+  if (!fn) return false;
+  fn();
+  toast("Restored", "ok");
+  return true;
 }
 
 // ---------- agents ----------

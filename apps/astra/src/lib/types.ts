@@ -119,6 +119,8 @@ export interface Message {
   providerId?: string;
   usage?: TokenUsage;
   error?: string;
+  /** the user text that produced a failed reply, so RETRY can resend it */
+  retryOf?: string;
   attachments?: Attachment[];
   /** structured execution timeline entries */
   trace?: TraceEvent[];

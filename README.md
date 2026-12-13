@@ -50,11 +50,30 @@ npm run build            # writes ./site
 npx serve site -l 4173
 ```
 
+## Using it
+
+Speed is part of the design, not an afterthought. Both apps share the same patterns:
+
+| | Nexus | Astra |
+|---|---|---|
+| Command palette | **Ctrl/⌘ K** or `/` or the search field | **Ctrl/⌘ K** or `?` |
+| New chat | **Ctrl ⇧ O** | **Ctrl/⌘ ↵** |
+| Toggle sidebar | **Ctrl B** | drawer on phones, rail on desktop |
+| Undo a delete | **Ctrl Z** (whole item, via toast) | **Ctrl Z** (graph edits) |
+| Failed reply | inline *Retry · Copy · Check providers* | inline *Retry · Diagnose · Copy* |
+
+**No blocking dialogs.** Deleting a conversation applies immediately and offers an
+**Undo** in the toast (and on Ctrl+Z), instead of stopping you with a `confirm()`.
+**Nothing fails silently.** Unknown slash commands, a bad `/model`, a missing key or
+a bad token count all report what went wrong and what to type instead.
+**You can see it saved.** Astra's ticker and Nexus's status show a `LOCAL → SAVED`
+pulse whenever IndexedDB is written.
+
 ## Test
 
 ```bash
-npm --prefix apps/nexus run test        # 42 unit + mocked end-to-end tests
-npm --prefix apps/nexus run test:phone  # 5 phone-layout tests (375 × 812), both apps
+npm --prefix apps/nexus run test        # 48 unit, mocked e2e and UX tests
+npm --prefix apps/nexus run test:phone  # 7 phone-layout + UX tests (375 × 812), both apps
 ```
 
 `test:phone` stages `apps/astra/src` inside the Nexus project for the duration of
@@ -63,8 +82,11 @@ proves that:
 
 * every Nexus view renders at 375 × 812, the phone top bar opens the drawer, the
   backdrop dismisses it, and a new chat docks the composer;
-* Astra exposes a six-tab bottom nav, each tab renders, and the mobile bar opens
-  and closes the context sheet.
+* Astra exposes a six-tab bottom nav in the right DOM order, each tab renders, and
+  the mobile bar opens and closes the context sheet;
+* **Ctrl+K opens a working command palette** that lists views, sessions, agents and
+  actions (also verified with a Persian/RTL query);
+* a toast renders with an **Undo** button that actually restores the deleted item.
 
 ## Mobile
 

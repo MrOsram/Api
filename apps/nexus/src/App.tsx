@@ -4,7 +4,7 @@ import { dirOf } from "./core/i18n";
 import { Sidebar } from "./ui/Sidebar";
 import { RightPanel } from "./ui/RightPanel";
 import { ApprovalHost, Toast, VaultGate } from "./ui/Overlays";
-import { Icon, IconBtn } from "./ui/kit";
+import { Icon, IconBtn, useT } from "./ui/kit";
 import { ChatView } from "./views/ChatView";
 import { ProvidersView } from "./views/ProvidersView";
 import { AgentsView } from "./views/AgentsView";
@@ -15,7 +15,8 @@ import { ResearchView } from "./views/ResearchView";
 import { MediaView } from "./views/MediaView";
 import { UsageView } from "./views/UsageView";
 import { SettingsView } from "./views/SettingsView";
-import { createConversation } from "./state/actions";
+import { createConversation, undoLast } from "./state/actions";
+import { CommandPalette, usePaletteHotkey, onPaletteRequest } from "./ui/CommandPalette";
 import { cn } from "./utils/cn";
 
 bindEngine();
@@ -52,9 +53,13 @@ function View({ id }: { id: string }): ReactNode {
 }
 
 export default function App() {
+  const t = useT();
   const ready = useStore((s) => s.ready);
   const st = useStore((s) => s.settings);
   const [drawer, setDrawer] = useState<null | "left" | "right">(null);
+  const [palette, setPalette] = useState(false);
+  usePaletteHotkey(() => setPalette(true));
+  useEffect(() => onPaletteRequest(() => setPalette(true)), []);
   const [vw, setVw] = useState(typeof window !== "undefined" ? window.innerWidth : 1280);
   const wide = vw >= 1100;
   const started = useRef(false);
@@ -70,8 +75,14 @@ export default function App() {
     window.addEventListener("resize", on);
     const key = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
+      const el = e.target as HTMLElement | null;
+      const typing = el?.tagName === "INPUT" || el?.tagName === "TEXTAREA" || el?.tagName === "SELECT" || Boolean(el?.isContentEditable);
       if (mod && e.key.toLowerCase() === "b") { e.preventDefault(); patchSettings({ leftOpen: !st.leftOpen }); }
       if (mod && e.shiftKey && e.key.toLowerCase() === "o") { e.preventDefault(); createConversation(); }
+      // graph edits have their own history; this only covers whole-item deletes
+      if (mod && !e.shiftKey && e.key.toLowerCase() === "z" && !typing && st.view !== "graph") { e.preventDefault(); undoLast(); }
+      if (mod && e.key.toLowerCase() === "e") { e.preventDefault(); patchSettings({ rightOpen: !st.rightOpen }); }
+      if (e.key === "?" && !typing && !mod) { e.preventDefault(); patchSettings({ view: "settings" }); }
     };
     window.addEventListener("keydown", key);
     return () => { window.removeEventListener("resize", on); window.removeEventListener("keydown", key); };
@@ -93,10 +104,17 @@ export default function App() {
         <div className="flex h-11 shrink-0 items-center gap-1 border-b border-line px-2 pt-[env(safe-area-inset-top)] md:hidden" style={{ height: "calc(2.75rem + env(safe-area-inset-top))" }}>
           <IconBtn n="menu" label="Open menu" onClick={() => setDrawer("left")} />
           <span className="flex-1 truncate text-center text-sm font-semibold">Nexus</span>
+          <IconBtn n="search" label="Search (Ctrl+K)" onClick={() => setPalette(true)} />
           <IconBtn n="layers" label="Context panel" onClick={() => setDrawer("right")} className={cn(st.view !== "chat" && "invisible")} />
         </div>
-        <div className="hidden h-10 shrink-0 items-center justify-between border-b border-line px-2 md:flex">
+        <div className="hidden h-11 shrink-0 items-center gap-2 border-b border-line px-3 md:flex">
           <IconBtn n="panelL" label="Toggle sidebar (Ctrl+B)" active={st.leftOpen} onClick={() => patchSettings({ leftOpen: !st.leftOpen })} />
+          <button onClick={() => setPalette(true)}
+            className="group flex h-7 w-full max-w-sm items-center gap-2 rounded-lg border border-line bg-panel2 px-2.5 text-xs text-muted transition hover:border-accent/40 hover:text-fg">
+            <Icon n="search" className="size-3.5" />
+            <span className="flex-1 truncate text-start">{t("Search or jump to…")}</span>
+            <kbd className="rounded border border-line bg-bg px-1 py-0.5 text-[10px] text-muted">Ctrl K</kbd>
+          </button>
           <IconBtn n="panelR" label="Toggle context panel" active={st.rightOpen} onClick={() => patchSettings({ rightOpen: !st.rightOpen })} className={cn(st.view !== "chat" && "invisible")} />
         </div>
         <div className="min-h-0 flex-1"><View id={st.view} /></div>
@@ -106,6 +124,7 @@ export default function App() {
       {drawer === "right" && (
         <div className="fixed inset-0 z-40"><div className="absolute inset-0 bg-black/50" onClick={() => setDrawer(null)} /><aside className="fade-up absolute inset-y-0 end-0 w-[88vw] max-w-sm border-s border-line shadow-2xl"><RightPanel /></aside></div>
       )}
+      <CommandPalette open={palette} onClose={() => setPalette(false)} />
       <ApprovalHost /><VaultGate /><Toast />
     </div>
   );

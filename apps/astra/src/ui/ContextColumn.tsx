@@ -5,6 +5,7 @@ import { TEMPLATES } from '../lib/agents';
 import { validateGraph } from '../lib/graph';
 import { tr } from '../lib/i18n';
 import { fmtTokens } from '../lib/tokens';
+import { notify } from './feedback';
 
 export default function ContextColumn({ onClose }: { onClose?: () => void } = {}) {
   const { s, set, newConversation, removeConversation, addFromTemplate } = useWorkspace();
@@ -84,7 +85,17 @@ export default function ContextColumn({ onClose }: { onClose?: () => void } = {}
                     <span className="block truncate text-[0.8rem]">{c.title}</span>
                     <span className="mlabel mt-0.5 block">{c.mode.toUpperCase()} · {c.messages.length} MSG · {fmtTokens(c.contextTokens)}</span>
                   </span>
-                  <span onClick={(e) => { e.stopPropagation(); removeConversation(c.id); }}
+                  <span onClick={(e) => {
+                    e.stopPropagation();
+                    const snapshot = s.conversations;
+                    const wasActive = s.ui.activeConversationId === c.id;
+                    removeConversation(c.id);
+                    notify(`Session “${c.title}” deleted`, 'info', () => set((p) => ({
+                      ...p,
+                      conversations: snapshot,
+                      ui: { ...p.ui, activeConversationId: wasActive ? c.id : p.ui.activeConversationId },
+                    })));
+                  }}
                     className="p-1 opacity-100 transition-opacity hover:text-signal lg:opacity-0 lg:group-hover:opacity-100" role="button" aria-label="Delete">
                     <Icon d={ICONS.trash} size={13} className="text-signal" />
                   </span>

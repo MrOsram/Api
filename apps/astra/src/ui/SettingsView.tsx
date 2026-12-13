@@ -181,6 +181,28 @@ export default function SettingsView() {
             </div>
           </Panel>
 
+          <Panel title="Keyboard" code="SET-KEY">
+            <p className="mb-2 text-[0.76rem] leading-snug text-inks">
+              Astra is usable entirely by keyboard. These work from anywhere except while typing in a field.
+            </p>
+            <ul className="divide-y divide-rule border-y border-rule">
+              {[
+                ['⌘K / Ctrl K', 'Command palette — jump anywhere'],
+                ['?', 'Open the palette from a search'],
+                ['⌘↵ / Ctrl ↵', 'New session'],
+                ['⌘Z / Ctrl Z', 'Undo the last graph edit'],
+                ['⇧⌘Z', 'Redo'],
+                ['⌘↵ in a list', 'Confirm the highlighted item'],
+                ['Esc', 'Close a sheet, modal or the palette'],
+              ].map(([k, v]) => (
+                <li key={k} className="flex items-baseline justify-between gap-3 py-1.5">
+                  <span className="mono shrink-0 border border-rule bg-panel2 px-1.5 py-0.5 text-[0.66rem]">{k}</span>
+                  <span className="text-end text-[0.74rem] text-inks">{v}</span>
+                </li>
+              ))}
+            </ul>
+          </Panel>
+
           <Panel title="Architecture" code="SET-ARCH" className="lg:col-span-2">
             <div className="grid grid-cols-1 gap-3 text-[0.78rem] leading-relaxed text-inks md:grid-cols-3">
               <div>

@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react";
 import { patchSettings, useStore } from "../state/store";
-import { createConversation, createProject, deleteConversation } from "../state/actions";
+import { createConversation, createProject, deleteConversation, undoLast } from "../state/actions";
+import { toast } from "../state/store";
 import { Icon, IconBtn, Input, useT } from "./kit";
+import { openPalette } from "./CommandPalette";
 import { cn } from "../utils/cn";
 
 const NAV = [
@@ -44,6 +46,13 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         )}
         <button onClick={() => { createConversation(); onNavigate?.(); }} className="mt-3 flex h-9 w-full items-center justify-center gap-2 rounded-xl bg-accent text-sm font-medium text-white shadow-sm transition hover:brightness-110 active:scale-[.99]"><Icon n="plus" />{t("New chat")}</button>
       </div>
+      <div className="px-2">
+        <button onClick={openPalette}
+          className="mb-1.5 flex h-8 w-full items-center gap-2 rounded-lg border border-line bg-panel2 px-2.5 text-start text-xs text-muted transition hover:border-accent/40 hover:text-fg">
+          <Icon n="search" className="size-3.5" /><span className="flex-1 truncate">{t("Search or jump to…")}</span>
+          <kbd className="hidden rounded border border-line bg-bg px-1 text-[10px] sm:block">Ctrl K</kbd>
+        </button>
+      </div>
       <nav aria-label="Main" className="space-y-0.5 px-2">
         {NAV.map(([id, icon, label]) => (
           <button key={id} onClick={() => go(id)} aria-current={view === id ? "page" : undefined} className={cn("dens flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition", view === id ? "bg-accent/12 font-medium text-accent" : "text-muted hover:bg-panel2 hover:text-fg")}>
@@ -61,10 +70,14 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
               {busy[c.id] ? <span className="size-2 shrink-0 animate-pulse rounded-full bg-accent" /> : <Icon n="chat" className="size-3.5 shrink-0 text-muted" />}
               <span className="truncate">{c.title}</span>
             </button>
-            <button aria-label="Delete conversation" onClick={() => confirm("Delete this conversation?") && deleteConversation(c.id)} className="me-1 hidden size-6 place-items-center rounded text-muted hover:bg-line hover:text-red-400 group-hover:grid"><Icon n="trash" className="size-3.5" /></button>
+            <button aria-label="Delete conversation" onClick={() => deleteConversation(c.id)} className="me-1 hidden size-6 place-items-center rounded text-muted hover:bg-line hover:text-red-400 group-hover:grid"><Icon n="trash" className="size-3.5" /></button>
           </div>
         ))}
       </div>
+      <button onClick={() => { if (!undoLast()) toast(t("Nothing to undo"), "info"); }}
+        className="mx-2 mb-2 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11px] text-muted transition hover:bg-panel2 hover:text-fg">
+        <Icon n="undo" className="size-3.5" />{t("Undo last delete")}<kbd className="ms-auto rounded border border-line px-1 text-[10px]">Ctrl Z</kbd>
+      </button>
     </div>
   );
 }

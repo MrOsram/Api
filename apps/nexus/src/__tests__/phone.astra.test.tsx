@@ -88,4 +88,54 @@ describe("Astra @ 375 × 812", () => {
 
     await act(async () => root.unmount());
   });
+
+  it("opens the command palette with Ctrl+K and offers views + sessions", async () => {
+    if (!hasMirror) return;
+    const AstraApp = (await import("../_astra/App")).default;
+
+    const el = document.createElement("div");
+    el.style.height = "812px";
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    await act(async () => { root.render(createElement(AstraApp)); });
+    for (let i = 0; i < 80 && !(el.textContent ?? "").includes("CHAT"); i++) await tick();
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
+    });
+    await tick(80);
+
+    const dialog = el.querySelector('[aria-label="Command palette"]');
+    expect(dialog).toBeTruthy();
+    const options = [...dialog!.querySelectorAll('[role="option"]')];
+    expect(options.length).toBeGreaterThan(4);
+    // groups are labelled: View entries come from the translated nav keys
+    expect(dialog!.textContent).toContain("Action");
+    expect(dialog!.textContent).toContain("View");
+
+    await act(async () => root.unmount());
+  });
+
+  it("renders a toast that carries an undo action", async () => {
+    if (!hasMirror) return;
+    const AstraApp = (await import("../_astra/App")).default;
+    const { notify } = await import("../_astra/ui/feedback");
+
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    await act(async () => { root.render(createElement(AstraApp)); });
+    await tick(60);
+
+    let undone = false;
+    await act(async () => { notify("Session deleted", "info", () => { undone = true; }); });
+    await tick(40);
+
+    const undoBtn = [...el.querySelectorAll("button")].find((b) => b.textContent?.trim().toLowerCase() === "undo");
+    expect(undoBtn).toBeTruthy();
+    await act(async () => { undoBtn!.click(); });
+    expect(undone).toBe(true);
+
+    await act(async () => root.unmount());
+  });
 });

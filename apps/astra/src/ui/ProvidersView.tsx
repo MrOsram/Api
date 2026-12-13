@@ -415,6 +415,14 @@ export default function ProvidersView() {
 
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         <div className="mx-auto max-w-5xl">
+          {tab === 'registry' && !selected && (
+            <Empty
+              title="No providers yet"
+              body="Add a provider to give Astra a model to call. The key stays in this tab unless you switch on the encrypted vault under Settings."
+              image={false}
+              action={<Btn variant="primary" onClick={() => setTab('custom')}><Icon d={ICONS.plus} size={13} />ADD A PROVIDER</Btn>}
+            />
+          )}
           {tab === 'registry' && selected && (
             <>
               <div className="mb-3 flex flex-wrap gap-1.5">
