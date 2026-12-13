@@ -558,3 +558,65 @@ html[dir="rtl"] .cta svg { transform: scaleX(-1); }
 @media (prefers-contrast: more) {
   :root { --muted: #c4c3d0; --faint: #a3a2b0; --line: #3a3a47; }
 }
+
+/* ---- decision help ------------------------------------------------------- */
+.bestfor {
+  margin: 0;
+  font-size: .82rem;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.card-astra .bestfor { color: #cfcbc0; }
+
+.compare {
+  display: grid;
+  gap: .5rem;
+  grid-template-columns: 1fr;
+  margin: 0 0 clamp(1rem, 3vw, 1.6rem);
+}
+.cmp {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: .15rem .6rem;
+  align-items: baseline;
+  padding: .7rem .85rem;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--panel) 55%, transparent);
+}
+.cmp-k {
+  font-size: .62rem;
+  letter-spacing: .13em;
+  text-transform: uppercase;
+  font-weight: 600;
+  color: var(--faint);
+}
+.cmp-v {
+  grid-column: 1;
+  font-size: .84rem;
+  line-height: 1.45;
+  color: #c8c7d2;
+  overflow-wrap: anywhere;
+}
+.cmp-tag {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  font-size: .66rem;
+  font-weight: 600;
+  letter-spacing: .04em;
+  padding: .22rem .5rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.cmp-nexus { color: var(--nx); border-color: rgba(110, 168, 254, .4); background: rgba(110, 168, 254, .1); }
+.cmp-astra { color: #e8825f; border-color: rgba(210, 69, 30, .4); background: rgba(210, 69, 30, .1); }
+
+@media (min-width: 820px) {
+  .compare { grid-template-columns: repeat(3, 1fr); }
+  .cmp { grid-template-columns: 1fr; }
+  .cmp-tag { grid-column: 1; grid-row: auto; justify-self: start; margin-top: .35rem; }
+}

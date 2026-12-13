@@ -231,20 +231,21 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     const conv = state.conversations.find((c) => c.id === convId) || convArg;
     const providerId = conv.providerId || state.providers.find((p) => p.enabled && p.keys.length)?.id;
     const provider = state.providers.find((p) => p.id === providerId);
+    const retryOf = [...history].reverse().find((m) => m.role === 'user')?.content ?? '';
     if (!provider) {
-      patchConversation(convId, (c) => ({ ...c, messages: [...c.messages, err('No provider selected. Add a key under Providers.', 'config')] }));
+      patchConversation(convId, (c) => ({ ...c, messages: [...c.messages, err('No provider selected. Add a key under Providers.', 'config', retryOf)] }));
       return;
     }
     const key = KeyVault.get(provider.id, provider.keys[0]?.id) || KeyVault.get(provider.id);
     if (!key) {
-      patchConversation(convId, (c) => ({ ...c, messages: [...c.messages, err('No API key in memory for this provider. Add one under Providers — keys stay session-only.', 'auth')] }));
+      patchConversation(convId, (c) => ({ ...c, messages: [...c.messages, err('No API key in memory for this provider. Add one under Providers — keys stay session-only.', 'auth', retryOf)] }));
       return;
     }
     const models = state.models.filter((m) => m.providerId === provider.id && !m.disabled);
     let modelId = conv.modelId || provider.defaultModel || models[0]?.id;
     const model = models.find((m) => m.id === modelId) || models[0];
     if (!model) {
-      patchConversation(convId, (c) => ({ ...c, messages: [...c.messages, err(`Provider ${provider.name} has no enabled model. Add one in Models or run “Sync models”.`, 'models')] }));
+      patchConversation(convId, (c) => ({ ...c, messages: [...c.messages, err(`Provider ${provider.name} has no enabled model. Add one in Models or run “Sync models”.`, 'models', retryOf)] }));
       return;
     }
     modelId = model.id;
@@ -332,7 +333,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         update((m) => ({ ...m, content: acc || '⏹ stopped', trace: [...(m.trace || []), { id: 'tx', at: Date.now(), kind: 'info', label: 'Cancelled by operator' }] }));
       } else {
         update((m) => ({
-          ...m, error: `${err.message}`,
+          ...m, error: `${err.message}`, retryOf,
           trace: [...(m.trace || []), { id: 'te', at: Date.now(), kind: 'error', label: `${err.kind.toUpperCase()} · ${err.message}`, detail: err.hint }],
           content: acc || '',
         }));
@@ -564,10 +565,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   return <WorkspaceCtx.Provider value={value}>{children}</WorkspaceCtx.Provider>;
 }
 
-function err(content: string, kind: string): Message {
+function err(content: string, kind: string, retryOf = ''): Message {
   return {
     id: `msg-${Date.now().toString(36)}-e`, role: 'assistant', content: '', createdAt: Date.now(),
-    error: content,
+    error: content, retryOf,
     trace: [{ id: 'terr', at: Date.now(), kind: 'error', label: `${kind}: ${content}` }],
   };
 }

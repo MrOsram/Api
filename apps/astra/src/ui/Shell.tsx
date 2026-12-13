@@ -4,6 +4,7 @@ import { cx, Icon, ICONS, Label, Chip } from './primitives';
 import { tr } from '../lib/i18n';
 import { KeyVault } from '../lib/storage';
 import { fmtTokens, fmtUsd } from '../lib/tokens';
+import type { PaletteAction } from './feedback';
 
 export const VIEWS: { id: ViewId; icon: string; key: string; short: string }[] = [
   { id: 'chat', icon: ICONS.chat, key: 'nav.chat', short: 'CHAT' },
@@ -109,7 +110,8 @@ export function Ticker() {
       {cell('MODE', (conv?.mode || 'ask').toUpperCase())}
       <div className="flex-1" />
       <div className="flex shrink-0 items-center gap-3 border-s border-rule px-3">
-        <span className="mlabel hidden sm:inline">LOCAL-FIRST · NO BACKEND</span>
+        <SaveState />
+        <span className="mlabel hidden xl:inline">LOCAL-FIRST · NO BACKEND</span>
         <span className="mono text-[0.72rem]">{clock.toTimeString().slice(0, 8)}</span>
       </div>
     </footer>
@@ -227,7 +229,8 @@ export function InstrumentStrip() {
 /* On a phone the rail and ticker are replaced by a slim top bar that opens the
    same tools as bottom sheets, plus a five-tab nav. Everything here is lg:hidden. */
 
-export function MobileBar({ onContext, onStrip, showContext, showStrip }: {
+export function MobileBar({ onMenu, onContext, onStrip, showContext, showStrip }: {
+  onMenu: () => void;
   onContext: () => void;
   onStrip: () => void;
   showContext: boolean;
@@ -241,8 +244,11 @@ export function MobileBar({ onContext, onStrip, showContext, showStrip }: {
 
   return (
     <header className="z-20 flex shrink-0 items-center gap-1 border-b border-rule bg-panel2 px-2 py-1.5 pt-[calc(0.375rem+env(safe-area-inset-top))] lg:hidden">
-      <span className="flex h-8 w-8 items-center justify-center text-blue" aria-hidden="true"><Mark size={20} /></span>
-      <div className="min-w-0 flex-1 ps-0.5">
+      <button onClick={onMenu} aria-label="Open navigation" aria-haspopup="dialog"
+        className="flex h-9 w-9 items-center justify-center border border-rule text-inks active:bg-panel">
+        <Icon d={ICONS.menu} size={16} />
+      </button>
+      <div className="min-w-0 flex-1 ps-1">
         <div className="mlabel truncate">{current ? t(current.key) : 'ASTRA'}</div>
         <div className="truncate text-[0.78rem] leading-tight">
           {s.ui.view === 'chat' ? (conv?.title || 'Untitled session') : 'Astra Workbench'}
@@ -293,5 +299,94 @@ export function MobileNav() {
         );
       })}
     </nav>
+  );
+}
+
+/* --------------------------- command palette actions --------------------- */
+
+export function usePaletteActions(open: () => void): PaletteAction[] {
+  const { s, set, newConversation, undo, redo, pushUsage: _p } = useWorkspace();
+  void _p;
+  return useMemo(() => {
+    const go = (view: ViewId) => set((p) => ({ ...p, ui: { ...p.ui, view } }));
+    const out: PaletteAction[] = [
+      { id: 'new-session', group: 'Action', label: 'New session', hint: '⌘⏎', run: () => { newConversation(); go('chat'); } },
+      { id: 'undo', group: 'Action', label: 'Undo graph edit', hint: '⌘Z', run: () => undo() },
+      { id: 'redo', group: 'Action', label: 'Redo graph edit', hint: '⇧⌘Z', run: () => redo() },
+      { id: 'theme', group: 'Action', label: `Switch to ${s.settings.theme === 'board' ? 'vellum' : 'ink board'} theme`, run: () => set((p) => ({ ...p, settings: { ...p.settings, theme: p.settings.theme === 'board' ? 'vellum' : 'board' } })) },
+      { id: 'lang', group: 'Action', label: s.settings.lang === 'en' ? 'Switch language to فارسی' : 'Switch language to English', run: () => set((p) => ({ ...p, settings: { ...p.settings, lang: p.settings.lang === 'en' ? 'fa' : 'en' } })) },
+    ];
+    for (const v of VIEWS) out.push({ id: `view-${v.id}`, group: 'View', label: tr(s.settings.lang, v.key), hint: v.short, run: () => go(v.id) });
+    for (const c of s.conversations.slice(0, 60)) out.push({ id: `conv-${c.id}`, group: 'Session', label: c.title, hint: `${c.messages.length} MSG`, run: () => set((p) => ({ ...p, ui: { ...p.ui, view: 'chat', activeConversationId: c.id } })) });
+    for (const a of s.agents.slice(0, 60)) out.push({ id: `agent-${a.id}`, group: 'Agent', label: a.name, hint: a.role, run: () => set((p) => ({ ...p, ui: { ...p.ui, view: 'agents', editingAgentId: a.id } })) });
+    return out;
+  }, [s.settings.theme, s.settings.lang, s.conversations, s.agents, set, newConversation, undo, redo, open]);
+}
+
+/* ------------------------------ side drawer ------------------------------ */
+/* The rail's ten destinations don't fit a phone's bottom bar, so the bar has
+   five tabs and this drawer holds the rest plus search. */
+
+export function NavDrawer({ open, onClose, onPalette }: { open: boolean; onClose: () => void; onPalette: () => void }) {
+  const { s, set, updateSettings } = useWorkspace();
+  const lang = s.settings.lang;
+  const t = (k: string) => tr(lang, k);
+  useEffect(() => { if (!open) return; const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose(); window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [open, onClose]);
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Navigation">
+      <div className="absolute inset-0 bg-ink/40 backdrop-blur-[2px]" onClick={onClose} />
+      <div className="rise absolute inset-y-0 start-0 flex w-[84vw] max-w-xs flex-col border-e border-rule2 bg-panel2 pb-[env(safe-area-inset-bottom)] shadow-2xl">
+        <div className="flex items-center justify-between border-b border-rule px-3 py-2.5">
+          <span className="flex items-center gap-2"><span className="text-blue"><Mark size={18} /></span><span className="cond text-[0.9rem] font-bold uppercase tracking-[0.08em]">Workspace</span></span>
+          <button onClick={onClose} aria-label="Close" className="mlabel border border-rule px-2 py-1 hover:border-signal hover:text-signal">CLOSE</button>
+        </div>
+        <button onClick={() => { onClose(); onPalette(); }}
+          className="mx-3 mt-3 flex items-center gap-2 border border-rule bg-panel px-2.5 py-2 text-start text-[0.8rem] text-inks hover:border-blue hover:text-blue">
+          <Icon d={ICONS.search} size={14} /><span className="flex-1">Search everything</span><kbd className="mono border border-rule px-1 text-[0.6rem]">⌘K</kbd>
+        </button>
+        <nav className="mt-2 min-h-0 flex-1 overflow-y-auto px-2 py-1" aria-label="All views">
+          {VIEWS.map((v) => {
+            const active = s.ui.view === v.id;
+            return (
+              <button key={v.id} onClick={() => { set((p) => ({ ...p, ui: { ...p.ui, view: v.id } })); onClose(); }}
+                aria-current={active}
+                className={cx('flex w-full items-center gap-2.5 border border-transparent px-2.5 py-2 text-start text-[0.84rem]',
+                  active ? 'border-rule2 bg-panel font-semibold text-blue' : 'text-inks hover:bg-panel')}>
+                <Icon d={v.icon} size={16} />{t(v.key)}
+                {active && <span className="ml-auto h-4 w-[2px] bg-signal" />}
+              </button>
+            );
+          })}
+        </nav>
+        <div className="grid grid-cols-2 gap-1.5 border-t border-rule p-3">
+          <button onClick={() => updateSettings({ lang: lang === 'en' ? 'fa' : 'en' })} className="mlabel border border-rule bg-panel px-2 py-2 hover:border-blue hover:text-blue">{lang === 'en' ? 'فارسی' : 'ENGLISH'}</button>
+          <button onClick={() => updateSettings({ theme: s.settings.theme === 'vellum' ? 'board' : 'vellum' })} className="mlabel border border-rule bg-panel px-2 py-2 hover:border-blue hover:text-blue">{s.settings.theme === 'vellum' ? 'INK BOARD' : 'VELLUM'}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------------------- saving indicator --------------------------- */
+/* IndexedDB writes are debounced; without a signal people assume nothing is
+   saved and reload defensively. This is a one-word answer to that worry. */
+
+export function SaveState() {
+  const { s } = useWorkspace();
+  const [flash, setFlash] = useState(false);
+  const prev = React.useRef(s);
+  useEffect(() => {
+    if (prev.current === s) return;
+    prev.current = s;
+    setFlash(true);
+    const id = window.setTimeout(() => setFlash(false), 900);
+    return () => window.clearTimeout(id);
+  }, [s]);
+  return (
+    <span className="mlabel inline-flex items-center gap-1.5" title="Everything is stored in this browser only">
+      <span className={cx('h-1.5 w-1.5 rounded-full transition-colors', flash ? 'bg-ok' : 'bg-inkf/60')} />
+      {flash ? 'SAVED' : 'LOCAL'}
+    </span>
   );
 }

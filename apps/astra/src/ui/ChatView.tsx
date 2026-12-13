@@ -5,6 +5,7 @@ import { mdToHtml, esc } from '../lib/md';
 import { cx, Btn, Chip, Icon, ICONS, Select } from './primitives';
 import { fmtTokens, estimateTokens } from '../lib/tokens';
 import { tr } from '../lib/i18n';
+import { notify } from './feedback';
 
 const MODES: { id: RunMode; label: string }[] = [
   { id: 'ask', label: 'ASK' }, { id: 'think', label: 'THINK' }, { id: 'plan', label: 'PLAN' },
@@ -47,7 +48,7 @@ function Trace({ m }: { m: Message }) {
   );
 }
 
-function Bubble({ m, onEdit, onRegen }: { m: Message; onEdit: () => void; onRegen: () => void }) {
+function Bubble({ m, onEdit, onRegen, onRetry }: { m: Message; onEdit: () => void; onRegen: () => void; onRetry: (text: string) => void }) {
   const html = useMemo(() => (m.content ? mdToHtml(m.content) : ''), [m.content]);
   const isUser = m.role === 'user';
   return (
@@ -90,6 +91,20 @@ function Bubble({ m, onEdit, onRegen }: { m: Message; onEdit: () => void; onRege
         <div className="border border-signal/50 bg-signal/8 p-3">
           <div className="mb-1 flex items-center gap-2 text-signal"><Icon d={ICONS.alert} size={14} /><span className="mono text-[0.7rem] uppercase tracking-[0.12em]">Request failed</span></div>
           <p className="text-[0.82rem] leading-relaxed text-ink">{m.error}</p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <Btn variant="primary" onClick={() => onRetry(m.retryOf || '')} title="Send the same request again">
+              <Icon d={ICONS.undo} size={12} />RETRY
+            </Btn>
+            <Btn onClick={() => onRetry('')} title="Ask the model what happened">
+              DIAGNOSE
+            </Btn>
+            <Btn onClick={() => {
+              void navigator.clipboard?.writeText(m.error || '');
+              notify('Error copied — paste it wherever you need', 'ok');
+            }}>
+              <Icon d={ICONS.copy} size={12} />COPY
+            </Btn>
+          </div>
         </div>
       ) : isUser ? (
         <div className="prose-msg whitespace-pre-wrap text-ink">{m.content}</div>
@@ -176,25 +191,48 @@ export default function ChatView() {
         if (conv) set((p) => ({ ...p, conversations: p.conversations.map((c) => (c.id === conv.id ? { ...c, messages: [] } : c)) }));
         setText(''); return;
       }
-      if (cmd === '/mode' && MODES.some((m) => m.id === arg)) { setMode(arg as RunMode); setText(''); return; }
-      if (cmd === '/budget' && Number(arg) > 0) {
-        if (conv) set((p) => ({ ...p, conversations: p.conversations.map((c) => (c.id === conv.id ? { ...c, budgetTokens: Number(arg) } : c)) }));
-        setText(''); return;
+      if (cmd === '/mode') {
+        if (MODES.some((m) => m.id === arg)) { setMode(arg as RunMode); setText(''); notify(`Mode set to ${arg.toUpperCase()}`, 'ok'); return; }
+        notify(`/mode needs one of: ${MODES.map((m) => m.id).join(', ')}`, 'error');
+        return;
+      }
+      if (cmd === '/budget') {
+        const n = Number(arg.replace(/[^0-9]/g, ''));
+        if (n >= 1000) {
+          if (conv) set((p) => ({ ...p, conversations: p.conversations.map((c) => (c.id === conv.id ? { ...c, budgetTokens: n } : c)) }));
+          setText(''); notify(`Context budget set to ${n.toLocaleString()} tokens`, 'ok'); return;
+        }
+        notify('/budget needs a token count of at least 1000 (e.g. /budget 32000)', 'error');
+        return;
       }
       if (cmd === '/model') {
-        const mm = s.models.find((x) => x.id === arg || x.label.toLowerCase() === arg.toLowerCase());
+        const needle = arg.trim().toLowerCase();
+        if (!needle) { notify('Usage: /model <model id>', 'error'); return; }
+        const mm = s.models.find((x) => x.id.toLowerCase() === needle)
+          || s.models.find((x) => x.label.toLowerCase() === needle)
+          || s.models.find((x) => x.id.toLowerCase().includes(needle));
         if (mm && conv) {
           set((p) => ({ ...p, conversations: p.conversations.map((c) => (c.id === conv.id ? { ...c, modelId: mm.id, providerId: mm.providerId } : c)) }));
-          setText(''); return;
+          setText(''); notify(`Model set to ${mm.id}`, 'ok'); return;
         }
+        const available = [...new Set(s.models.map((m) => m.id))].slice(0, 4).join(', ') || 'none configured';
+        notify(`No model matches “${arg}”. Available: ${available}`, 'error');
+        return;
       }
       if (cmd === '/agent') {
-        const a = s.agents.find((x) => x.name.toLowerCase().includes(arg.toLowerCase()));
+        const needle = arg.trim().toLowerCase();
+        if (!needle) { notify('Usage: /agent <name>', 'error'); return; }
+        const a = s.agents.find((x) => x.name.toLowerCase() === needle)
+          || s.agents.find((x) => x.name.toLowerCase().includes(needle));
         if (a && conv) {
           set((p) => ({ ...p, conversations: p.conversations.map((c) => (c.id === conv.id ? { ...c, agentId: a.id, providerId: a.providerId, modelId: a.modelId } : c)) }));
-          setText(''); return;
+          setText(''); notify(`Bound to agent ${a.name}`, 'ok'); return;
         }
+        notify(`No agent matches “${arg}”. ${s.agents.length} agent(s) defined — create one under Agents.`, 'error');
+        return;
       }
+      notify(`Unknown command “${cmd}”. Try ${SLASH.map((x) => x.cmd).join(', ')}`, 'error');
+      return;
     }
     const textFiles = files.filter((f) => f.mime.startsWith('text') || f.mime === 'application/json')
       .map((f) => `--- ${f.name} ---\n${f.data || ''}`).join('\n\n');
@@ -315,7 +353,14 @@ export default function ChatView() {
         ) : conv.messages.map((m) => (
           <Bubble key={m.id} m={m}
             onEdit={() => { setText(m.content); taRef.current?.focus(); }}
-            onRegen={() => void regenerate()} />
+            onRegen={() => void regenerate()}
+            onRetry={(text) => {
+              if (!text) {
+                notify('Ask the assistant what went wrong, then retry once the cause is clear.', 'info');
+                return;
+              }
+              void send(text, { editId: m.id });
+            }} />
         ))}
         <div className="h-6" />
       </div>

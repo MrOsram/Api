@@ -27,6 +27,8 @@ describe("launcher", () => {
     expect(document.body.textContent).toContain("فضای کارت را انتخاب کن");
     expect(document.querySelector('a[href="./nexus/"]')!.textContent).toContain("Nexus");
     expect(document.body.textContent).not.toContain("undefined");
+    // decision help is present and translated, not left in English
+    expect(document.body.textContent).toContain("اگر می‌خواهی");
 
     btn.click();
     expect(document.documentElement.lang).toBe("en");
@@ -41,5 +43,10 @@ describe("launcher", () => {
     for (const el of document.querySelectorAll("[data-i18n]")) {
       expect(el.textContent!.trim().length).toBeGreaterThan(0);
     }
+    // the at-a-glance strip exists and names both products
+    const compare = document.querySelector(".compare");
+    expect(compare).toBeTruthy();
+    expect(compare!.textContent).toContain("Nexus");
+    expect(compare!.textContent).toContain("Astra");
   });
 });

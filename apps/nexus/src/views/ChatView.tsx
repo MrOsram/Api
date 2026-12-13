@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Conversation, Message } from "../core/types";
-import { patchSettings, useStore } from "../state/store";
+import { patchSettings, toast, useStore } from "../state/store";
 import { createConversation, updateConversation } from "../state/actions";
 import { editAndResend, sendMessage } from "../state/chat";
 import { Markdown } from "../ui/Markdown";
@@ -41,6 +41,7 @@ function ToolEvents({ m }: { m: Message }) {
 
 function MessageView({ m, conv, last }: { m: Message; conv: Conversation; last: boolean }) {
   const models = useStore((s) => s.models), agents = useStore((s) => s.agents);
+  const t = useT();
   const [edit, setEdit] = useState(false), [draft, setDraft] = useState(m.content), [copied, setCopied] = useState(false);
   const user = m.role === "user";
   const model = m.modelKey ? models[m.modelKey] : undefined;
@@ -66,7 +67,16 @@ function MessageView({ m, conv, last }: { m: Message; conv: Conversation; last: 
         {!user && <ToolEvents m={m} />}
         {m.media?.map((x, i) => x.type === "image" ? <img key={i} src={x.url} alt={x.prompt ?? "generated"} className="my-2 max-h-[28rem] rounded-xl border border-line" /> : x.type === "video" ? <video key={i} src={x.url} controls className="my-2 max-h-96 rounded-xl" /> : <audio key={i} src={x.url} controls className="my-2" />)}
         {m.streaming && m.content && <span className="ms-1 inline-block"><Dots /></span>}
-        {m.error && <div role="alert" className="mt-2 flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300"><Icon n="alert" className="mt-0.5 size-4" /><span className="break-words">{m.error}</span></div>}
+        {m.error && (
+          <div role="alert" className="mt-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">
+            <div className="flex items-start gap-2"><Icon n="alert" className="mt-0.5 size-4 shrink-0" /><span className="break-words">{m.error}</span></div>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <Btn s="sm" v="soft" icon="refresh" onClick={() => void sendMessage(conv.id, { text: "", regenerate: true })}>{t("Retry")}</Btn>
+              <Btn s="sm" v="ghost" icon="copy" onClick={() => { void navigator.clipboard?.writeText(m.error ?? ""); toast(t("Error copied"), "ok"); }}>{t("Copy")}</Btn>
+              <Btn s="sm" v="ghost" icon="plug" onClick={() => patchSettings({ view: "providers" })}>{t("Check providers")}</Btn>
+            </div>
+          </div>
+        )}
         {m.notice && m.notice !== "system" && <div className="mt-1.5 text-[11px] text-muted">{m.notice}</div>}
         {!user && !m.streaming && (m.usage || m.content) && (
           <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px] text-muted opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">

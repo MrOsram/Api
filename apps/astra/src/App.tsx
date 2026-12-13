@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { WorkspaceProvider, useWorkspace, type ViewId } from './store';
-import { Rail, MobileBar, Ticker, InstrumentStrip, MobileNav } from './ui/Shell';
+import { Rail, MobileBar, Ticker, InstrumentStrip, MobileNav, NavDrawer, usePaletteActions } from './ui/Shell';
+import { CommandPalette, Toasts, usePaletteHotkey, useUndoShortcut } from './ui/feedback';
 import ContextColumn from './ui/ContextColumn';
 import ChatView from './ui/ChatView';
 import AgentsView from './ui/AgentsView';
@@ -19,9 +20,30 @@ const VIEWS_MAP: Record<ViewId, () => ReactNode> = {
 
 type Sheet = null | 'context' | 'strip';
 
+
 function Body() {
-  const { s, set, ready } = useWorkspace();
+  const { s, set, ready, newConversation, undo, redo } = useWorkspace();
   const [sheet, setSheet] = useState<Sheet>(null);
+  const [nav, setNav] = useState(false);
+  const [palette, setPalette] = useState(false);
+  const paletteActions = usePaletteActions(() => setPalette(true));
+  usePaletteHotkey(() => setPalette(true));
+  useUndoShortcut();
+
+  /* global accelerators that don't belong to a single view */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      const el = e.target as HTMLElement | null;
+      const typing = el?.tagName === 'INPUT' || el?.tagName === 'TEXTAREA' || el?.tagName === 'SELECT' || Boolean(el?.isContentEditable);
+      if (mod && e.key === 'Enter') { e.preventDefault(); newConversation(); set((p) => ({ ...p, ui: { ...p.ui, view: 'chat' } })); }
+      else if (mod && e.shiftKey && e.key.toLowerCase() === 'z') { if (!typing) { e.preventDefault(); redo(); } }
+      else if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) { if (!typing) { e.preventDefault(); undo(); } }
+      else if (e.key === '?' && !typing && !mod) { e.preventDefault(); setPalette(true); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [newConversation, redo, undo, set]);
 
   /* theme, direction, density and font scale are applied at the document root */
   useEffect(() => {
@@ -81,6 +103,7 @@ function Body() {
 
       {/* ---------------- phone top bar (replaces the rail + ticker) ---------------- */}
       <MobileBar
+        onMenu={() => setNav(true)}
         onContext={() => setSheet('context')}
         onStrip={() => setSheet('strip')}
         showContext={showLeft}
@@ -132,6 +155,10 @@ function Body() {
 
       {/* bottom tab bar: the only navigation a phone gets */}
       <MobileNav />
+
+      <NavDrawer open={nav} onClose={() => setNav(false)} onPalette={() => setPalette(true)} />
+      <CommandPalette open={palette} onClose={() => setPalette(false)} actions={paletteActions} />
+      <Toasts />
 
       {/* phone sheets ------------------------------------------------------------- */}
       {sheet && (

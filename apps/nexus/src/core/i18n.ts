@@ -16,6 +16,14 @@ const fa: Record<string, string> = {
   "Deep research": "پژوهش عمیق", Report: "گزارش", Sources: "منابع", "Add repository": "افزودن مخزن", Branch: "شاخه", Files: "فایل‌ها", Index: "ایندکس", Diff: "تفاوت‌ها",
   "Session only": "فقط نشست", "Encrypted vault": "گاوصندوق رمزنگاری‌شده", Passphrase: "گذرواژه", "Welcome": "خوش آمدید", Browser: "مرورگر", Regenerate: "تولید دوباره",
   "Add your first provider to start chatting": "برای شروع، اولین ارائه‌دهنده را اضافه کنید", Workspace: "فضای کار", Data: "داده‌ها", Privacy: "حریم خصوصی",
+  // command palette & recovery actions
+  "Command palette": "پالت فرمان‌ها", "Search commands": "جستجوی فرمان", "Search or jump to…": "جستجو یا پرش به…",
+  "Search views, chats, agents, actions…": "جستجوی نماها، گفتگوها، ایجنت‌ها و کارها…", "Nothing matches": "چیزی پیدا نشد",
+  "to move": "برای حرکت", "to run": "برای اجرا", results: "نتیجه", "Go to": "برو به", Actions: "کارها",
+  "Switch to light theme": "تغییر به پوسته روشن", "Switch to dark theme": "تغییر به پوسته تیره",
+  "Hide sidebar": "پنهان کردن نوار کنار", "Show sidebar": "نمایش نوار کنار", Project: "پروژه",
+  Retry: "تلاش دوباره", "Check providers": "بررسی ارائه‌دهندگان", "Error copied": "خطا کپی شد",
+  "Undo last delete": "بازگرداندن آخرین حذف", "Nothing to undo": "چیزی برای بازگرداندن نیست", Restored: "بازگردانده شد",
 };
 const dicts: Record<Lang, Record<string, string>> = { en: {}, fa };
 export const translate = (lang: Lang, k: string) => dicts[lang][k] ?? k;
