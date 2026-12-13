@@ -1,0 +1,70 @@
+import { useMemo, useState } from "react";
+import { patchSettings, useStore } from "../state/store";
+import { createConversation, createProject, deleteConversation } from "../state/actions";
+import { Icon, IconBtn, Input, useT } from "./kit";
+import { cn } from "../utils/cn";
+
+const NAV = [
+  ["chat", "chat", "Chat"], ["agents", "bot", "Agents"], ["graph", "graph", "Agent Graph"], ["skills", "spark", "Skills & Tools"], ["repo", "git", "Repository"],
+  ["research", "search", "Research"], ["media", "image", "Media"], ["providers", "plug", "Providers"], ["usage", "chart", "Usage"], ["settings", "settings", "Settings"],
+] as const;
+
+export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
+  const t = useT();
+  const view = useStore((s) => s.settings.view), pid = useStore((s) => s.settings.activeProjectId), cid = useStore((s) => s.settings.activeConversationId);
+  const projects = useStore((s) => s.projects), conversations = useStore((s) => s.conversations), agents = useStore((s) => s.agents), busy = useStore((s) => s.busy);
+  const [q, setQ] = useState(""), [pOpen, setPOpen] = useState(false), [adding, setAdding] = useState("");
+  const convs = useMemo(() => Object.values(conversations).filter((c) => c.projectId === pid && (!q || c.title.toLowerCase().includes(q.toLowerCase()))).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.updatedAt - a.updatedAt).slice(0, 80), [conversations, pid, q]);
+  const agentCount = useMemo(() => Object.values(agents).filter((a) => a.projectId === pid).length, [agents, pid]);
+  const proj = projects[pid];
+  const go = (v: string) => { patchSettings({ view: v }); onNavigate?.(); };
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-panel">
+      <div className="p-3">
+        <div className="mb-3 flex items-center gap-2 px-1">
+          <div className="grid size-8 place-items-center rounded-xl bg-gradient-to-br from-accent to-sky-500 text-white shadow-md shadow-accent/25"><Icon n="spark" /></div>
+          <div className="text-[15px] font-semibold tracking-tight">Nexus</div>
+          <span className="ms-auto rounded-md border border-line px-1.5 py-0.5 text-[10px] text-muted">local-first</span>
+        </div>
+        <button onClick={() => setPOpen(!pOpen)} aria-expanded={pOpen} className="flex w-full items-center gap-2 rounded-xl border border-line bg-panel2 px-2.5 py-2 text-start text-sm transition hover:bg-line">
+          <span className="size-2.5 rounded-full" style={{ background: proj?.color }} /><span className="min-w-0 flex-1 truncate font-medium">{proj?.name}</span><Icon n="down" className={cn("size-3.5 text-muted transition", pOpen && "rotate-180")} />
+        </button>
+        {pOpen && (
+          <div className="fade-up mt-1.5 space-y-0.5 rounded-xl border border-line bg-bg/60 p-1.5">
+            {Object.values(projects).sort((a, b) => a.createdAt - b.createdAt).map((p) => (
+              <button key={p.id} onClick={() => { patchSettings({ activeProjectId: p.id, activeConversationId: undefined }); setPOpen(false); }} className={cn("flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-panel2", p.id === pid && "bg-accent/10")}>
+                <span className="size-2 rounded-full" style={{ background: p.color }} />{p.name}
+              </button>
+            ))}
+            <form className="flex gap-1 pt-1" onSubmit={(e) => { e.preventDefault(); if (adding.trim()) { createProject(adding.trim()); setAdding(""); setPOpen(false); } }}>
+              <Input value={adding} onChange={(e) => setAdding(e.target.value)} placeholder={t("New project")} className="h-8 text-xs" />
+              <IconBtn n="plus" label={t("New project")} type="submit" />
+            </form>
+          </div>
+        )}
+        <button onClick={() => { createConversation(); onNavigate?.(); }} className="mt-3 flex h-9 w-full items-center justify-center gap-2 rounded-xl bg-accent text-sm font-medium text-white shadow-sm transition hover:brightness-110 active:scale-[.99]"><Icon n="plus" />{t("New chat")}</button>
+      </div>
+      <nav aria-label="Main" className="space-y-0.5 px-2">
+        {NAV.map(([id, icon, label]) => (
+          <button key={id} onClick={() => go(id)} aria-current={view === id ? "page" : undefined} className={cn("dens flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition", view === id ? "bg-accent/12 font-medium text-accent" : "text-muted hover:bg-panel2 hover:text-fg")}>
+            <Icon n={icon} className="size-[15px]" />{t(label)}{id === "agents" && agentCount > 0 && <span className="ms-auto rounded bg-panel2 px-1.5 text-[10px] text-muted">{agentCount}</span>}
+          </button>
+        ))}
+      </nav>
+      <div className="mt-3 flex items-center justify-between px-4 text-[11px] font-semibold uppercase tracking-wide text-muted">{t("Recent chats")}</div>
+      <div className="px-3 pt-1.5"><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Search")} className="h-8 text-xs" aria-label="Search chats" /></div>
+      <div className="mt-1 min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
+        {convs.length === 0 && <div className="px-3 py-4 text-center text-xs text-muted">No conversations yet</div>}
+        {convs.map((c) => (
+          <div key={c.id} className={cn("group flex items-center rounded-lg transition", cid === c.id && view === "chat" ? "bg-panel2" : "hover:bg-panel2/70")}>
+            <button onClick={() => { patchSettings({ activeConversationId: c.id, view: "chat" }); onNavigate?.(); }} className="dens flex min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5 text-start text-[13px]">
+              {busy[c.id] ? <span className="size-2 shrink-0 animate-pulse rounded-full bg-accent" /> : <Icon n="chat" className="size-3.5 shrink-0 text-muted" />}
+              <span className="truncate">{c.title}</span>
+            </button>
+            <button aria-label="Delete conversation" onClick={() => confirm("Delete this conversation?") && deleteConversation(c.id)} className="me-1 hidden size-6 place-items-center rounded text-muted hover:bg-line hover:text-red-400 group-hover:grid"><Icon n="trash" className="size-3.5" /></button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

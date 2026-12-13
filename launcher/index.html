@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b0b0f" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="description" content="Two local-first, browser-only multi-agent AI workspaces. Pick the one you want to open." />
+    <title>Workspaces — choose your model</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Vazirmatn:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <div class="glow" aria-hidden="true"></div>
+
+    <header class="bar">
+      <a class="brand" href="./index.html" aria-label="Workspaces home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="26" height="26" fill="none">
+            <path d="M16 5 L26 11 L26 21 L16 27 L6 21 L6 11 Z" stroke="currentColor" stroke-width="1.4" />
+            <circle cx="16" cy="5" r="2.6" fill="currentColor" />
+            <circle cx="26" cy="21" r="2.2" fill="currentColor" opacity=".75" />
+            <circle cx="6" cy="21" r="2.2" fill="currentColor" opacity=".75" />
+            <circle cx="16" cy="16" r="2" fill="var(--spark)" />
+          </svg>
+        </span>
+        <span class="brand-text">Workspaces</span>
+      </a>
+
+      <div class="bar-right">
+        <span class="pill">LOCAL-FIRST · NO BACKEND</span>
+        <button id="lang" class="lang" type="button" aria-label="Switch language">
+          <span data-lang-current>EN</span>
+        </button>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero">
+        <p class="eyebrow" data-i18n="eyebrow">TWO BUILDS · ONE REPO</p>
+        <h1 data-i18n="title">Choose your workspace</h1>
+        <p class="lede" data-i18n="lede">
+          Both are complete, offline-capable multi-agent AI consoles. Keys, chats and graphs stay in your browser.
+          Pick a model to open it — you can always come back here.
+        </p>
+      </section>
+
+      <section class="cards" aria-label="Workspaces">
+        <!-- ============================ NEXUS ============================ -->
+        <article class="card card-nexus" tabindex="0" aria-labelledby="nexus-name">
+          <div class="preview preview-nexus" aria-hidden="true">
+            <div class="nx-window">
+              <div class="nx-rail">
+                <i class="on"></i><i></i><i></i><i></i><i></i>
+              </div>
+              <div class="nx-side">
+                <div class="nx-new"></div>
+                <div class="nx-row on"><span class="nx-dot"></span><span class="ln w90"></span></div>
+                <div class="nx-row"><span class="nx-dot"></span><span class="ln w70"></span></div>
+                <div class="nx-row"><span class="nx-dot"></span><span class="ln w80"></span></div>
+                <div class="nx-row"><span class="nx-dot"></span><span class="ln w60"></span></div>
+              </div>
+              <div class="nx-chat">
+                <div class="nx-head"><span class="ln w40"></span><span class="nx-chip">gpt-6.3-astra</span></div>
+                <div class="nx-bubble me"></div>
+                <div class="nx-bubble ai"><span class="ln w95"></span><span class="ln w88"></span><span class="ln w65"></span></div>
+                <div class="nx-compose"><span class="ln w50"></span><span class="nx-send"></span></div>
+              </div>
+            </div>
+            <span class="preview-tag">DARK · DENSE · CHAT-FIRST</span>
+          </div>
+
+          <div class="body">
+            <div class="card-head">
+              <div>
+                <h2 id="nexus-name">Nexus</h2>
+                <p class="sub" data-i18n="nexus.sub">Multi-agent AI workspace</p>
+              </div>
+              <span class="dot dot-nexus" aria-hidden="true"></span>
+            </div>
+
+            <ul class="features">
+              <li data-i18n="nexus.f1">Model picker per chat, agent and run · 20+ providers</li>
+              <li data-i18n="nexus.f2">Agent Studio, graph orchestrator with approval gates</li>
+              <li data-i18n="nexus.f3">Token budgeting, research pipelines, media generation</li>
+              <li data-i18n="nexus.f4">AES-GCM key vault · English + Persian (RTL)</li>
+            </ul>
+
+            <div class="card-foot">
+              <a class="cta cta-nexus" href="./nexus/" data-i18n="open">
+                Open Nexus
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">
+                  <path d="M5 12h13M12 5l7 7-7 7" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </a>
+              <code class="path">/nexus</code>
+            </div>
+          </div>
+        </article>
+
+        <!-- ============================ ASTRA ============================ -->
+        <article class="card card-astra" tabindex="0" aria-labelledby="astra-name">
+          <div class="preview preview-astra" aria-hidden="true">
+            <div class="as-window">
+              <div class="as-rail">
+                <i class="on"></i><i></i><i></i><i></i><i></i><i></i>
+              </div>
+              <div class="as-col">
+                <div class="as-label"></div>
+                <div class="as-tile on"></div>
+                <div class="as-tile"></div>
+                <div class="as-tile"></div>
+                <div class="as-tile"></div>
+              </div>
+              <div class="as-main">
+                <div class="as-head"><span class="as-cond"></span><span class="as-rule"></span></div>
+                <div class="as-line w92"></div>
+                <div class="as-line w84"></div>
+                <div class="as-line w70"></div>
+                <div class="as-box"><span class="as-mono"></span></div>
+                <div class="as-compose"><span class="as-mono w40"></span><span class="as-send"></span></div>
+              </div>
+              <div class="as-strip">
+                <div class="as-stat"></div><div class="as-stat"></div><div class="as-stat"></div>
+              </div>
+            </div>
+            <span class="preview-tag">PAPER · CONSOLE · INSTRUMENTS</span>
+          </div>
+
+          <div class="body">
+            <div class="card-head">
+              <div>
+                <h2 id="astra-name">Astra Workbench</h2>
+                <p class="sub" data-i18n="astra.sub">Multi-agent control console</p>
+              </div>
+              <span class="dot dot-astra" aria-hidden="true"></span>
+            </div>
+
+            <ul class="features">
+              <li data-i18n="astra.f1">Instrument strip: live tokens, cost and provider health</li>
+              <li data-i18n="astra.f2">Graph canvas, wire nodes, run logs and validation</li>
+              <li data-i18n="astra.f3">Vellum / ink-board themes, compact density</li>
+              <li data-i18n="astra.f4">English + Persian (RTL) · keyboard-first console</li>
+            </ul>
+
+            <div class="card-foot">
+              <a class="cta cta-astra" href="./astra/" data-i18n="open">
+                Open Astra
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">
+                  <path d="M5 12h13M12 5l7 7-7 7" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </a>
+              <code class="path">/astra</code>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <p class="hint" data-i18n="hint">
+        Tip: on a phone, add this page to your home screen — both workspaces are full-screen and touch-ready.
+      </p>
+    </main>
+
+    <footer class="foot">
+      <span data-i18n="foot">Bring your own API keys · nothing leaves your device</span>
+      <span class="sep" aria-hidden="true">·</span>
+      <a href="https://github.com/MrOsram/Api" rel="noopener">github.com/MrOsram/Api</a>
+    </footer>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

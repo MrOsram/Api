@@ -1,0 +1,9 @@
+node_modules/
+dist/
+site/
+.DS_Store
+*.log
+.vite/
+coverage/
+*.zip
+apps/nexus/src/_astra/

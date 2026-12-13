@@ -1,0 +1,112 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { bindEngine, boot, patchSettings, useStore } from "./state/store";
+import { dirOf } from "./core/i18n";
+import { Sidebar } from "./ui/Sidebar";
+import { RightPanel } from "./ui/RightPanel";
+import { ApprovalHost, Toast, VaultGate } from "./ui/Overlays";
+import { Icon, IconBtn } from "./ui/kit";
+import { ChatView } from "./views/ChatView";
+import { ProvidersView } from "./views/ProvidersView";
+import { AgentsView } from "./views/AgentsView";
+import { GraphView } from "./views/GraphView";
+import { SkillsToolsView } from "./views/SkillsToolsView";
+import { RepoView } from "./views/RepoView";
+import { ResearchView } from "./views/ResearchView";
+import { MediaView } from "./views/MediaView";
+import { UsageView } from "./views/UsageView";
+import { SettingsView } from "./views/SettingsView";
+import { createConversation } from "./state/actions";
+import { cn } from "./utils/cn";
+
+bindEngine();
+
+function Resizer({ side, onDrag }: { side: "left" | "right"; onDrag: (dx: number) => void }) {
+  const rtl = document.documentElement.dir === "rtl";
+  return (
+    <div role="separator" aria-orientation="vertical" aria-label={`Resize ${side} panel`} tabIndex={0}
+      onKeyDown={(e) => { if (e.key === "ArrowLeft") onDrag(-16); if (e.key === "ArrowRight") onDrag(16); }}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        let x = e.clientX;
+        const mv = (ev: PointerEvent) => { onDrag((ev.clientX - x) * (rtl ? -1 : 1)); x = ev.clientX; };
+        const up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); };
+        window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up);
+      }}
+      className="group relative z-10 hidden w-px shrink-0 cursor-col-resize bg-line md:block"><span className="absolute inset-y-0 -inset-x-1 transition group-hover:bg-accent/40" /></div>
+  );
+}
+
+function View({ id }: { id: string }): ReactNode {
+  switch (id) {
+    case "providers": return <ProvidersView />;
+    case "agents": return <AgentsView />;
+    case "graph": return <GraphView />;
+    case "skills": return <SkillsToolsView />;
+    case "repo": return <RepoView />;
+    case "research": return <ResearchView />;
+    case "media": return <MediaView />;
+    case "usage": return <UsageView />;
+    case "settings": return <SettingsView />;
+    default: return <ChatView />;
+  }
+}
+
+export default function App() {
+  const ready = useStore((s) => s.ready);
+  const st = useStore((s) => s.settings);
+  const [drawer, setDrawer] = useState<null | "left" | "right">(null);
+  const [vw, setVw] = useState(typeof window !== "undefined" ? window.innerWidth : 1280);
+  const wide = vw >= 1100;
+  const started = useRef(false);
+
+  useEffect(() => { if (!started.current) { started.current = true; void boot(); } }, []);
+  useEffect(() => {
+    const r = document.documentElement;
+    r.dataset.theme = st.theme; r.lang = st.lang; r.dir = dirOf(st.lang); r.dataset.density = st.density; r.dataset.reduced = st.reducedMotion ? "1" : "0";
+    r.style.setProperty("--accent", st.accent); r.style.fontSize = st.fontSize + "px";
+  }, [st.theme, st.lang, st.density, st.accent, st.fontSize, st.reducedMotion]);
+  useEffect(() => {
+    const on = () => setVw(window.innerWidth);
+    window.addEventListener("resize", on);
+    const key = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === "b") { e.preventDefault(); patchSettings({ leftOpen: !st.leftOpen }); }
+      if (mod && e.shiftKey && e.key.toLowerCase() === "o") { e.preventDefault(); createConversation(); }
+    };
+    window.addEventListener("keydown", key);
+    return () => { window.removeEventListener("resize", on); window.removeEventListener("keydown", key); };
+  }, [st.leftOpen]);
+
+  if (!ready) return <div className="grid h-full place-items-center text-muted"><Icon n="spark" className="size-8 animate-pulse text-accent" /></div>;
+  const desktop = vw >= 768;
+  const showRight = st.view === "chat" && st.rightOpen && wide;
+
+  return (
+    <div className="flex h-full overflow-hidden bg-bg text-fg">
+      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-[80] focus:m-2 focus:rounded focus:bg-accent focus:px-3 focus:py-1 focus:text-white">Skip to content</a>
+      {desktop && st.leftOpen && <aside style={{ width: st.leftW }} className="hidden shrink-0 md:block"><Sidebar /></aside>}
+      {desktop && st.leftOpen && <Resizer side="left" onDrag={(dx) => patchSettings({ leftW: Math.max(220, Math.min(420, st.leftW + dx)) })} />}
+      {drawer === "left" && (
+        <div className="fixed inset-0 z-40 md:hidden"><div className="absolute inset-0 bg-black/50" onClick={() => setDrawer(null)} /><aside className="fade-up absolute inset-y-0 start-0 w-[84vw] max-w-xs border-e border-line shadow-2xl"><Sidebar onNavigate={() => setDrawer(null)} /></aside></div>
+      )}
+      <main id="main" className="relative flex min-w-0 flex-1 flex-col">
+        <div className="flex h-11 shrink-0 items-center gap-1 border-b border-line px-2 pt-[env(safe-area-inset-top)] md:hidden" style={{ height: "calc(2.75rem + env(safe-area-inset-top))" }}>
+          <IconBtn n="menu" label="Open menu" onClick={() => setDrawer("left")} />
+          <span className="flex-1 truncate text-center text-sm font-semibold">Nexus</span>
+          <IconBtn n="layers" label="Context panel" onClick={() => setDrawer("right")} className={cn(st.view !== "chat" && "invisible")} />
+        </div>
+        <div className="hidden h-10 shrink-0 items-center justify-between border-b border-line px-2 md:flex">
+          <IconBtn n="panelL" label="Toggle sidebar (Ctrl+B)" active={st.leftOpen} onClick={() => patchSettings({ leftOpen: !st.leftOpen })} />
+          <IconBtn n="panelR" label="Toggle context panel" active={st.rightOpen} onClick={() => patchSettings({ rightOpen: !st.rightOpen })} className={cn(st.view !== "chat" && "invisible")} />
+        </div>
+        <div className="min-h-0 flex-1"><View id={st.view} /></div>
+      </main>
+      {showRight && <Resizer side="right" onDrag={(dx) => patchSettings({ rightW: Math.max(260, Math.min(520, st.rightW - dx)) })} />}
+      {showRight && <aside style={{ width: st.rightW }} className="hidden shrink-0 lg:block"><RightPanel /></aside>}
+      {drawer === "right" && (
+        <div className="fixed inset-0 z-40"><div className="absolute inset-0 bg-black/50" onClick={() => setDrawer(null)} /><aside className="fade-up absolute inset-y-0 end-0 w-[88vw] max-w-sm border-s border-line shadow-2xl"><RightPanel /></aside></div>
+      )}
+      <ApprovalHost /><VaultGate /><Toast />
+    </div>
+  );
+}

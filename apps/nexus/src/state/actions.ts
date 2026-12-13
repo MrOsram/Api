@@ -1,0 +1,206 @@
+import type { Agent, Conversation, Graph, ModelCaps, ModelInfo, Project, ProviderConn, RepoRef, Run, Skill } from "../core/types";
+import { getState, patchSettings, remove, setSecret, setState, toast, uid, update } from "./store";
+import { clearAll } from "../core/storage";
+import { newConn, mergeLive, modelKey, seedModels, inferKind, knownRef } from "../core/providers/catalog";
+import { ApiError, describeError, listModels, validateEndpoint } from "../core/providers/adapters";
+import { callModel } from "../core/runtime";
+import { blankAgent, TEMPLATES } from "../core/templates";
+import { createRun, executeRun, prepareResume, prepareRetry } from "../core/orchestrator";
+import { getRepo, getTree, parseRepo } from "../core/github";
+
+// ---------- projects ----------
+export function createProject(name: string): string {
+  const id = uid();
+  const colors = ["#8b5cf6", "#38bdf8", "#22c55e", "#f59e0b", "#f472b6", "#14b8a6"];
+  update("projects", id, { id, name: name || "Untitled", instructions: "", memory: [], skillIds: [], preferredProviders: [], createdAt: Date.now(), color: colors[Object.keys(getState().projects).length % colors.length] });
+  patchSettings({ activeProjectId: id, activeConversationId: undefined });
+  return id;
+}
+export const updateProject = (id: string, p: Partial<Project>) => update("projects", id, (o) => ({ ...o!, ...p }));
+export function deleteProject(id: string) {
+  const s = getState();
+  if (Object.keys(s.projects).length <= 1) return toast("Keep at least one project", "error");
+  Object.values(s.conversations).filter((c) => c.projectId === id).forEach((c) => remove("conversations", c.id));
+  Object.values(s.agents).filter((a) => a.projectId === id).forEach((a) => remove("agents", a.id));
+  remove("graphs", id); remove("projects", id);
+  if (s.settings.activeProjectId === id) patchSettings({ activeProjectId: Object.keys(s.projects).find((k) => k !== id)!, activeConversationId: undefined });
+}
+
+// ---------- conversations ----------
+export function createConversation(projectId?: string, over: Partial<Conversation> = {}): string {
+  const s = getState(), id = uid();
+  const pid = projectId ?? s.settings.activeProjectId;
+  update("conversations", id, { id, projectId: pid, title: "New chat", messages: [], mode: "ask", reasoning: "default", auto: false, createdAt: Date.now(), updatedAt: Date.now(), ...over });
+  patchSettings({ activeConversationId: id, view: "chat", activeProjectId: pid });
+  return id;
+}
+export const updateConversation = (id: string, p: Partial<Conversation>) => update("conversations", id, (o) => ({ ...o!, ...p }));
+export function deleteConversation(id: string) {
+  remove("conversations", id);
+  if (getState().settings.activeConversationId === id) patchSettings({ activeConversationId: undefined });
+}
+
+// ---------- agents ----------
+export function createAgent(projectId: string, p: Partial<Agent> = {}): string {
+  const id = uid();
+  update("agents", id, { ...blankAgent(), ...p, id, projectId, createdAt: Date.now() } as Agent);
+  return id;
+}
+export const updateAgent = (id: string, p: Partial<Agent>) => update("agents", id, (o) => ({ ...o!, ...p }));
+export function deleteAgent(id: string) {
+  const a = getState().agents[id];
+  remove("agents", id);
+  if (a) { const g = getState().graphs[a.projectId]; if (g) saveGraph(removeNodes(g, [id])); }
+}
+export const duplicateAgent = (id: string) => { const a = getState().agents[id]; return createAgent(a.projectId, { ...a, name: a.name + " (copy)" }); };
+export const createFromTemplate = (projectId: string, idx: number) => createAgent(projectId, { ...TEMPLATES[idx] });
+export const emptyGraph = (projectId: string): Graph => ({ projectId, nodes: {}, edges: [], groups: [], maxLoops: 2, maxParallel: getState().settings.maxParallelAgents });
+export const graphOf = (projectId: string) => getState().graphs[projectId] ?? emptyGraph(projectId);
+export const saveGraph = (g: Graph) => update("graphs", g.projectId, g);
+export function removeNodes(g: Graph, ids: string[]): Graph {
+  const set = new Set(ids), nodes = { ...g.nodes };
+  ids.forEach((i) => delete nodes[i]);
+  return { ...g, nodes, edges: g.edges.filter((e) => !set.has(e.from) && !set.has(e.to)), groups: g.groups.map((gr) => ({ ...gr, members: gr.members.filter((m) => !set.has(m)) })).filter((gr) => gr.members.length) };
+}
+
+// ---------- providers & models ----------
+export function addProvider(presetId: string, over: Partial<ProviderConn> = {}, apiKey?: string): string {
+  const id = uid();
+  const conn = newConn(presetId, id, over);
+  update("providers", id, conn);
+  seedModels(presetId, id).forEach((m) => update("models", m.key, m));
+  if (apiKey) setSecret("provider:" + id, apiKey);
+  return id;
+}
+export const updateProvider = (id: string, p: Partial<ProviderConn>) => update("providers", id, (o) => ({ ...o!, ...p }));
+export function removeProvider(id: string) {
+  remove("providers", id); setSecret("provider:" + id, undefined);
+  Object.values(getState().models).filter((m) => m.providerId === id).forEach((m) => remove("models", m.key));
+}
+
+export async function refreshModels(id: string): Promise<number> {
+  const s = getState(), conn = s.providers[id];
+  const bad = validateEndpoint(conn.baseUrl);
+  if (bad) throw new ApiError("invalid_config", bad);
+  const live = await listModels(conn, s.secrets["provider:" + id] ?? "");
+  const existing = Object.values(getState().models).filter((m) => m.providerId === id);
+  const merged = mergeLive(id, existing, live);
+  setState((st) => { const models = { ...st.models }; existing.forEach((m) => delete models[m.key]); merged.forEach((m) => (models[m.key] = m)); return { models }; });
+  updateProvider(id, { modelsFetchedAt: Date.now(), status: "ok", lastError: undefined, lastCheck: Date.now() });
+  return merged.length;
+}
+export async function testProvider(id: string): Promise<string> {
+  try { const n = await refreshModels(id); return `Connected · ${n} models`; } catch (e) {
+    const d = describeError(e);
+    updateProvider(id, { status: "error", lastError: d.message, lastCheck: Date.now() });
+    // Some providers expose no /models: report honestly
+    throw e;
+  }
+}
+export async function testModel(key: string): Promise<{ ok: boolean; text: string; ms: number; tokens: number; reported?: string }> {
+  const t0 = performance.now();
+  const r = await callModel({ modelKey: key, messages: [{ role: "user", content: "Reply with the single word: OK" }], maxOutput: 64, temperature: 0, meta: { kind: "test" }, retries: 0 });
+  return { ok: true, text: r.text.trim().slice(0, 80), ms: Math.round(performance.now() - t0), tokens: r.usage.input + r.usage.output, reported: r.modelReported };
+}
+export function addCustomModel(providerId: string, id: string, caps: ModelCaps = {}, extra: Partial<ModelInfo> = {}): string {
+  const clean = id.trim();
+  const key = modelKey(providerId, clean);
+  const ref = knownRef(clean);
+  update("models", key, { key, providerId, id: clean, name: clean, kind: ref?.kind ?? inferKind(clean), contextWindow: ref?.contextWindow, maxOutput: ref?.maxOutput, efforts: ref?.efforts, tier: ref?.tier, note: ref?.note, caps: { ...(ref?.caps ?? {}), ...caps }, source: "custom", ...extra });
+  return key;
+}
+export const updateModel = (key: string, p: Partial<ModelInfo>) => update("models", key, (o) => ({ ...o!, ...p }));
+
+// ---------- skills ----------
+export function parseSkill(text: string, origin: string): Omit<Skill, "id" | "createdAt"> {
+  const clean = text.replace(/<\/?(script|style|iframe)[^>]*>/gi, "").slice(0, 24_000);
+  let meta: Record<string, string> = {}, body = clean;
+  if (clean.trim().startsWith("{")) {
+    try { const j = JSON.parse(clean); meta = { name: j.name, description: j.description, version: j.version, tools: (j.requiredTools ?? []).join(","), dependencies: (j.dependencies ?? []).join(",") }; body = String(j.instructions ?? ""); } catch { /* treat as text */ }
+  } else {
+    const m = /^---\s*\n([\s\S]*?)\n---\s*\n?([\s\S]*)$/.exec(clean);
+    if (m) { m[1].split("\n").forEach((l) => { const i = l.indexOf(":"); if (i > 0) meta[l.slice(0, i).trim().toLowerCase()] = l.slice(i + 1).trim(); }); body = m[2]; }
+  }
+  const list = (v?: string) => (v ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  const version = meta.version || "1.0.0";
+  return { name: (meta.name || origin.replace(/\.[a-z]+$/i, "") || "Imported skill").slice(0, 80), description: (meta.description ?? "").slice(0, 300), instructions: body.trim(), requiredTools: list(meta.tools), permissions: list(meta.permissions), dependencies: list(meta.dependencies), version, scope: "global", versions: [{ version, instructions: body.trim(), ts: Date.now() }], origin, trusted: false };
+}
+export function saveSkill(s: Omit<Skill, "id" | "createdAt"> & { id?: string }): string {
+  const id = s.id ?? uid();
+  update("skills", id, (old) => {
+    const versions = old && old.instructions !== s.instructions ? [{ version: s.version, instructions: s.instructions, ts: Date.now() }, ...old.versions].slice(0, 20) : old?.versions ?? s.versions;
+    return { ...s, id, versions, createdAt: old?.createdAt ?? Date.now() };
+  });
+  return id;
+}
+
+// ---------- repositories ----------
+export async function addRepo(input: string, projectId: string): Promise<string> {
+  const p = parseRepo(input);
+  if (!p) throw new ApiError("invalid_config", "Use owner/name or a GitHub URL.");
+  const token = getState().secrets.github;
+  const info = await getRepo(p.owner, p.name, token);
+  const { tree, truncated } = await getTree(p.owner, p.name, info.default_branch, token);
+  const id = uid();
+  const repo: RepoRef = { id, owner: p.owner, name: p.name, branch: info.default_branch, defaultBranch: info.default_branch, addedAt: Date.now(), tree, truncated };
+  update("repos", id, repo);
+  updateProject(projectId, { repoId: id });
+  return id;
+}
+export async function loadBranch(repoId: string, branch: string) {
+  const r = getState().repos[repoId];
+  const { tree, truncated } = await getTree(r.owner, r.name, branch, getState().secrets.github);
+  update("repos", repoId, { ...r, branch, tree, truncated, indexedAt: undefined });
+}
+
+// ---------- runs ----------
+const controllers = new Map<string, AbortController>();
+async function drive(run: Run) {
+  const s = getState();
+  const graph = graphOf(run.projectId);
+  const ac = new AbortController();
+  controllers.set(run.id, ac);
+  const agents = Object.fromEntries(Object.values(s.agents).filter((a) => a.projectId === run.projectId).map((a) => [a.id, a]));
+  setState((st) => ({ busy: { ...st.busy, ["run:" + run.id]: true } }));
+  try { await executeRun(run, { graph, agents, signal: ac.signal, maxParallel: graph.maxParallel || s.settings.maxParallelAgents, onChange: (r) => update("runs", r.id, r) }); }
+  finally { controllers.delete(run.id); setState((st) => ({ busy: { ...st.busy, ["run:" + run.id]: false } })); }
+}
+export function startRun(projectId: string, objective: string): string {
+  const run = createRun(projectId, objective, graphOf(projectId));
+  update("runs", run.id, run);
+  void drive(run);
+  return run.id;
+}
+export const cancelRun = (id: string) => controllers.get(id)?.abort();
+export const resumeRun = (id: string) => { const r = getState().runs[id]; if (r && !controllers.has(id)) { const n = prepareResume(r); update("runs", id, n); void drive(n); } };
+export const retryTask = (id: string, taskId: string) => { const r = getState().runs[id]; if (r && !controllers.has(id)) { const n = prepareRetry(r, taskId); update("runs", id, n); void drive(n); } };
+
+// ---------- data ----------
+const DATA_COLLS = ["projects", "conversations", "agents", "graphs", "providers", "models", "skills", "customTools", "toolConfigs", "media", "runs", "reports", "usage"] as const;
+export function exportData(projectId?: string) {
+  const s = getState();
+  const out: Record<string, unknown> = {};
+  for (const c of DATA_COLLS) {
+    let items = Object.values(s[c] as Record<string, { id?: string; projectId?: string }>);
+    if (projectId) items = items.filter((x) => (c === "projects" ? x.id === projectId : "projectId" in x ? x.projectId === projectId : c === "skills" || c === "customTools"));
+    if (c === "providers" && projectId) continue;
+    out[c] = c === "graphs" ? items : items;
+  }
+  return { format: "nexus-workspace", version: 1, exportedAt: new Date().toISOString(), scope: projectId ? "project" : "workspace", note: "API keys, GitHub and search tokens are never exported.", settings: projectId ? undefined : s.settings, data: out };
+}
+export function importData(json: unknown): number {
+  const j = json as { format?: string; data?: Record<string, unknown[]>; settings?: object };
+  if (!j || j.format !== "nexus-workspace" || !j.data) throw new Error("Not a Nexus workspace export.");
+  let n = 0;
+  for (const c of DATA_COLLS) {
+    const items = j.data[c];
+    if (!Array.isArray(items)) continue;
+    for (const it of items as { id?: string; projectId?: string; key?: string }[]) {
+      const id = c === "graphs" ? it.projectId : c === "models" ? it.key : it.id;
+      if (!id || typeof id !== "string") continue;
+      update(c, id, it as never); n++;
+    }
+  }
+  return n;
+}
+export async function wipeEverything() { await clearAll(); location.reload(); }

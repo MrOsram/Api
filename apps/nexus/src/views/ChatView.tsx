@@ -1,0 +1,144 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Conversation, Message } from "../core/types";
+import { patchSettings, useStore } from "../state/store";
+import { createConversation, updateConversation } from "../state/actions";
+import { editAndResend, sendMessage } from "../state/chat";
+import { Markdown } from "../ui/Markdown";
+import { Composer } from "../ui/Composer";
+import { Badge, Btn, Dots, Icon, IconBtn, Spinner, Textarea, useT } from "../ui/kit";
+import { fmtNum, fmtUsd } from "../core/tokens";
+import { cn } from "../utils/cn";
+
+const SUGGEST = [
+  ["Plan a product launch", "/plan Plan the launch of a developer tool in 6 weeks"],
+  ["Explain a concept", "Explain how CRDTs work, with a short example"],
+  ["Deep research", "/research What are the trade-offs of local-first software?"],
+  ["Review my code", "/code Review this function for bugs:\n```ts\n\n```"],
+];
+
+function ToolEvents({ m }: { m: Message }) {
+  if (!m.toolEvents?.length) return null;
+  return (
+    <div className="my-2 space-y-1.5">
+      {m.toolEvents.map((e) => (
+        <details key={e.id} className="group rounded-lg border border-line bg-panel2/60 text-xs">
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-2.5 py-1.5">
+            {e.status === "running" || e.status === "pending" ? <Spinner /> : <Icon n={e.status === "done" ? "check" : "alert"} className={cn("size-3.5", e.status === "done" ? "text-emerald-400" : "text-amber-400")} />}
+            <code className="font-semibold">{e.tool}</code>
+            <span className="truncate text-muted">{JSON.stringify(e.args).slice(0, 80)}</span>
+            <Badge tone={e.status === "done" ? "ok" : e.status === "error" || e.status === "denied" ? "err" : "warn"} className="ms-auto">{e.status === "pending" ? "awaiting approval" : e.status}</Badge>
+            {e.ms !== undefined && <span className="text-muted">{e.ms}ms</span>}
+          </summary>
+          <div className="space-y-1 border-t border-line p-2.5 font-mono text-[11px] text-muted" dir="ltr">
+            <div><b>args</b> {JSON.stringify(e.args, null, 1)}</div>
+            {(e.result || e.error) && <div className={e.error ? "text-red-400" : ""}><b>{e.error ? "error" : "result"}</b> {(e.error ?? e.result)!.slice(0, 1200)}</div>}
+          </div>
+        </details>
+      ))}
+    </div>
+  );
+}
+
+function MessageView({ m, conv, last }: { m: Message; conv: Conversation; last: boolean }) {
+  const models = useStore((s) => s.models), agents = useStore((s) => s.agents);
+  const [edit, setEdit] = useState(false), [draft, setDraft] = useState(m.content), [copied, setCopied] = useState(false);
+  const user = m.role === "user";
+  const model = m.modelKey ? models[m.modelKey] : undefined;
+  const agent = m.agentId ? agents[m.agentId] : undefined;
+  if (m.notice === "system") return <div className="fade-up mx-auto my-2 max-w-3xl rounded-lg border border-dashed border-line px-3 py-2 text-center text-xs text-muted"><Markdown text={m.content} /></div>;
+  return (
+    <div className={cn("fade-up group mx-auto w-full max-w-3xl px-4 py-2.5 sm:px-6", user && "flex justify-end")}>
+      <div className={cn("min-w-0", user ? "max-w-[88%] rounded-2xl rounded-ee-md bg-panel2 px-4 py-2.5" : "w-full")}>
+        {!user && (
+          <div className="mb-1 flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
+            <span className="grid size-5 place-items-center rounded-md bg-accent/15 text-[11px]">{agent?.avatar ?? <Icon n="spark" className="size-3 text-accent" />}</span>
+            <span className="font-medium text-fg">{agent?.name ?? "Assistant"}</span>
+            {model && <span>· {model.name}</span>}
+            {m.mode && m.mode !== "ask" && <Badge tone="accent">{m.mode}</Badge>}
+          </div>
+        )}
+        {m.attachments?.length ? <div className="mb-2 flex flex-wrap gap-2">{m.attachments.map((a) => a.kind === "image" ? <img key={a.id} src={a.dataUrl} alt={a.name} className="max-h-40 rounded-lg border border-line" /> : <Badge key={a.id}><Icon n="file" className="size-3" />{a.name}</Badge>)}</div> : null}
+        {edit ? (
+          <div className="space-y-2"><Textarea value={draft} rows={4} onChange={(e) => setDraft(e.target.value)} dir="auto" />
+            <div className="flex gap-2"><Btn s="sm" v="primary" onClick={() => { setEdit(false); void editAndResend(conv.id, m.id, draft); }}>Save & resend</Btn><Btn s="sm" v="ghost" onClick={() => setEdit(false)}>Cancel</Btn></div></div>
+        ) : user ? <div dir="auto" className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{m.content}</div>
+          : m.content ? <Markdown text={m.content} citations={m.citations} /> : m.streaming && !m.toolEvents?.length ? <Dots /> : null}
+        {!user && <ToolEvents m={m} />}
+        {m.media?.map((x, i) => x.type === "image" ? <img key={i} src={x.url} alt={x.prompt ?? "generated"} className="my-2 max-h-[28rem] rounded-xl border border-line" /> : x.type === "video" ? <video key={i} src={x.url} controls className="my-2 max-h-96 rounded-xl" /> : <audio key={i} src={x.url} controls className="my-2" />)}
+        {m.streaming && m.content && <span className="ms-1 inline-block"><Dots /></span>}
+        {m.error && <div role="alert" className="mt-2 flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300"><Icon n="alert" className="mt-0.5 size-4" /><span className="break-words">{m.error}</span></div>}
+        {m.notice && m.notice !== "system" && <div className="mt-1.5 text-[11px] text-muted">{m.notice}</div>}
+        {!user && !m.streaming && (m.usage || m.content) && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px] text-muted opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
+            <IconBtn n={copied ? "check" : "copy"} label="Copy" className="size-7" onClick={() => { void navigator.clipboard?.writeText(m.content); setCopied(true); setTimeout(() => setCopied(false), 1200); }} />
+            {last && <IconBtn n="refresh" label="Regenerate" className="size-7" onClick={() => void sendMessage(conv.id, { text: "", regenerate: true })} />}
+            {m.usage && <span title={m.usage.estimated ? "Estimated by Nexus (provider reported no usage)" : "Reported by the provider"}>{fmtNum(m.usage.input)} in{m.usage.cached ? ` (${fmtNum(m.usage.cached)} cached)` : ""} · {fmtNum(m.usage.output)} out{m.usage.estimated ? " ~est" : ""} · {fmtUsd(m.cost ?? 0)}</span>}
+          </div>
+        )}
+        {user && !edit && <div className="mt-1 flex justify-end opacity-0 transition group-hover:opacity-100 focus-within:opacity-100"><IconBtn n="edit" label="Edit" className="size-7" onClick={() => { setDraft(m.content); setEdit(true); }} /></div>}
+      </div>
+    </div>
+  );
+}
+
+export function ChatView() {
+  const t = useT();
+  const convId = useStore((s) => s.settings.activeConversationId);
+  const conversations = useStore((s) => s.conversations);
+  const providers = useStore((s) => s.providers);
+  const projectId = useStore((s) => s.settings.activeProjectId);
+  const projects = useStore((s) => s.projects);
+  const conv = convId ? conversations[convId] : undefined;
+  const scroller = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const [limit, setLimit] = useState(60);
+  const count = conv?.messages.length ?? 0;
+  const lastContent = conv?.messages[count - 1]?.content.length;
+
+  useEffect(() => { setLimit(60); stick.current = true; }, [convId]);
+  useEffect(() => { const el = scroller.current; if (el && stick.current) el.scrollTop = el.scrollHeight; }, [count, lastContent, convId]);
+  const shown = useMemo(() => conv?.messages.slice(-limit) ?? [], [conv?.messages, limit]);
+
+  if (!conv) {
+    const noProv = Object.keys(providers).length === 0;
+    return (
+      <div className="flex h-full flex-col">
+        <div className="grid flex-1 place-items-center overflow-y-auto px-5 py-10">
+          <div className="fade-up w-full max-w-2xl space-y-8 text-center">
+            <div>
+              <div className="mx-auto mb-4 grid size-14 place-items-center rounded-2xl bg-gradient-to-br from-accent to-sky-500 text-white shadow-xl shadow-accent/20"><Icon n="spark" className="size-7" /></div>
+              <h1 className="text-3xl font-semibold tracking-tight">{t("Welcome")} <span className="text-accent">Nexus</span></h1>
+              <p className="mt-2 text-muted">Local-first multi-agent workspace · {projects[projectId]?.name}. Bring your own API keys; nothing leaves your browser except calls to the providers you choose.</p>
+            </div>
+            {noProv ? (
+              <div className="rounded-2xl border border-line bg-panel p-5 text-start">
+                <div className="mb-1 font-semibold">{t("Add your first provider to start chatting")}</div>
+                <p className="mb-3 text-sm text-muted">OpenAI (GPT-6.3 Astra), Anthropic, Gemini, DeepSeek, Mistral, xAI, Qwen, OpenRouter, MiaRouter, Coarena, local models, or any custom endpoint.</p>
+                <Btn v="primary" icon="plug" onClick={() => patchSettings({ view: "providers" })}>{t("Add provider")}</Btn>
+              </div>
+            ) : (
+              <div className="grid gap-2 sm:grid-cols-2">
+                {SUGGEST.map(([l, p]) => <button key={l} onClick={() => { const id = createConversation(); setTimeout(() => void sendMessage(id, { text: p }), 0); }} className="rounded-xl border border-line bg-panel p-3.5 text-start text-sm transition hover:border-accent/50 hover:bg-panel2"><div className="font-medium">{l}</div><div className="mt-0.5 line-clamp-1 text-xs text-muted">{p}</div></button>)}
+              </div>
+            )}
+            <Btn v="soft" icon="plus" onClick={() => createConversation()}>{t("New chat")}</Btn>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex items-center gap-2 border-b border-line px-4 py-2 sm:px-6">
+        <input aria-label="Conversation title" value={conv.title} onChange={(e) => updateConversation(conv.id, { title: e.target.value })} className="min-w-0 flex-1 truncate bg-transparent text-sm font-medium outline-none" />
+        {conv.summary && <Badge tone="info" className="shrink-0" >summary active</Badge>}
+      </div>
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto py-3" onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120; }}>
+        {conv.messages.length === 0 && <div className="grid h-full place-items-center px-6 text-center text-sm text-muted"><div><Icon n="chat" className="mx-auto mb-2 size-8 opacity-40" />Start the conversation below.<br />Try <code className="text-accent">/research</code>, <code className="text-accent">/plan</code> or <code className="text-accent">@agent</code>.</div></div>}
+        {conv.messages.length > limit && <div className="mb-2 text-center"><Btn s="sm" v="ghost" onClick={() => setLimit(limit + 60)}>Show {Math.min(60, conv.messages.length - limit)} earlier messages</Btn></div>}
+        {shown.map((m, i) => <MessageView key={m.id} m={m} conv={conv} last={i === shown.length - 1 && m.role === "assistant"} />)}
+      </div>
+      <Composer conv={conv} />
+    </div>
+  );
+}

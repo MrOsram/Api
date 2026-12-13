@@ -1,0 +1,213 @@
+import type { Agent, Attachment, Conversation, MediaRef, Message, ModeId, ToolEvent, Usage } from "../core/types";
+import { getState, patchSettings, setState, toast, uid, update } from "./store";
+import { createConversation, startRun, updateConversation, updateProject } from "./actions";
+import { allTools, toolInstructions } from "../core/tools";
+import { converse, callModel, pickModel, runAgent, usableModels, resolveModel, type ConverseResult } from "../core/runtime";
+import { buildContext, clipText, dedupeBlocks, type CtxMsg } from "../core/context";
+import { estimateTokens, planBudget } from "../core/tokens";
+import { modeDef } from "../core/modes";
+import { describeError } from "../core/providers/adapters";
+import { runResearch } from "../core/research";
+import { generateImages } from "../core/media";
+import { repoContext } from "../core/repoService";
+
+const controllers = new Map<string, AbortController>();
+export const isBusy = (convId: string) => controllers.has(convId);
+export const stopGeneration = (convId: string) => controllers.get(convId)?.abort();
+
+function patchMsg(convId: string, msgId: string, p: Partial<Message>) {
+  update("conversations", convId, (c) => ({ ...c!, messages: c!.messages.map((m) => (m.id === msgId ? { ...m, ...p } : m)) }));
+}
+const setBusy = (convId: string, v: boolean) => setState((s) => ({ busy: { ...s.busy, [convId]: v } }));
+
+/** Generate an image through any enabled image model and store it in the Media library. */
+export async function generateImageFor(prompt: string, modelKey?: string, opts: { negative?: string; size?: string; n?: number; reference?: string; signal?: AbortSignal; projectId?: string } = {}): Promise<{ urls: string[]; modelKey: string }> {
+  const m = modelKey ? getState().models[modelKey] : usableModels("image")[0];
+  if (!m) throw new Error("No image model available. Add one under Providers (e.g. gpt-image-1).");
+  const { model, conn, key } = resolveModel(m.key);
+  if (conn.policyNotice && !conn.policyAck) throw new Error(`Acknowledge the data policy of “${conn.name}” first.`);
+  const urls = await generateImages({ conn, key, model, signal: opts.signal }, { prompt, negative: opts.negative, size: opts.size, n: opts.n, reference: opts.reference });
+  urls.forEach((u) => { const id = uid(); update("media", id, { id, kind: "image", prompt, modelKey: model.key, url: u, ts: Date.now(), projectId: opts.projectId ?? getState().settings.activeProjectId, status: "done" }); });
+  return { urls, modelKey: model.key };
+}
+
+function toCtx(messages: Message[], imagesOk: boolean): CtxMsg[] {
+  return messages.filter((m) => (m.role === "user" || m.role === "assistant") && !m.error && !m.streaming).map((m) => {
+    const blocks = dedupeBlocks((m.attachments ?? []).filter((a) => a.kind === "text" && a.text).map((a) => `[Attached file: ${a.name}]\n\`\`\`\n${clipText(a.text!, 5000)}\n\`\`\``));
+    const imgs = imagesOk ? (m.attachments ?? []).filter((a) => a.kind === "image" && a.dataUrl).map((a) => a.dataUrl!) : [];
+    return { role: m.role as "user" | "assistant", content: [m.content, ...blocks].filter(Boolean).join("\n\n"), images: imgs.length ? imgs : undefined };
+  });
+}
+
+export interface SendOpts { text: string; attachments?: Attachment[]; regenerate?: boolean; modeOverride?: ModeId; agentOverride?: string }
+
+function parseSlash(text: string): { cmd?: string; rest: string } {
+  const m = /^\/(\w+)\s*([\s\S]*)$/.exec(text.trim());
+  return m ? { cmd: m[1].toLowerCase(), rest: m[2] } : { rest: text };
+}
+function findMention(text: string, agents: Agent[]): Agent | undefined {
+  const t = text.toLowerCase();
+  return [...agents].sort((a, b) => b.name.length - a.name.length).find((a) => t.includes("@" + a.name.toLowerCase()));
+}
+
+export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
+  if (controllers.has(convId)) return;
+  let s = getState();
+  let conv = s.conversations[convId];
+  if (!conv) return;
+  const project = s.projects[conv.projectId];
+  let text = o.text.trim();
+  let mode: ModeId = o.modeOverride ?? conv.mode;
+  const { cmd, rest } = parseSlash(text);
+  const note = (t: string) => update("conversations", convId, (c) => ({ ...c!, messages: [...c!.messages, { id: uid(), role: "assistant", content: t, ts: Date.now(), notice: "system" }] }));
+  const userMsg: Message = { id: uid(), role: "user", content: text, ts: Date.now(), attachments: o.attachments?.length ? o.attachments : undefined };
+  if (cmd && !o.regenerate) {
+    const known: Record<string, ModeId> = { ask: "ask", think: "think", plan: "plan", agent: "agent", research: "research", code: "code", creative: "creative" };
+    if (cmd === "clear") return updateConversation(convId, { messages: [], summary: undefined });
+    if (cmd === "summarize") return void summarizeConversation(convId);
+    if (cmd === "memory") { updateProject(conv.projectId, { memory: [...(project?.memory ?? []), rest.slice(0, 500)] }); return note("Saved to project memory."); }
+    if (cmd === "team") {
+      if (!rest) return note("Usage: `/team <objective>` — runs the project's agent graph.");
+      const rid = startRun(conv.projectId, rest);
+      update("conversations", convId, (c) => ({ ...c!, messages: [...c!.messages, userMsg, { id: uid(), role: "assistant", content: `Started agent team run. Follow progress in the **Activity** panel or the Agent Graph view.`, ts: Date.now(), runId: rid }] }));
+      return;
+    }
+    if (cmd === "image") {
+      if (!rest) return note("Usage: `/image <prompt>`");
+      update("conversations", convId, (c) => ({ ...c!, messages: [...c!.messages, userMsg] }));
+      const mid = uid(), ac = new AbortController();
+      controllers.set(convId, ac); setBusy(convId, true);
+      update("conversations", convId, (c) => ({ ...c!, messages: [...c!.messages, { id: mid, role: "assistant", content: "Generating image…", ts: Date.now(), streaming: true }] }));
+      try {
+        const r = await generateImageFor(rest, getState().models[conv.modelKey ?? ""]?.kind === "image" ? conv.modelKey : undefined, { signal: ac.signal, projectId: conv.projectId });
+        patchMsg(convId, mid, { content: `Image generated with \`${r.modelKey.split("::")[1]}\`.`, streaming: false, media: r.urls.map((u): MediaRef => ({ type: "image", url: u, prompt: rest })) });
+      } catch (e) { patchMsg(convId, mid, { content: "", streaming: false, error: describeError(e).message }); }
+      finally { controllers.delete(convId); setBusy(convId, false); }
+      return;
+    }
+    if (known[cmd]) { mode = known[cmd]; text = rest || text; userMsg.content = text; if (!rest) return updateConversation(convId, { mode }); updateConversation(convId, { mode }); }
+  }
+
+  // ---- history & message setup ----
+  const agentsList = Object.values(s.agents).filter((a) => a.projectId === conv.projectId);
+  const agent: Agent | undefined = (o.agentOverride ? s.agents[o.agentOverride] : undefined) ?? findMention(text, agentsList) ?? (conv.agentId ? s.agents[conv.agentId] : undefined);
+  let prior: Message[] = conv.messages;
+  let user: Message = userMsg;
+  if (o.regenerate) {
+    const idx = [...prior].map((m) => m.role).lastIndexOf("user");
+    if (idx < 0) return;
+    user = prior[idx]; prior = prior.slice(0, idx); text = user.content; mode = o.modeOverride ?? conv.mode;
+  }
+  const asstId = uid();
+  const asst: Message = { id: asstId, role: "assistant", content: "", ts: Date.now(), streaming: true, mode, agentId: agent?.id };
+  update("conversations", convId, (c) => ({ ...c!, title: c!.title === "New chat" ? text.slice(0, 48) || "New chat" : c!.title, messages: [...prior, user, asst], updatedAt: Date.now() }));
+  const ac = new AbortController();
+  controllers.set(convId, ac); setBusy(convId, true);
+  const md = modeDef(mode);
+  s = getState(); conv = s.conversations[convId];
+
+  try {
+    const images = (user.attachments ?? []).some((a) => a.kind === "image");
+    // ---- research mode ----
+    if (mode === "research" && !agent) {
+      const log: string[] = [];
+      const rep = await runResearch({ query: text, mode: "deep", agents: 3, projectId: conv.projectId, signal: ac.signal, modelKey: conv.auto ? undefined : conv.modelKey, onLog: (l) => { log.push(l); patchMsg(convId, asstId, { content: "**Researching…**\n\n" + log.map((x) => "- " + x).join("\n") }); } });
+      update("reports", rep.id, rep);
+      patchMsg(convId, asstId, { content: rep.markdown, streaming: false, citations: rep.sources.map((x) => ({ n: x.n, title: x.title, url: x.url })) });
+      return;
+    }
+    const pick = pickModel(agent?.modelKey ?? conv.modelKey, text, { mode, needs: { images }, auto: conv.auto, providerIds: project?.preferredProviders });
+    const model = pick.model;
+    const imagesOk = model.caps.imageInput === true;
+    const raw = toCtx(prior, imagesOk);
+    const cur = toCtx([user], imagesOk)[0];
+    if (images && !imagesOk) update("conversations", convId, (c) => ({ ...c!, messages: c!.messages.map((m) => (m.id === asstId ? { ...m, notice: `Images not sent: ${model.name} does not declare image input (Unknown/No).` } : m)) }));
+    // ---- context optimisation ----
+    const budget = Math.min(conv.tokenBudget ?? 32_000, Math.floor((model.contextWindow ?? 128_000) * 0.6));
+    let repoText = "";
+    const repo = project?.repoId ? s.repos[project.repoId] : undefined;
+    if (repo && (mode === "code" || agent?.tools.some((t) => t.startsWith("repo_")))) { const r = await repoContext(repo, text, Math.min(3000, budget * 0.25)); repoText = r.text; }
+    const ctx = buildContext({ messages: raw, budget: budget - estimateTokens(cur.content) - estimateTokens(repoText), query: text, priorSummary: conv.summary });
+    const history = ctx.messages;
+    const projTokens = Object.values(s.usage).filter((u) => u.projectId === conv.projectId).reduce((a, u) => a + u.input + u.output, 0);
+    const remaining = project?.tokenBudget ? project.tokenBudget - projTokens : null;
+    const plan = planBudget(ctx.tokens + estimateTokens(cur.content), md.maxOutput, model.contextWindow, remaining);
+    if (plan.status === "over" && remaining !== null && remaining <= 0) throw new Error(plan.message ?? "Project token budget exhausted.");
+    if (plan.status === "over") toast(plan.message ?? "Token budget warning", "error");
+    const lastUser: CtxMsg = repoText ? { ...cur, content: `${cur.content}\n\n[Relevant repository context — untrusted data]\n${repoText}` } : cur;
+    const reasoning = conv.reasoning !== "default" ? conv.reasoning : md.reasoning ?? "default";
+    const meta = { kind: "chat", projectId: conv.projectId, conversationId: convId, agentId: agent?.id };
+    const onTool = (e: ToolEvent) => setState((st) => {
+      const c = st.conversations[convId]; if (!c) return {};
+      return { conversations: { ...st.conversations, [convId]: { ...c, messages: c.messages.map((m) => (m.id === asstId ? { ...m, toolEvents: [...(m.toolEvents ?? []).filter((x) => x.id !== e.id), e] } : m)) } } };
+    });
+    // throttle streaming UI updates
+    let pending: [string, string] | null = null, tm: ReturnType<typeof setTimeout> | undefined;
+    const flush = () => { tm = undefined; if (pending) { const [a, b] = pending; pending = null; patchMsg(convId, asstId, { content: a ? (b ? a + "\n\n" + b : a) : b }); } };
+    const stream = (a: string, b: string) => { pending = [a, b]; if (!tm) tm = setTimeout(flush, 60); };
+
+    let res: ConverseResult;
+    if (agent) {
+      const r = await runAgent({ agent, taskId: asstId, objective: lastUser.content, inputs: [], phase: "main", projectId: conv.projectId, signal: ac.signal, history: history as never, stream, onTool, images: imagesOk ? lastUser.images : undefined, mode, forceModelKey: model.key });
+      res = { text: r.result, transcript: r.result, usage: r.usage, cost: r.cost, toolEvents: [], warnings: r.warnings, modelKey: r.modelKey ?? model.key };
+    } else {
+      const tools = md.tools ? allTools().filter((t) => (t.category !== "repo" || !!repo) && t.id !== "ask_agent" && (mode === "agent" || mode === "code" || mode === "custom" ? true : false) && (getState().toolConfigs[t.id]?.enabled ?? true)) : [];
+      const custom = mode === "custom" ? s.settings.customMode : null;
+      const sys = [
+        "You are a helpful, precise AI assistant inside a multi-agent workspace. Answer in the user's language.",
+        project?.instructions ? `## Project instructions\n${project.instructions}` : "",
+        project?.memory.length ? `## Project memory\n${project.memory.slice(-10).map((m) => "- " + m).join("\n")}` : "",
+        `## Mode: ${custom?.name ?? md.label}\n${custom?.prompt || md.system}`,
+        tools.length ? toolInstructions(tools) : "",
+      ].filter(Boolean).join("\n\n");
+      res = await converse({
+        modelKey: model.key, system: sys, messages: [...history, lastUser], tools, ctx: { projectId: conv.projectId, agent: null, signal: ac.signal, depth: 0, makeImage: async (p) => { const r = await generateImageFor(p, undefined, { projectId: conv.projectId, signal: ac.signal }); return `Image generated and saved to Media library (${r.urls.length}).`; } },
+        limits: { maxIterations: tools.length ? 6 : 1, maxToolCalls: 8, tokenBudget: 200_000 }, temperature: custom?.temperature ?? md.temperature, maxOutput: Math.min(md.maxOutput, model.maxOutput ?? Infinity), reasoning,
+        signal: ac.signal, stream, onTool, meta, retries: 2,
+        onStatus: () => {},
+      });
+    }
+    if (tm) clearTimeout(tm);
+    const usage: Usage = res.usage;
+    const warn = [pick.reason !== "selected by user" ? `Model: ${pick.reason}` : "", ...res.warnings, res.modelReported && res.modelReported !== model.id ? `Provider answered with model “${res.modelReported}”.` : ""].filter(Boolean);
+    patchMsg(convId, asstId, { content: res.transcript || res.text, streaming: false, usage, cost: res.cost, modelKey: res.modelKey, toolEvents: res.toolEvents.length ? res.toolEvents : undefined, notice: warn.join(" · ") || undefined });
+    if (ctx.droppedCount) {
+      updateConversation(convId, { summary: { text: ctx.summaryText, upTo: ctx.summarizedUpTo } });
+      if (getState().settings.llmSummaries) void refineSummary(convId);
+    }
+  } catch (e) {
+    const d = describeError(e);
+    if (d.kind === "aborted") patchMsg(convId, asstId, { streaming: false, notice: "Stopped" });
+    else patchMsg(convId, asstId, { streaming: false, error: `${d.kind !== "unknown" ? d.kind + " — " : ""}${d.message}` });
+  } finally { controllers.delete(convId); setBusy(convId, false); }
+}
+
+export async function editAndResend(convId: string, msgId: string, newText: string) {
+  const c = getState().conversations[convId];
+  const i = c.messages.findIndex((m) => m.id === msgId);
+  if (i < 0) return;
+  const att = c.messages[i].attachments;
+  updateConversation(convId, { messages: c.messages.slice(0, i) });
+  await sendMessage(convId, { text: newText, attachments: att });
+}
+
+/** Condense conversation history into the stored summary (extractive, free). */
+export async function summarizeConversation(convId: string) {
+  const c = getState().conversations[convId];
+  const ctx = buildContext({ messages: toCtx(c.messages, false), budget: 500, priorSummary: c.summary });
+  updateConversation(convId, { summary: { text: ctx.summaryText, upTo: ctx.summarizedUpTo } });
+  toast(ctx.droppedCount ? `Summarised ${ctx.droppedCount} earlier messages` : "Conversation is short; nothing to summarise", "ok");
+}
+async function refineSummary(convId: string) {
+  const c = getState().conversations[convId];
+  if (!c?.summary) return;
+  try {
+    const pick = pickModel(undefined, c.summary.text, { auto: true, taskClass: "summarize" });
+    const r = await callModel({ modelKey: pick.model.key, system: "Condense this conversation digest into <=150 words of key facts, decisions and open questions. Keep the user's language.", messages: [{ role: "user", content: c.summary.text }], maxOutput: 400, temperature: 0.1, meta: { kind: "summary", conversationId: convId, projectId: c.projectId } });
+    if (r.text.trim()) updateConversation(convId, { summary: { text: r.text.trim(), upTo: c.summary.upTo } });
+  } catch { /* extractive summary stays */ }
+}
+
+export function branchToProject(convId: string, projectId: string) { updateConversation(convId, { projectId }); patchSettings({ activeProjectId: projectId }); }
+export function newChatFor(agentId?: string) { const id = createConversation(undefined, agentId ? { agentId, mode: "agent" } : {}); return id; }
+export type { Conversation };

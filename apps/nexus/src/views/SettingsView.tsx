@@ -1,0 +1,99 @@
+import { useRef, useState } from "react";
+import { deleteAllKeys, disableVault, enableVault, lockVault, patchSettings, setSecret, toast, useStore } from "../state/store";
+import { exportData, importData, updateProject, wipeEverything } from "../state/actions";
+import { Badge, Btn, Card, Field, Input, Page, Row, Select, Textarea, Toggle, useT } from "../ui/kit";
+import { cn } from "../utils/cn";
+import { maskKey } from "../core/crypto";
+
+const ACCENTS = ["#8b5cf6", "#6366f1", "#38bdf8", "#14b8a6", "#22c55e", "#f59e0b", "#f97316", "#f43f5e", "#ec4899"];
+const download = (name: string, data: unknown) => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
+
+export function SettingsView() {
+  const t = useT();
+  const st = useStore((s) => s.settings), vault = useStore((s) => s.vault), secrets = useStore((s) => s.secrets);
+  const pid = st.activeProjectId, project = useStore((s) => s.projects[pid]), skills = useStore((s) => s.skills), providers = useStore((s) => s.providers);
+  const [pass, setPass] = useState(""), [pass2, setPass2] = useState(""), [tav, setTav] = useState(""), [gh, setGh] = useState("");
+  const file = useRef<HTMLInputElement>(null);
+  return (
+    <Page title={t("Settings")} sub="Everything is stored locally in this browser">
+      <div className="mx-auto max-w-3xl space-y-5 p-4 sm:p-7">
+        <Card>
+          <h2 className="mb-1 font-semibold">{t("Appearance")}</h2>
+          <Row label={t("Theme")}><Select value={st.theme} onChange={(e) => patchSettings({ theme: e.target.value as "dark" | "light" })} className="w-36"><option value="dark">{t("Dark")}</option><option value="light">{t("Light")}</option></Select></Row>
+          <Row label={t("Language")} hint="Switches layout direction (RTL/LTR) too"><Select value={st.lang} onChange={(e) => patchSettings({ lang: e.target.value as "en" | "fa" })} className="w-36"><option value="en">English</option><option value="fa">فارسی</option></Select></Row>
+          <Row label={t("Accent")}><div className="flex gap-1.5">{ACCENTS.map((c) => <button key={c} aria-label={c} onClick={() => patchSettings({ accent: c })} className={cn("size-6 rounded-full border-2", st.accent === c ? "border-fg" : "border-transparent")} style={{ background: c }} />)}<input aria-label="Custom accent" type="color" value={st.accent} onChange={(e) => patchSettings({ accent: e.target.value })} className="size-6 cursor-pointer rounded bg-transparent" /></div></Row>
+          <Row label={t("Density")}><Select value={st.density} onChange={(e) => patchSettings({ density: e.target.value as "compact" | "comfortable" })} className="w-36"><option value="comfortable">{t("Comfortable")}</option><option value="compact">{t("Compact")}</option></Select></Row>
+          <Row label={`${t("Font size")}: ${st.fontSize}px`}><input type="range" min={13} max={19} value={st.fontSize} onChange={(e) => patchSettings({ fontSize: Number(e.target.value) })} aria-label="Font size" className="w-36 accent-[var(--accent)]" /></Row>
+          <Row label="Reduce motion"><Toggle on={st.reducedMotion} label="Reduce motion" onChange={(v) => patchSettings({ reducedMotion: v })} /></Row>
+        </Card>
+
+        <Card>
+          <h2 className="mb-1 font-semibold">Token optimisation</h2>
+          <Row label="Smart model routing" hint="Choose the cheapest capable model per task when a message/agent has no fixed model"><Toggle on={st.router.enabled} label="Smart routing" onChange={(v) => patchSettings({ router: { ...st.router, enabled: v } })} /></Row>
+          <Row label="Prefer cheaper tier" hint="Routes simple work one tier lower"><Toggle on={st.router.preferCheap} label="Prefer cheap" onChange={(v) => patchSettings({ router: { ...st.router, preferCheap: v } })} /></Row>
+          <Row label="Reuse identical results" hint="15-minute cache for identical non-streaming calls (zero cost on hit)"><Toggle on={st.cacheResults} label="Cache" onChange={(v) => patchSettings({ cacheResults: v })} /></Row>
+          <Row label="LLM-refined summaries" hint="Spends a few tokens on a cheap model to improve condensed history (off = free local summaries)"><Toggle on={st.llmSummaries} label="LLM summaries" onChange={(v) => patchSettings({ llmSummaries: v })} /></Row>
+          <Row label="Max parallel agents (default)"><Input type="number" min={1} max={20} value={st.maxParallelAgents} onChange={(e) => patchSettings({ maxParallelAgents: Math.max(1, Number(e.target.value)) })} className="w-20" /></Row>
+        </Card>
+
+        <Card className="space-y-3">
+          <h2 className="font-semibold">Project: {project?.name}</h2>
+          <Field label="Project name"><Input value={project?.name ?? ""} onChange={(e) => updateProject(pid, { name: e.target.value })} /></Field>
+          <Field label="Project instructions (sent to every agent and chat in this project)"><Textarea rows={3} value={project?.instructions ?? ""} onChange={(e) => updateProject(pid, { instructions: e.target.value })} dir="auto" /></Field>
+          <Field label="Project memory (one fact per line)"><Textarea rows={3} value={project?.memory.join("\n") ?? ""} onChange={(e) => updateProject(pid, { memory: e.target.value.split("\n").filter(Boolean) })} dir="auto" /></Field>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Project token budget (total)"><Input type="number" value={project?.tokenBudget ?? ""} placeholder="No limit" onChange={(e) => updateProject(pid, { tokenBudget: e.target.value ? Number(e.target.value) : undefined })} /></Field>
+            <Field label="Preferred providers (for auto-routing)"><div className="flex flex-wrap gap-1.5">{Object.values(providers).map((p) => <button key={p.id} onClick={() => updateProject(pid, { preferredProviders: project?.preferredProviders.includes(p.id) ? project.preferredProviders.filter((x) => x !== p.id) : [...(project?.preferredProviders ?? []), p.id] })} className={cn("rounded-lg border px-2 py-1 text-xs", project?.preferredProviders.includes(p.id) ? "border-accent bg-accent/10 text-accent" : "border-line text-muted")}>{p.name}</button>)}{!Object.keys(providers).length && <span className="text-xs text-muted">No providers</span>}</div></Field>
+          </div>
+          <div className="text-xs text-muted">{Object.keys(skills).length} skills available · attach them in Skills & Tools.</div>
+        </Card>
+
+        <Card className="space-y-3">
+          <h2 className="font-semibold">Custom mode</h2>
+          <div className="grid gap-3 sm:grid-cols-2"><Field label="Name"><Input value={st.customMode.name} onChange={(e) => patchSettings({ customMode: { ...st.customMode, name: e.target.value } })} /></Field><Field label={`Temperature ${st.customMode.temperature}`}><input type="range" min={0} max={1.5} step={0.05} className="w-full accent-[var(--accent)]" value={st.customMode.temperature} onChange={(e) => patchSettings({ customMode: { ...st.customMode, temperature: Number(e.target.value) } })} aria-label="Temperature" /></Field></div>
+          <Field label="System prompt for the Custom mode"><Textarea rows={3} value={st.customMode.prompt} onChange={(e) => patchSettings({ customMode: { ...st.customMode, prompt: e.target.value } })} dir="auto" /></Field>
+        </Card>
+
+        <Card className="space-y-3">
+          <h2 className="font-semibold">Search, browser & GitHub</h2>
+          <Row label="Web search provider" hint={st.search.provider === "wikipedia" ? "Wikipedia only — keyless, CORS-friendly, limited coverage" : "Tavily — general web search (your key)"}><Select value={st.search.provider} onChange={(e) => patchSettings({ search: { ...st.search, provider: e.target.value as "wikipedia" | "tavily" } })} className="w-36"><option value="wikipedia">Wikipedia</option><option value="tavily">Tavily</option></Select></Row>
+          <div className="grid gap-2 sm:grid-cols-[1fr_auto]"><Input type="password" dir="ltr" value={tav} onChange={(e) => setTav(e.target.value)} placeholder={secrets.tavily ? `Tavily key saved: ${maskKey(secrets.tavily)}` : "Tavily API key (tvly-…)"} aria-label="Tavily key" /><Btn disabled={!tav} onClick={() => { setSecret("tavily", tav.trim()); setTav(""); toast("Saved", "ok"); }}>Save</Btn></div>
+          <Row label="Third-party page reader (r.jina.ai)" hint="Opt-in. Lets agents read pages blocked by CORS — the URL is sent to Jina."><Toggle on={st.search.readerOptIn} label="Reader" onChange={(v) => patchSettings({ search: { ...st.search, readerOptIn: v } })} /></Row>
+          <div className="grid gap-2 sm:grid-cols-[1fr_auto]"><Input type="password" dir="ltr" value={gh} onChange={(e) => setGh(e.target.value)} placeholder={secrets.github ? `GitHub token saved: ${maskKey(secrets.github)}` : "GitHub personal access token (fine-grained, read-only recommended)"} aria-label="GitHub token" /><Btn disabled={!gh} onClick={() => { setSecret("github", gh.trim()); setGh(""); toast("Saved", "ok"); }}>Save</Btn></div>
+          <p className="text-xs text-muted">Use a fine-grained token limited to the repositories you need: “Contents: read” (add “write” + “Pull requests” only if you want to open PRs — each write still asks for approval).</p>
+        </Card>
+
+        <Card className="space-y-3">
+          <h2 className="flex items-center gap-2 font-semibold">{t("Privacy")} <Badge tone={vault.exists ? "ok" : "neutral"}>{vault.exists ? t("Encrypted vault") : t("Session only")}</Badge></h2>
+          <p className="text-xs text-muted">By default API keys exist only in memory and vanish on reload. You can persist them encrypted (PBKDF2 → AES-GCM) with a passphrase that is never stored. Local encryption cannot protect against malicious scripts running in this page — keep the site origin clean.</p>
+          {!vault.exists ? (
+            <div className="grid gap-2 sm:grid-cols-3"><Input type="password" placeholder={t("Passphrase")} value={pass} onChange={(e) => setPass(e.target.value)} aria-label="New passphrase" /><Input type="password" placeholder="Repeat" value={pass2} onChange={(e) => setPass2(e.target.value)} aria-label="Repeat passphrase" /><Btn v="primary" icon="lock" disabled={pass.length < 8 || pass !== pass2} onClick={async () => { await enableVault(pass); setPass(""); setPass2(""); toast("Vault enabled — keys are now saved encrypted", "ok"); }}>Enable vault (min 8 chars)</Btn></div>
+          ) : <div className="flex flex-wrap gap-2"><Btn icon="lock" onClick={lockVault}>{t("Lock")}</Btn><Btn v="danger" onClick={() => confirm("Remove the vault? Keys stay in memory until you close the tab.") && void disableVault()}>Disable vault</Btn></div>}
+          <Btn v="danger" icon="trash" onClick={() => confirm("Delete ALL API keys and tokens (memory and vault)?") && void deleteAllKeys().then(() => toast("All keys deleted", "ok"))}>Delete all keys</Btn>
+        </Card>
+
+        <Card className="space-y-3">
+          <h2 className="font-semibold">{t("Data")}</h2>
+          <p className="text-xs text-muted">Exports never contain API keys, GitHub or search tokens. There is no sync: move your workspace between devices with export/import.</p>
+          <div className="flex flex-wrap gap-2">
+            <Btn icon="download" onClick={() => download(`nexus-workspace-${new Date().toISOString().slice(0, 10)}.json`, exportData())}>Export workspace</Btn>
+            <Btn icon="download" onClick={() => download(`nexus-project-${project?.name}.json`, exportData(pid))}>Export this project</Btn>
+            <Btn icon="upload" onClick={() => file.current?.click()}>{t("Import")}</Btn>
+            <input ref={file} type="file" accept="application/json" className="sr-only" aria-label="Import file" onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; try { const n = importData(JSON.parse(await f.text())); toast(`Imported ${n} items`, "ok"); } catch (er) { toast((er as Error).message, "error"); } e.target.value = ""; }} />
+            <Btn v="danger" icon="trash" onClick={() => confirm("Erase ALL local data (chats, agents, providers…)?") && void wipeEverything()}>Erase everything</Btn>
+          </div>
+        </Card>
+
+        <Card className="space-y-2 text-sm">
+          <h2 className="font-semibold">Honest limits of a frontend-only app</h2>
+          <ul className="list-disc space-y-1 ps-5 text-xs text-muted">
+            <li><b>CORS:</b> providers that do not allow browser requests cannot be called directly (no proxy is included on purpose).</li>
+            <li><b>Browser automation (Chromium/CDP, screenshots, form filling):</b> <Badge tone="warn">Unavailable</Badge> — a web page cannot control tabs. Page reading works via fetch (CORS-limited) or the optional reader.</li>
+            <li><b>Sync:</b> none. Use export/import.</li>
+            <li>Token counts without provider usage data are estimates and are labelled as such.</li>
+          </ul>
+        </Card>
+      </div>
+    </Page>
+  );
+}

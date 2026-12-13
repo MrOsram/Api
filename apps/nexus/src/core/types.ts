@@ -1,0 +1,155 @@
+// Central domain types. Pure types only: no runtime imports.
+export type Lang = "en" | "fa";
+export type Protocol = "openai-chat" | "openai-responses" | "anthropic-messages";
+export type AuthType = "bearer" | "x-api-key" | "custom-header" | "none";
+export type Effort = "none" | "low" | "medium" | "high" | "xhigh" | "max";
+export type ReasoningLevel = "default" | Effort;
+export type ModelKind = "chat" | "image" | "video" | "stt" | "tts" | "embedding";
+
+/** undefined = Unknown (never presented as supported). */
+export interface ModelCaps {
+  streaming?: boolean; tools?: boolean; structured?: boolean; imageInput?: boolean; imageGen?: boolean;
+  audioIn?: boolean; audioOut?: boolean; videoIn?: boolean; videoGen?: boolean; reasoning?: boolean;
+  embeddings?: boolean; files?: boolean;
+}
+
+export interface ModelInfo {
+  key: string; // `${providerId}::${id}`
+  providerId: string;
+  id: string;
+  name: string;
+  kind: ModelKind;
+  contextWindow?: number;
+  maxOutput?: number;
+  priceIn?: number; // USD per 1M tokens
+  priceOut?: number;
+  priceCached?: number;
+  caps: ModelCaps;
+  efforts?: Effort[];
+  tier?: 1 | 2 | 3 | 4;
+  source: "seed" | "live" | "custom";
+  protocol?: Protocol;
+  note?: string;
+}
+
+export interface Endpoints { chat: string; responses: string; messages: string; models: string }
+export interface VideoAdapter { kind: "openai-videos" | "none"; submit: string; status: string; content: string }
+
+export interface ProviderConn {
+  id: string;
+  presetId: string;
+  name: string;
+  baseUrl: string;
+  protocol: Protocol;
+  auth: AuthType;
+  authHeader?: string;
+  headers: Record<string, string>;
+  endpoints: Endpoints;
+  maxTokensParam: "max_tokens" | "max_completion_tokens";
+  streamUsage: boolean;
+  idStyle?: "dash";
+  timeoutMs: number;
+  retries: number;
+  maxConcurrency: number;
+  enabled: boolean;
+  defaultModel?: string;
+  fallbackModel?: string; // model key
+  budgetUsd?: number;
+  policyNotice?: string;
+  policyAck?: boolean;
+  status: "unknown" | "ok" | "error";
+  lastError?: string;
+  lastCheck?: number;
+  modelsFetchedAt?: number;
+  video?: VideoAdapter;
+  createdAt: number;
+}
+
+export interface Usage { input: number; output: number; cached: number; reasoning?: number; estimated: boolean }
+export interface UsageRecord extends Usage {
+  id: string; ts: number; providerId: string; modelKey: string; agentId?: string; projectId?: string;
+  conversationId?: string; cost: number; kind: string;
+}
+
+export interface Attachment { id: string; name: string; mime: string; size: number; kind: "image" | "text" | "other"; dataUrl?: string; text?: string }
+export interface Citation { n: number; title: string; url: string }
+export interface ToolEvent { id: string; tool: string; args: unknown; result?: string; error?: string; status: "pending" | "running" | "done" | "error" | "denied"; ms?: number; agentId?: string }
+export interface MediaRef { type: "image" | "video" | "audio"; url: string; prompt?: string }
+export interface Message {
+  id: string; role: "user" | "assistant" | "system"; content: string; ts: number;
+  attachments?: Attachment[]; modelKey?: string; agentId?: string; usage?: Usage; cost?: number; toolEvents?: ToolEvent[];
+  citations?: Citation[]; error?: string; streaming?: boolean; media?: MediaRef[]; mode?: string; runId?: string; notice?: string;
+}
+
+export type ModeId = "ask" | "think" | "plan" | "agent" | "research" | "code" | "creative" | "custom";
+export interface Conversation {
+  id: string; projectId: string; title: string; messages: Message[]; modelKey?: string; agentId?: string;
+  mode: ModeId; reasoning: ReasoningLevel; summary?: { text: string; upTo: number }; tokenBudget?: number;
+  auto: boolean; pinned?: boolean; createdAt: number; updatedAt: number;
+}
+
+export interface Project {
+  id: string; name: string; instructions: string; memory: string[]; tokenBudget?: number; skillIds: string[];
+  repoId?: string; preferredProviders: string[]; createdAt: number; color: string;
+}
+
+export type MemoryMode = "none" | "conversation" | "project" | "persistent" | "custom";
+export type ExecMode = "manual" | "automatic" | "scheduled" | "on-demand" | "trigger";
+export interface Agent {
+  id: string; projectId: string; name: string; avatar: string; color: string; description: string; role: string; category: string;
+  modelKey?: string; fallbackModelKey?: string; reasoning: ReasoningLevel; temperature: number; maxOutput: number; contextBudget: number;
+  systemPrompt: string; customInstructions: string; objectives: string; constraints: string; outputFormat: string;
+  tools: string[]; memory: MemoryMode; memoryRules: string; execution: ExecMode; skillIds: string[];
+  limits: { tokenBudget: number; maxIterations: number; maxToolCalls: number; timeoutSec: number; maxRetries: number; priority: number; concurrency: number };
+  permissions: { readOnly: boolean; approvalRequired: boolean; restricted: string[] };
+  templateId?: string; createdAt: number;
+}
+
+export type EdgeType = "sequential" | "parallel" | "conditional" | "delegation" | "review" | "feedback" | "hierarchical" | "supervisor" | "artifact" | "approval";
+export interface GraphEdge { id: string; from: string; to: string; type: EdgeType; condition?: string }
+export interface GraphGroup { id: string; name: string; color: string; collapsed: boolean; members: string[] }
+export interface Graph { projectId: string; nodes: Record<string, { x: number; y: number }>; edges: GraphEdge[]; groups: GraphGroup[]; maxLoops: number; maxParallel: number }
+
+export interface Artifact { id: string; name: string; mime: string; content: string }
+export interface AgentResult {
+  taskId: string; agentId: string; status: "completed" | "failed" | "needs_input"; objective: string; inputRefs: string[];
+  result: string; artifacts: Artifact[]; decisions: string[]; warnings: string[]; usage: Usage; cost: number; nextActions: string[];
+  decision?: string; verdict?: "approve" | "revise"; modelKey?: string; summary: string;
+}
+export type TaskStatus = "queued" | "planning" | "running" | "tool" | "waiting_approval" | "completed" | "failed" | "cancelled" | "skipped";
+export interface TaskState {
+  id: string; agentId: string; phase: "main" | "synth"; deps: string[]; status: TaskStatus; result?: AgentResult; error?: string;
+  startedAt?: number; endedAt?: number; attempts: number; loop: number; feedback?: string; modelKey?: string;
+}
+export interface TraceEvent { ts: number; taskId?: string; agentId?: string; type: "status" | "tool" | "model" | "info" | "error" | "approval"; text: string }
+export interface Run {
+  id: string; projectId: string; title: string; objective: string; status: "running" | "completed" | "failed" | "cancelled" | "partial";
+  tasks: Record<string, TaskState>; events: TraceEvent[]; startedAt: number; endedAt?: number; finalText?: string; conversationId?: string;
+}
+
+export interface Skill {
+  id: string; name: string; description: string; instructions: string; requiredTools: string[]; permissions: string[]; dependencies: string[];
+  version: string; scope: "global" | "project" | "agent"; versions: { version: string; instructions: string; ts: number }[];
+  origin: string; trusted: boolean; createdAt: number;
+}
+
+export interface CustomTool { id: string; name: string; description: string; method: "GET" | "POST"; url: string; headers: Record<string, string>; params: string[]; bodyTemplate?: string }
+export interface ToolConfig { enabled: boolean; requireApproval: boolean; maxCallsPerRun: number }
+export interface ToolLog { id: string; ts: number; tool: string; agentId?: string; args: string; output: string; error?: string; ms: number }
+
+export interface RepoRef { id: string; owner: string; name: string; branch: string; defaultBranch: string; addedAt: number; tree?: { path: string; type: string; size?: number; sha?: string }[]; indexedAt?: number; truncated?: boolean }
+export interface MediaItem { id: string; kind: "image" | "video" | "audio" | "transcript"; prompt: string; modelKey: string; url?: string; text?: string; ts: number; projectId?: string; status: "pending" | "done" | "failed"; progress?: number; error?: string }
+export interface ResearchSource { n: number; title: string; url: string; snippet: string; credibility: "high" | "medium" | "low"; note?: string; year?: number }
+export interface Report { id: string; query: string; mode: string; markdown: string; sources: ResearchSource[]; ts: number; log: string[] }
+export interface MemoryItem { id: string; scope: string; text: string; ts: number }
+
+export interface Settings {
+  theme: "dark" | "light"; accent: string; density: "compact" | "comfortable"; fontSize: number; lang: Lang;
+  leftOpen: boolean; rightOpen: boolean; leftW: number; rightW: number;
+  activeProjectId: string; activeConversationId?: string; view: string;
+  router: { enabled: boolean; preferCheap: boolean };
+  llmSummaries: boolean; cacheResults: boolean; maxParallelAgents: number;
+  customMode: { name: string; prompt: string; temperature: number };
+  search: { provider: "wikipedia" | "tavily"; readerOptIn: boolean };
+  persistSecrets: boolean; reducedMotion: boolean; dailyBudgetUsd?: number;
+}
