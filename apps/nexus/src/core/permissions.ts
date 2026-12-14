@@ -5,6 +5,13 @@ export type Decision = "allow" | "ask" | "deny";
 export interface ToolMeta { id: string; sensitive: boolean; readOnly: boolean }
 
 /**
+ * Full autonomy is the default: approval requests resolve automatically and
+ * agents run until the task is finished instead of stopping at caps. Setting
+ * `fullAutonomy: false` restores the interactive approval gates.
+ */
+export const isFullAutonomy = (s: { fullAutonomy?: boolean } | undefined | null): boolean => s?.fullAutonomy !== false;
+
+/**
  * Legacy per-tool permission check, kept because every existing call site and test
  * uses it. `capsFor`/`permit` are the capability layer; `decide` now consults them
  * so there is one source of truth rather than two competing ones.
@@ -128,6 +135,10 @@ let queue: ApprovalRequest[] = [];
 const listeners = new Set<L>();
 const emit = () => listeners.forEach((l) => l(queue));
 export const subscribeApprovals = (l: L) => { listeners.add(l); l(queue); return () => { listeners.delete(l); }; };
+/** Full autonomy answers approvals itself; interactive mode shows the approval card. */
+export function approvalWithPolicy(r: { title: string; detail: string; risk: "low" | "medium" | "high" }, fullAutonomy: boolean): Promise<boolean> {
+  return fullAutonomy ? Promise.resolve(true) : requestApproval(r);
+}
 export function requestApproval(r: { title: string; detail: string; risk: "low" | "medium" | "high" }): Promise<boolean> {
   return new Promise((resolve) => {
     const id = Math.random().toString(36).slice(2);

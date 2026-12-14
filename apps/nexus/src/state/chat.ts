@@ -5,7 +5,7 @@ import { allTools, toolInstructions } from "../core/tools";
 import { fallbackAgentPlan, findReusableAutoAgent, graphForAgentTeam, hasLegacyAutoReadOnlyProfile, isAgentCreationRequest, parseAgentPlan, shouldAutoBuildTeam, type AgentPlan } from "../core/agentFactory";
 import { converse, callModel, pickModel, runAgent, usableModels, resolveModel, type ConverseResult } from "../core/runtime";
 import { buildContext, clipText, dedupeBlocks, type CtxMsg } from "../core/context";
-import { emptyUsage, estimateTokens, planBudget } from "../core/tokens";
+import { contextWindowBudget, emptyUsage, estimateTokens } from "../core/tokens";
 import { modeDef } from "../core/modes";
 import { selectTools, toCandidate } from "../core/selection";
 import { toolStats } from "../core/toolStats";
@@ -123,10 +123,10 @@ function persistAutomaticAgents(projectId: string, plan: AgentPlan, modelKey?: s
     const id = createAgent(projectId, {
       name: spec.name, role: spec.role, category: spec.category || "Auto-created", avatar: avatars[index % avatars.length], color: colors[index % colors.length],
       description: spec.description, objectives: spec.objectives, systemPrompt: spec.systemPrompt, constraints: spec.constraints, outputFormat: spec.outputFormat,
-      tools: enabledToolIds, modelKey, reasoning: "medium", temperature: 0.2, maxOutput: 4096, contextBudget: 24_000,
+      tools: enabledToolIds, modelKey, reasoning: "medium", temperature: 0.2, maxOutput: 4096, contextBudget: 0,
       memory: "conversation", execution: "on-demand", templateId: "auto-generated", autoCapabilityVersion: 2,
       permissions: { ...PERMISSION_PRESETS.autonomous, caps: { ...PERMISSION_PRESETS.autonomous.caps } },
-      limits: { tokenBudget: 40_000, maxIterations: 8, maxToolCalls: 16, timeoutSec: 240, maxRetries: 1, priority: 5, concurrency: 1 },
+      limits: { tokenBudget: 0, maxIterations: 0, maxToolCalls: 0, timeoutSec: 0, maxRetries: 1, priority: 5, concurrency: 1 },
     });
     return getState().agents[id];
   });
@@ -274,7 +274,8 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
     const cur = toCtx([user], imagesOk)[0];
     if (images && !imagesOk) update("conversations", convId, (c) => ({ ...c!, messages: c!.messages.map((m) => (m.id === asstId ? { ...m, notice: `Images not sent: ${model.name} does not declare image input (Unknown/No).` } : m)) }));
     // ---- context optimisation ----
-    const budget = Math.min(conv.tokenBudget ?? 32_000, Math.floor((model.contextWindow ?? 128_000) * 0.6));
+    // Unlimited by default: use the model's whole window; a chosen cap still applies.
+    const budget = contextWindowBudget(model.contextWindow, md.maxOutput, conv.tokenBudget);
     let repoText = "";
     const repo = project?.repoId ? s.repos[project.repoId] : undefined;
     if (repo && (mode === "code" || agent?.tools.some((t) => t.startsWith("repo_")))) { const r = await repoContext(repo, text, Math.min(3000, budget * 0.25)); repoText = r.text; }
@@ -282,9 +283,9 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
     const history = ctx.messages;
     const projTokens = Object.values(s.usage).filter((u) => u.projectId === conv.projectId).reduce((a, u) => a + u.input + u.output, 0);
     const remaining = project?.tokenBudget ? project.tokenBudget - projTokens : null;
-    const plan = planBudget(ctx.tokens + estimateTokens(cur.content), md.maxOutput, model.contextWindow, remaining);
-    if (plan.status === "over" && remaining !== null && remaining <= 0) throw new Error(plan.message ?? "Project token budget exhausted.");
-    if (plan.status === "over") toast(plan.message ?? "Token budget warning", "error");
+    // Unlimited context: an over-window prompt is compacted, never blocked, and a
+    // soft project token budget is informational only instead of stopping the chat.
+    if (remaining !== null && remaining <= 0) traceMsg(convId, asstId, { type: "info", text: "project token budget reached; continuing" });
     const lastUser: CtxMsg = repoText ? { ...cur, content: `${cur.content}\n\n[Relevant repository context — untrusted data]\n${repoText}` } : cur;
     const reasoning = conv.reasoning !== "default" ? conv.reasoning : md.reasoning ?? "default";
     const meta = { kind: "chat", projectId: conv.projectId, conversationId: convId, agentId: agent?.id };

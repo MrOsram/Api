@@ -66,7 +66,7 @@ function Editor({ a }: { a: Agent }) {
           <Field label={t("Reasoning")}><Select value={a.reasoning} onChange={(e) => set({ reasoning: e.target.value as Agent["reasoning"] })}>{["default", "none", "low", "medium", "high", "xhigh", "max"].map((x) => <option key={x}>{x}</option>)}</Select></Field>
           <Field label={`${t("Temperature")}: ${a.temperature}`}><input type="range" min={0} max={1.5} step={0.05} value={a.temperature} onChange={(e) => set({ temperature: Number(e.target.value) })} className="w-full accent-[var(--accent)]" aria-label={t("Temperature")} /></Field>
           <Field label={t("Max output tokens")}><Input type="number" value={a.maxOutput} onChange={(e) => set({ maxOutput: Number(e.target.value) })} /></Field>
-          <Field label={t("Context budget (tokens)")}><Input type="number" value={a.contextBudget} onChange={(e) => set({ contextBudget: Number(e.target.value) })} /></Field>
+          <Field label={t("Context budget (tokens)")} hint={t("0 = unlimited")}><Input type="number" min={0} value={a.contextBudget} onChange={(e) => set({ contextBudget: Number(e.target.value) })} /></Field>
         </div>
       )}
       {tab === "ins" && (
@@ -94,7 +94,7 @@ function Editor({ a }: { a: Agent }) {
       )}
       {tab === "lim" && (
         <div className="grid gap-3 sm:grid-cols-3">
-          {num("tokenBudget", "Token budget / run")}{num("maxIterations", "Max iterations")}{num("maxToolCalls", "Max tool calls")}{num("timeoutSec", "Timeout (s)")}{num("maxRetries", "Max retries", "Only for 429/5xx before any response")}{num("priority", "Priority (higher first)")}{num("concurrency", "Concurrency limit")}
+          {num("tokenBudget", "Token budget / run", "0 = unlimited")}{num("maxIterations", "Max iterations", "0 = unlimited")}{num("maxToolCalls", "Max tool calls", "0 = unlimited")}{num("timeoutSec", "Timeout (s)", "0 = unlimited")}{num("maxRetries", "Max retries", "Only for 429/5xx before any response")}{num("priority", "Priority (higher first)")}{num("concurrency", "Concurrency limit")}
         </div>
       )}
       {tab === "perm" && (

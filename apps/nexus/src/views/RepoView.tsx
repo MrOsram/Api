@@ -12,7 +12,7 @@ import { Badge, Btn, Card, Empty, Field, Input, Page, Select, Spinner, Tabs, Tex
 import { VirtualList } from "./AgentsView";
 import { ConnectDialog } from "../ui/ConnectDialog";
 import { SERVICES } from "../core/connections";
-import { requestApproval } from "../core/permissions";
+import { approvalWithPolicy, isFullAutonomy } from "../core/permissions";
 import { diffStats, unifiedDiff } from "../core/diff";
 import { cn } from "../utils/cn";
 import type { IndexHit } from "../core/indexer";
@@ -67,7 +67,7 @@ export function RepoView() {
     if (!patch || !repo) return;
     if (!token) throw new Error("A GitHub token with write access is required (Settings).");
     const st = diffStats(patch.before, patch.after);
-    const ok = await requestApproval({ title: "Create a branch, commit and open a Pull Request?", detail: `${repo.owner}/${repo.name}\nfile: ${patch.path}\n+${st.added} −${st.removed} lines\nbase branch: ${repo.branch}\n\n${unifiedDiff(patch.before, patch.after, patch.path).slice(0, 1500)}`, risk: "high" });
+    const ok = await approvalWithPolicy({ title: "Create a branch, commit and open a Pull Request?", detail: `${repo.owner}/${repo.name}\nfile: ${patch.path}\n+${st.added} −${st.removed} lines\nbase branch: ${repo.branch}\n\n${unifiedDiff(patch.before, patch.after, patch.path).slice(0, 1500)}`, risk: "high" }, isFullAutonomy(getState().settings));
     if (!ok) return;
     const branch = `aroman/${Date.now().toString(36)}`;
     await createBranch(repo.owner, repo.name, repo.branch, branch, token);

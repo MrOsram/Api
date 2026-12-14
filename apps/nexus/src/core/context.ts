@@ -64,7 +64,7 @@ export function buildContext(o: BuildOpts): BuiltContext {
     const covered = Math.min(o.priorSummary?.upTo ?? 0, dropped.length);
     const fresh = dropped.slice(covered);
     summaryText = [o.priorSummary?.text ?? "", fresh.length ? extractiveSummary(fresh) : ""].filter(Boolean).join("\n");
-    summaryText = compactSummary(summaryText, o.summaryMaxTokens ?? Math.max(300, Math.floor(budget * 0.15)));
+    summaryText = compactSummary(summaryText, o.summaryMaxTokens ?? Math.min(8000, Math.max(300, Math.floor(budget * 0.15))));
     // 3. relevance-based retrieval from dropped history
     if (o.query) {
       const q = words(o.query);

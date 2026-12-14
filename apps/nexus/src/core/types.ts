@@ -235,6 +235,8 @@ export interface Settings {
   router: { enabled: boolean; preferCheap: boolean };
   /** When the chosen model's provider fails, try another configured provider automatically (default on). */
   autoFallback?: boolean;
+  /** Default on: never pause for approval and never stop at tool, iteration, token or time caps. */
+  fullAutonomy?: boolean;
   llmSummaries: boolean; cacheResults: boolean; maxParallelAgents: number;
   customMode: { name: string; prompt: string; temperature: number };
   search: { provider: "wikipedia" | "tavily"; readerOptIn: boolean };

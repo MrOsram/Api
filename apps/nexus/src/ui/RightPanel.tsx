@@ -71,7 +71,7 @@ export function RightPanel() {
   const pu = useMemo(() => Object.values(usage).filter((u) => u.projectId === pid).reduce((a, u) => a + u.input + u.output, 0), [usage, pid]);
   const lastRun = useMemo(() => Object.values(runs).filter((r) => r.projectId === pid).sort((a, b) => b.startedAt - a.startedAt)[0], [runs, pid]);
   const tools = useMemo(() => { try { return allTools(); } catch { return []; } }, [customTools]); // eslint-disable-line react-hooks/exhaustive-deps
-  const budget = conv?.tokenBudget ?? 32000;
+  const budget = conv?.tokenBudget && conv.tokenBudget > 0 ? conv.tokenBudget : (model?.contextWindow ?? 128_000);
   const toolEvents = conv?.messages.flatMap((m) => m.toolEvents ?? []).slice(-8) ?? [];
   const connections = useStore((s) => s.connections);
   const gh = connections[`github:${pid}`];
@@ -104,7 +104,7 @@ export function RightPanel() {
             </Card>
             <Card className="space-y-2 p-3">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">{t("Context usage")}</div>
-              <div className="flex justify-between text-xs"><span>{tp("~{count} tokens in conversation", { count: fmtNum(est) })}</span><span className="text-muted">{tp("budget {count}", { count: fmtNum(budget) })}</span></div>
+              <div className="flex justify-between text-xs"><span>{tp("~{count} tokens in conversation", { count: fmtNum(est) })}</span><span className="text-muted">{conv?.tokenBudget && conv.tokenBudget > 0 ? tp("budget {count}", { count: fmtNum(budget) }) : t("unlimited (full window)")}</span></div>
               <Meter value={est} max={budget} />
               {conv?.summary && <div className="text-[11px] text-muted">{tp("History condensed: {count} older messages are replaced by a recoverable summary.", { count: fmtNum(conv.summary.upTo) })}</div>}
               <div className="grid grid-cols-3 gap-2 pt-1 text-center text-xs">
@@ -137,7 +137,7 @@ export function RightPanel() {
         {tab === "tools" && (
           <div className="space-y-2">
             {tools.map((tool) => {
-              const cfg = toolConfigs[tool.id] ?? { enabled: true, requireApproval: false, maxCallsPerRun: 20 };
+              const cfg = toolConfigs[tool.id] ?? { enabled: true, requireApproval: false, maxCallsPerRun: 0 };
               return (
                 <div key={tool.id} className="flex items-center gap-2 rounded-lg border border-line bg-panel2/40 px-2.5 py-2">
                   <div className="min-w-0 flex-1"><div className="flex items-center gap-1.5 text-sm font-medium"><code>{tool.name}</code>{(tool.sensitive || cfg.requireApproval) && <Badge tone="warn">{t("approval")}</Badge>}</div><div className="truncate text-[11px] text-muted">{tool.description}</div></div>
