@@ -1,0 +1,135 @@
+import http from 'node:http';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+const PORT = Number(process.env.PORT || 8787);
+const HOST = process.env.HOST || '0.0.0.0';
+const DATA_DIR = path.resolve(process.env.DATA_DIR || './data');
+const STORE = path.join(DATA_DIR, 'jobs.json');
+const TOKEN = process.env.AROMAN_BACKEND_TOKEN;
+const ALLOWED_ORIGINS = (process.env.AROMAN_ALLOWED_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean);
+const MAX_BODY = 1024 * 1024;
+// Queue admission is unbounded by default; deployment capacity is governed by disk and provider quotas.
+const MAX_JOBS = Number(process.env.MAX_JOBS || 0);
+const WORKER_CONCURRENCY = Math.max(1, Number(process.env.WORKER_CONCURRENCY || 4));
+const MAX_MESSAGES_CHARS = 500_000;
+let activeWorkers = 0;
+const RETRY_MS = 5000;
+let jobs = [];
+let writing = Promise.resolve();
+
+if (!TOKEN || TOKEN.length < 24) {
+  console.error('Set AROMAN_BACKEND_TOKEN to a random secret of at least 24 characters.');
+  process.exit(1);
+}
+
+await mkdir(DATA_DIR, { recursive: true, mode: 0o700 });
+try { jobs = JSON.parse(await readFile(STORE, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+for (const job of jobs) if (job.status === 'running') { job.status = 'queued'; job.runAt = Date.now(); }
+const persist = () => {
+  writing = writing.then(async () => {
+    const tmp = `${STORE}.${process.pid}.tmp`;
+    await writeFile(tmp, JSON.stringify(jobs), { mode: 0o600 });
+    await rename(tmp, STORE);
+  });
+  return writing;
+};
+const safeEqual = (a, b) => {
+  const x = Buffer.from(a); const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+};
+const send = (res, status, payload, origin) => {
+  const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,DELETE,OPTIONS', vary: 'Origin' };
+  if (origin && (!ALLOWED_ORIGINS.length || ALLOWED_ORIGINS.includes(origin))) headers['access-control-allow-origin'] = origin;
+  res.writeHead(status, headers);
+  res.end(status === 204 ? '' : JSON.stringify(payload));
+};
+async function body(req) {
+  let raw = ''; for await (const chunk of req) { raw += chunk; if (raw.length > MAX_BODY) throw Object.assign(new Error('Request too large'), { status: 413 }); }
+  try { return JSON.parse(raw || '{}'); } catch { throw Object.assign(new Error('Invalid JSON'), { status: 400 }); }
+}
+const worker = async (job) => {
+  const { apiUrl, apiKey, model, messages, protocol = 'openai-chat', maxOutput = 2048 } = job.input;
+  const headers = { 'content-type': 'application/json', ...(job.input.headers || {}) };
+  let payload;
+  if (protocol === 'anthropic-messages') {
+    headers['x-api-key'] = apiKey;
+    headers['anthropic-version'] ||= '2023-06-01';
+    const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\\n\\n');
+    payload = { model, max_tokens: maxOutput, messages: messages.filter(m => m.role !== 'system'), ...(system ? { system } : {}) };
+  } else {
+    headers.authorization = `Bearer ${apiKey}`;
+    payload = protocol === 'openai-responses'
+      ? { model, input: messages.filter(m => m.role !== 'system'), ...(messages.some(m => m.role === 'system') ? { instructions: messages.filter(m => m.role === 'system').map(m => m.content).join('\\n\\n') } : {}), max_output_tokens: maxOutput }
+      : { model, messages, max_tokens: maxOutput };
+  }
+  const response = await fetch(apiUrl, { method: 'POST', headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(120_000) });
+  const text = await response.text();
+  if (!response.ok) throw new Error(`Provider returned HTTP ${response.status}: ${text.slice(0, 500)}`);
+  return JSON.parse(text);
+};
+async function execute(job) {
+  job.status = 'running'; job.startedAt = new Date().toISOString(); job.attempts++;
+  try {
+    await persist();
+    const result = await worker(job);
+    job.status = 'completed'; job.result = result; job.completedAt = new Date().toISOString();
+  } catch (err) {
+    job.error = String(err.message || err).slice(0, 1000);
+    if (job.attempts < 3 && !job.cancelRequested) { job.status = 'queued'; job.runAt = Date.now() + RETRY_MS * job.attempts; }
+    else job.status = job.cancelRequested ? 'cancelled' : 'failed';
+  }
+  if (['completed', 'failed', 'cancelled'].includes(job.status) && job.input?.apiKey) job.input.apiKey = '';
+  try { await persist(); } catch (err) { console.error('Unable to persist completed job:', err); }
+}
+async function runQueue() {
+  while (activeWorkers < WORKER_CONCURRENCY) {
+    const job = jobs.find(j => j.status === 'queued' && j.runAt <= Date.now());
+    if (!job) return;
+    activeWorkers++;
+    execute(job).catch(err => console.error('Worker error:', err)).finally(() => { activeWorkers--; });
+  }
+}
+setInterval(() => runQueue().catch(e => console.error('Queue error:', e)), 250).unref();
+
+const server = http.createServer(async (req, res) => {
+  const reply = (status, payload) => send(res, status, payload, req.headers.origin);
+  if (req.method === 'OPTIONS') return reply(204, {});
+  if (req.url === '/health' && req.method === 'GET') return reply( 200, { ok: true, service: 'aroman-job-backend' });
+  if (!safeEqual((req.headers.authorization || '').replace(/^Bearer\s+/i, ''), TOKEN)) return reply( 401, { error: 'Unauthorized' });
+  try {
+    const url = new URL(req.url, 'http://backend');
+    if (url.pathname === '/v1/jobs' && req.method === 'POST') {
+      const input = await body(req);
+      const providers = {
+        miarouter: { apiUrl: 'https://miarouter.online/v1/chat/completions', protocol: 'openai-chat', modelStyle: 'dash' },
+        coarena: { apiUrl: 'https://coarena.ai/api/v1/chat/completions', protocol: 'openai-chat', modelStyle: 'dash' },
+        'coarena-anthropic': { apiUrl: 'https://coarena.ai/api/v1/messages', protocol: 'anthropic-messages', modelStyle: 'dash' },
+      };
+      const preset = providers[input.provider];
+      if ((typeof input.apiUrl !== 'string' && !preset) || typeof input.apiKey !== 'string' || typeof input.model !== 'string' || !Array.isArray(input.messages) || input.messages.length < 1 || input.messages.length > 100) return reply(400, { error: 'Expected apiUrl (or supported provider), apiKey, model, and 1–100 messages.' });
+      const protocol = input.protocol || preset?.protocol || 'openai-chat';
+      if (!['openai-chat', 'openai-responses', 'anthropic-messages'].includes(protocol)) return reply(400, { error: 'Unsupported protocol. Use openai-chat, openai-responses, or anthropic-messages.' });
+      let endpoint; try { endpoint = new URL(input.apiUrl || preset.apiUrl); } catch { return reply(400, { error: 'apiUrl must be an absolute HTTPS URL.' }); }
+      if (endpoint.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(endpoint.hostname)) return reply( 400, { error: 'Provider URL must use HTTPS.' });
+      if (!input.apiKey || input.apiKey.length > 4096 || input.model.length > 200) return reply(400, { error: 'Invalid API key or model.' });
+      if (MAX_JOBS > 0 && jobs.length >= MAX_JOBS) return reply(429, { error: 'Configured job capacity reached. Retry later.' });
+      const serializedMessages = JSON.stringify(input.messages);
+      if (serializedMessages.length > MAX_MESSAGES_CHARS || input.messages.some(m => !m || !['system', 'user', 'assistant', 'tool'].includes(m.role) || typeof m.content !== 'string')) return reply(400, { error: 'Messages are invalid or exceed the 500 KB limit.' });
+      const job = { id: randomUUID(), status: 'queued', attempts: 0, createdAt: new Date().toISOString(), runAt: Date.now(), input: { apiUrl: endpoint.toString(), apiKey: input.apiKey, model: preset?.modelStyle === 'dash' ? input.model.replace(/\\./g, '-').replace(/_/g, '-') : input.model, protocol, maxOutput: Math.min(8192, Math.max(1, Number(input.maxOutput) || 2048)), messages: input.messages, headers: input.headers && typeof input.headers === 'object' && !Array.isArray(input.headers) ? input.headers : {} } };
+      jobs.push(job); await persist();
+      return reply( 202, { id: job.id, status: job.status });
+    }
+    const match = url.pathname.match(/^\/v1\/jobs\/([0-9a-f-]+)$/i);
+    if (match) {
+      const job = jobs.find(j => j.id === match[1]);
+      if (!job) return reply( 404, { error: 'Job not found.' });
+      if (req.method === 'DELETE' && ['queued', 'running'].includes(job.status)) { job.cancelRequested = true; if (job.status === 'queued') job.status = 'cancelled'; await persist(); return reply( 200, { id: job.id, status: job.status }); }
+      if (req.method === 'GET') { const { input, ...publicJob } = job; return reply( 200, { ...publicJob, result: job.result }); }
+    }
+    if (url.pathname === '/v1/jobs' && req.method === 'GET') return reply( 200, { jobs: jobs.slice(-100).reverse().map(({ input, ...j }) => j) });
+    return reply( 404, { error: 'Not found.' });
+  } catch (error) { return reply( error.status || 500, { error: error.status ? error.message : 'Internal server error.' }); }
+});
+server.listen(PORT, HOST, () => console.log(`Aroman job backend listening on http://${HOST}:${PORT}`));
