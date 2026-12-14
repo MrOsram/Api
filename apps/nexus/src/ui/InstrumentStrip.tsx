@@ -1,18 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
-import { flushNow, useStore } from "../state/store";
+import { flushNow, patchSettings, useStore } from "../state/store";
 import { fmtNum, fmtUsd } from "../core/tokens";
-import { useT } from "./kit";
+import { Icon, useT } from "./kit";
 import { cn } from "../utils/cn";
 
 /**
  * Instrument strip — the one thing Astra had that Aroman did not.
  *
  * A single always-visible line of live numbers: token spend, cost, context
- * pressure, provider health, keys in memory and whether the workspace has been
- * written to disk. It is the difference between "I hope this saved" and knowing.
+ * pressure, provider health, keys in memory, local persistence and account
+ * sync. It is the difference between "I hope this saved" and knowing.
  *
- * Desktop: a 32px footer under the main column. Phone: the two numbers that
- * matter (cost, context) plus the save dot, so it never eats the composer.
+ * Desktop: a compact footer under the main column. Phone: the key numbers and
+ * both local-save and cloud-sync states, with wrapping instead of overflow.
  */
 export function InstrumentStrip() {
   const t = useT();
@@ -23,6 +23,7 @@ export function InstrumentStrip() {
   const conversations = useStore((s) => s.conversations);
   const saving = useStore((s) => s.saving);
   const savedAt = useStore((s) => s.savedAt);
+  const backendSync = useStore((s) => s.backendSync);
   const [clock, setClock] = useState(() => new Date());
 
   useEffect(() => {
@@ -46,6 +47,13 @@ export function InstrumentStrip() {
   const ctxPct = conv ? Math.min(100, Math.round((usageIn(conv.id, usage) / budget) * 100)) : 0;
   const live = Object.values(providers).filter((p) => p.enabled && (p.auth === "none" || secrets["provider:" + p.id])).length;
   const keys = Object.values(secrets).filter(Boolean).length;
+  const syncKey = backendSync?.status === "syncing" ? "SYNCING"
+    : backendSync?.status === "synced" ? "SYNCED"
+      : backendSync?.status === "conflict" ? "CONFLICT"
+        : backendSync?.status === "offline" ? "OFFLINE"
+          : backendSync?.status === "error" ? "ATTENTION" : "LOCAL";
+  const syncTone = !backendSync ? "text-muted" : backendSync.status === "synced" ? "text-emerald-400"
+    : backendSync.status === "syncing" || backendSync.status === "offline" ? "text-amber-400" : "text-red-400";
 
   const cell = (label: string, value: React.ReactNode, tone?: string, hideOnPhone = false) => (
     <div role="group" aria-label={label} className={cn("flex min-h-9 shrink-0 items-center gap-1.5 border-e border-line px-3", hideOnPhone && "max-sm:hidden")}>
@@ -76,9 +84,18 @@ export function InstrumentStrip() {
       {cell(t("KEYS IN RAM"), String(keys), keys ? "text-amber-400" : "text-muted", true)}
       {totals.failed > 0 && cell(t("FAILED"), String(totals.failed), "text-red-400", true)}
       <div className="hidden flex-1 md:block" />
-      <div className="hidden shrink-0 items-center gap-2 border-s border-line px-2.5 md:flex">
-        <span className="text-[10px] uppercase tracking-wide text-muted">{t("Local-first · no backend")}</span>
-        <span className="font-mono text-[11px]">{clock.toTimeString().slice(0, 8)}</span>
+      <button
+        onClick={() => patchSettings({ view: "settings" })}
+        title={backendSync?.error || t("Open account sync settings")}
+        aria-label={`${t("CLOUD")}: ${t(syncKey)}`}
+        className="flex min-h-9 shrink-0 items-center gap-1.5 border-s border-line px-2.5 transition hover:bg-panel focus-visible:z-10 max-sm:min-h-10"
+      >
+        <Icon n="cloud" className={cn("size-3.5", syncTone)} />
+        <span className="text-[10px] font-semibold uppercase tracking-wide text-muted">{backendSync ? t("CLOUD") : t("LOCAL")}</span>
+        {backendSync && <span className={cn("text-[10px] font-semibold uppercase tracking-wide", syncTone)}>{t(syncKey)}</span>}
+      </button>
+      <div className="hidden shrink-0 items-center border-s border-line px-2.5 md:flex">
+        <span className="font-mono text-[11px] text-muted">{clock.toTimeString().slice(0, 8)}</span>
       </div>
     </footer>
   );
