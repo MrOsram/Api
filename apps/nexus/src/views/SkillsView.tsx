@@ -259,7 +259,7 @@ export function SkillsView() {
             }} />
             <Btn icon="upload">{t("Import folder / files")}</Btn>
           </label>
-          <div className="flex min-w-56 flex-1 gap-2">
+          <div className="flex min-w-0 flex-1 gap-2 sm:min-w-56">
             <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Search skills")} aria-label={t("Search skills")} />
             <Select value={cat} onChange={(e) => setCat(e.target.value)} aria-label={t("Category")}>{cats.map((c) => <option key={c} value={c}>{c}</option>)}</Select>
           </div>

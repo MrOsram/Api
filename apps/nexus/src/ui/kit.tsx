@@ -154,9 +154,9 @@ export function Modal({ open, onClose, title, children, wide, footer }: { open: 
 
 export function Tabs<T extends string>({ value, onChange, items }: { value: T; onChange: (v: T) => void; items: { id: T; label: string; icon?: string }[] }) {
   return (
-    <div role="tablist" className="flex gap-1 overflow-x-auto rounded-xl border border-line bg-panel p-1">
+    <div role="tablist" className="flex min-w-0 flex-wrap gap-1 rounded-xl border border-line bg-panel p-1">
       {items.map((i) => (
-        <button key={i.id} role="tab" aria-selected={value === i.id} onClick={() => onChange(i.id)} className={cn("inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-medium transition", value === i.id ? "bg-accent text-white shadow-sm shadow-accent/30 ring-1 ring-white/10" : "text-muted hover:text-fg hover:bg-panel2")}>
+        <button key={i.id} role="tab" aria-selected={value === i.id} onClick={() => onChange(i.id)} className={cn("inline-flex min-w-0 min-h-8 flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1 text-center text-xs font-medium transition sm:flex-none sm:whitespace-nowrap sm:px-3", value === i.id ? "bg-accent text-white shadow-sm shadow-accent/30 ring-1 ring-white/10" : "text-muted hover:text-fg hover:bg-panel2")}>
           {i.icon && <Icon n={i.icon} className="size-3.5" />}{i.label}
         </button>
       ))}

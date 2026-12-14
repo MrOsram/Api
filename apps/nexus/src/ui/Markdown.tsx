@@ -43,7 +43,7 @@ export function CodeBlock({ code, lang }: { code: string; lang: string }) {
           <Icon n={ok ? "check" : "copy"} className="size-3" />{ok ? t("Copied") : t("Copy")}
         </button>
       </div>
-      <pre className="max-h-[28rem] overflow-auto p-3 font-mono text-[12.5px] leading-relaxed"><code>{highlight(code, lang.toLowerCase())}</code></pre>
+      <pre className="max-h-[28rem] overflow-y-auto overflow-x-hidden p-3 font-mono text-[12.5px] leading-relaxed"><code>{highlight(code, lang.toLowerCase())}</code></pre>
     </div>
   );
 }
@@ -146,7 +146,7 @@ export function DiffView({ before, after, path }: { before: string; after: strin
       {path && <div className="border-b border-line bg-panel2/60 px-3 py-1.5 text-[11px] text-muted">{path} · {changed} changed lines</div>}
       <div className="max-h-96 overflow-auto py-1">
         {d.map((l, i) => (
-          <div key={i} className={cn("flex whitespace-pre px-2 leading-5", l.type === "add" && "bg-emerald-500/15 text-emerald-400", l.type === "del" && "bg-red-500/15 text-red-400", l.type === "ctx" && "text-muted")}>
+          <div key={i} className={cn("flex whitespace-pre-wrap break-all px-2 leading-5", l.type === "add" && "bg-emerald-500/15 text-emerald-400", l.type === "del" && "bg-red-500/15 text-red-400", l.type === "ctx" && "text-muted")}>
             <span className="w-4 shrink-0 select-none">{l.type === "add" ? "+" : l.type === "del" ? "-" : " "}</span><span>{l.text || " "}</span>
           </div>
         ))}

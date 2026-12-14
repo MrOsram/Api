@@ -149,7 +149,7 @@ export function SkillsToolsView() {
               <Btn v="primary" icon="plus" onClick={() => setEdit(blank())}>{t("New skill")}</Btn>
               <Btn icon="upload" onClick={() => file.current?.click()}>{t("Import file")}</Btn>
               <input ref={file} type="file" accept=".md,.txt,.json,.skill" className="sr-only" aria-label={t("Import skill file")} onChange={async (e) => { const f = e.target.files?.[0]; if (f) importText(await f.text(), f.name); e.target.value = ""; }} />
-              <div className="flex min-w-64 flex-1 gap-2"><Input dir="ltr" value={url} onChange={(e) => setUrl(e.target.value)} placeholder={t("GitHub: owner/repo/path/SKILL.md or https URL")} aria-label={t("Skill URL")} /><Btn disabled={!url || busy} onClick={fromUrl} icon="git">{t("Import")}</Btn></div>
+              <div className="flex min-w-0 flex-1 gap-2 sm:min-w-64"><Input dir="ltr" value={url} onChange={(e) => setUrl(e.target.value)} placeholder={t("GitHub: owner/repo/path/SKILL.md or https URL")} aria-label={t("Skill URL")} /><Btn disabled={!url || busy} onClick={fromUrl} icon="git">{t("Import")}</Btn></div>
             </div>
             {Object.keys(skills).length === 0 && <Empty icon="spark" title={t("No skills yet")} hint={t("Create a skill, import a Markdown/JSON file, or pull one from a GitHub repository.")} />}
             <div className="grid gap-3 sm:grid-cols-2">

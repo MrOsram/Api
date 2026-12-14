@@ -82,7 +82,7 @@ export function RepoView() {
       <div className="mx-auto max-w-5xl space-y-4 page-gutter">
         <Card className="space-y-3">
           <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); if (input.trim()) void go("add", async () => { await addRepo(input, pid); const r = getState().repos[getState().projects[pid].repoId!]; if (github) void checkRepoAccess(pid, r.owner, r.name); setInput(""); setBranches((await listBranches(r.owner, r.name, token)).map((b) => b.name)); }); }}>
-            <Input dir="ltr" className="min-w-64 flex-1" value={input} onChange={(e) => setInput(e.target.value)} placeholder={t("owner/name or https://github.com/owner/name")} aria-label={t("Repository")} />
+            <Input dir="ltr" className="min-w-0 flex-1 sm:min-w-64" value={input} onChange={(e) => setInput(e.target.value)} placeholder={t("owner/name or https://github.com/owner/name")} aria-label={t("Repository")} />
             <Btn v="primary" type="submit" icon="git" disabled={busy === "add"}>{busy === "add" ? <Spinner /> : null}{repo ? t("Switch repository") : t("Add repository")}</Btn>
           </form>
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted">

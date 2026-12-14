@@ -351,7 +351,7 @@ function AddRepoTab({ connection, pid }: { connection?: Connection; pid: string 
     <div className="grid gap-3 lg:grid-cols-[1fr_18rem]">
       <Card className="space-y-3">
         <div className="flex flex-wrap gap-2">
-          <Input dir="ltr" value={q} onChange={(e) => setQ(e.target.value)} placeholder="owner/name" className="min-w-48 flex-1 font-mono text-xs" aria-label={t("Repository")} />
+          <Input dir="ltr" value={q} onChange={(e) => setQ(e.target.value)} placeholder="owner/name" className="min-w-0 flex-1 sm:min-w-48 font-mono text-xs" aria-label={t("Repository")} />
           <Btn v="primary" icon="folder" disabled={!/^[\w.-]+\/[\w.-]+$/.test(q.trim()) || !!busy} onClick={() => void attach(q.trim())}>{busy === q.trim() ? <Spinner /> : null}{t("Attach repository")}</Btn>
           <Btn v="ghost" icon="refresh" disabled={!connection || busy === "list"} onClick={() => void load()}>{busy === "list" ? <Spinner /> : null}{t("Load my repositories")}</Btn>
         </div>

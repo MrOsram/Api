@@ -49,12 +49,24 @@ export function EvalView() {
         <Card className="space-y-2">
           <div className="flex flex-wrap items-center gap-1.5"><span className="text-sm font-semibold">{t("Tool health")}</span><Badge>{metrics.length} {t("tools used")}</Badge><Btn s="sm" onClick={exportCsv}>{t("Copy as CSV")}</Btn></div>
           {metrics.length === 0 ? <Empty icon="chart" title={t("No calls recorded yet")} hint={t("Run an agent that uses a tool; its calls, durations and failures appear here.")} /> : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead><tr className="text-muted">{["tool", "calls", "success", "fail", "denied", "avg ms"].map((h) => <th key={h} className="px-1.5 py-1 text-start font-medium">{t(h)}</th>)}</tr></thead>
-                <tbody>{metrics.map((m) => <tr key={m.tool} className="border-t border-line"><td className="px-1.5 py-1 font-mono" dir="ltr">{m.tool}</td><td className="px-1.5 py-1">{m.calls}</td><td className="px-1.5 py-1 text-emerald-400">{m.successes}</td><td className={cn("px-1.5 py-1", m.failures ? "text-red-400" : "")}>{m.failures}</td><td className="px-1.5 py-1 text-amber-300">{m.denied}</td><td className="px-1.5 py-1 tabular-nums">{m.avgMs}</td></tr>)}</tbody>
-              </table>
+            <>
+            <div className="space-y-2 sm:hidden">
+              {metrics.map((m) => <div key={m.tool} className="rounded-lg border border-line p-2 text-xs">
+                <code className="block break-all text-start" dir="ltr">{m.tool}</code>
+                <div className="mt-2 grid grid-cols-3 gap-2 text-muted">
+                  <span>{t("calls")}: <b className="text-fg">{m.calls}</b></span>
+                  <span>{t("success")}: <b className="text-emerald-400">{m.successes}</b></span>
+                  <span>{t("fail")}: <b className={m.failures ? "text-red-400" : "text-fg"}>{m.failures}</b></span>
+                  <span>{t("denied")}: <b className="text-amber-300">{m.denied}</b></span>
+                  <span className="col-span-2">{t("avg ms")}: <b className="text-fg">{m.avgMs}</b></span>
+                </div>
+              </div>)}
             </div>
+            <table className="hidden w-full table-fixed text-xs sm:table">
+              <thead><tr className="text-muted">{["tool", "calls", "success", "fail", "denied", "avg ms"].map((h) => <th key={h} className="px-1.5 py-1 text-start font-medium">{t(h)}</th>)}</tr></thead>
+              <tbody>{metrics.map((m) => <tr key={m.tool} className="border-t border-line"><td className="break-all px-1.5 py-1 font-mono" dir="ltr">{m.tool}</td><td className="px-1.5 py-1">{m.calls}</td><td className="px-1.5 py-1 text-emerald-400">{m.successes}</td><td className={cn("px-1.5 py-1", m.failures ? "text-red-400" : "")}>{m.failures}</td><td className="px-1.5 py-1 text-amber-300">{m.denied}</td><td className="px-1.5 py-1 tabular-nums">{m.avgMs}</td></tr>)}</tbody>
+            </table>
+            </>
           )}
         </Card>
 
