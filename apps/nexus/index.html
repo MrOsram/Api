@@ -7,6 +7,20 @@
     <meta name="color-scheme" content="dark light" />
     <meta name="description" content="Aroman — a local-first, multi-agent AI workspace. Bring your own API keys." />
     <title>Aroman — Multi-Agent AI Workspace</title>
+    <script>
+      /* Before first paint: apply the saved (or browser-detected) language so a
+         Persian visitor never sees an LTR English flash. Mirrors App.tsx, which
+         keeps <html lang/dir> and the aroman.lang mirror in sync at runtime. */
+      (function () {
+        try {
+          var l = null;
+          try { l = localStorage.getItem("aroman.lang"); } catch (e) {}
+          if (l !== "fa" && l !== "en") l = /^(fa|ar)([-_]|$)/i.test(navigator.language || "") ? "fa" : "en";
+          document.documentElement.lang = l;
+          document.documentElement.dir = l === "fa" ? "rtl" : "ltr";
+        } catch (e) {}
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Vazirmatn:wght@400;500;600;700&display=swap" rel="stylesheet" />

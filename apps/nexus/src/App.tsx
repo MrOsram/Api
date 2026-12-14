@@ -97,6 +97,9 @@ function Workspace() {
     const r = document.documentElement;
     r.dataset.theme = st.theme; r.lang = st.lang; r.dir = dirOf(st.lang); r.dataset.density = st.density; r.dataset.reduced = st.reducedMotion ? "1" : "0";
     r.style.setProperty("--accent", st.accent); r.style.fontSize = st.fontSize + "px";
+    // Mirror the language so the inline head script can apply it before the
+    // first paint on the next visit — no LTR/English flash for Persian users.
+    try { localStorage.setItem("aroman.lang", st.lang); } catch { /* private mode: best effort */ }
   }, [st.theme, st.lang, st.density, st.accent, st.fontSize, st.reducedMotion]);
   useEffect(() => {
     const on = () => setVw(window.innerWidth);

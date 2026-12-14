@@ -23,4 +23,34 @@ describe("site entry", () => {
     expect(html).toContain("<title>Aroman");
     expect(html).not.toMatch(/<title>[^<]*Nexus/i);
   });
+
+  it("applies the language before the first paint (no LTR/English flash)", () => {
+    const html = readFileSync(resolve(root, "apps", "nexus", "index.html"), "utf8");
+    const mirror = html.indexOf("aroman.lang");
+    expect(mirror).toBeGreaterThan(-1);
+    // the pre-paint script must run before React mounts into #root
+    expect(mirror).toBeLessThan(html.indexOf('<div id="root">'));
+    expect(html).toMatch(/document\.documentElement\.dir\s*=/);
+  });
+});
+
+describe("first-run language", () => {
+  it("follows the browser, like the removed landing page did", async () => {
+    const { detectLang } = await import("../state/store");
+    const nav = window.navigator;
+    const desc = Object.getOwnPropertyDescriptor(nav, "language");
+    const set = (v: string) => Object.defineProperty(nav, "language", { value: v, configurable: true });
+
+    set("fa-IR");
+    expect(detectLang()).toBe("fa");
+    set("ar-EG");
+    expect(detectLang()).toBe("fa");
+    set("de-DE");
+    expect(detectLang()).toBe("en");
+    set("en-US");
+    expect(detectLang()).toBe("en");
+
+    if (desc) Object.defineProperty(nav, "language", desc);
+    else delete (nav as { language?: string }).language;
+  });
 });
