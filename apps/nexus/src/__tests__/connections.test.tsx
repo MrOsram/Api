@@ -260,6 +260,10 @@ describe("connect lifecycle", () => {
     // project one is untouched by disconnecting project two
     expect(connectionOf("github", p1)?.account).toBe("first");
     expect(githubToken(p1)).toBeTruthy();
+    setSecret("github", "ghp_legacyworkspaceTokenAAAAAAAAAAAAAAAAAA");
+    await disconnectGithub(p1);
+    expect(connectionOf("github", p1)).toBeUndefined();
+    expect(githubToken(p1)).toBeUndefined(); // no hidden legacy fallback after the last connection is removed
   });
 
   it("adopts a legacy workspace token for projects without a connection", async () => {
@@ -395,6 +399,35 @@ describe("workspace lifecycle", () => {
     expect(getState().secrets["provider:sample"]).toBeUndefined();
   });
 
+  it("serializes concurrent encrypted-key updates without overwriting either key", async () => {
+    await ensureBooted();
+    const { enableVault, saveSecret, lockVault, unlockVault } = await import("../state/store");
+    await enableVault("correct horse battery");
+    await Promise.all([
+      saveSecret("provider:first", "first-provider-key"),
+      saveSecret("provider:second", "second-provider-key"),
+    ]);
+    lockVault();
+    await act(async () => { await boot(); await unlockVault("correct horse battery"); });
+    expect(getState().secrets["provider:first"]).toBe("first-provider-key");
+    expect(getState().secrets["provider:second"]).toBe("second-provider-key");
+  });
+
+  it("orders vault deletion after pending key writes so deleted credentials cannot reappear", async () => {
+    await ensureBooted();
+    const { deleteAllKeys, enableVault, saveSecret } = await import("../state/store");
+    await enableVault("correct horse battery");
+    const saving = saveSecret("provider:pending", "pending-provider-key");
+    const deleting = deleteAllKeys();
+    await Promise.all([saving, deleting]);
+    expect(getState().vault.exists).toBe(false);
+    expect(getState().settings.persistSecrets).toBe(false);
+    expect(getState().secrets).toEqual({});
+    await act(async () => { await boot(); });
+    expect(getState().vault.exists).toBe(false);
+    expect(getState().settings.persistSecrets).toBe(false);
+  });
+
   it("flushes the encrypted credential before connect completes, so immediate lock and reload retain it", async () => {
     await ensureBooted();
     const { enableVault, lockVault, unlockVault } = await import("../state/store");
@@ -411,6 +444,12 @@ describe("workspace lifecycle", () => {
     expect(getState().secrets["provider:github:" + pid]).toBe("github_pat_11ABCDEFG0123456789");
     // and the public record came back too, because it lives in its own collection
     expect(Object.keys(getState().connections).length).toBeGreaterThan(0);
+    await act(async () => { await disconnectGithub(pid); });
+    expect(getState().secrets["provider:github:" + pid]).toBeUndefined();
+    lockVault();
+    await act(async () => { await boot(); await unlockVault("correct horse battery"); });
+    expect(getState().secrets["provider:github:" + pid]).toBeUndefined();
+    expect(connectionOf("github", pid)).toBeUndefined();
   });
 });
 

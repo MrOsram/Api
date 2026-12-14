@@ -1107,6 +1107,7 @@ const fa: Record<string, string> = {
   "Headers must be JSON": "هدرها باید JSON باشند",
   "Model added": "مدل اضافه شد",
   "Provider added": "سرویس‌دهنده اضافه شد",
+  "Provider removed": "سرویس‌دهنده حذف شد",
   "Vault enabled — keys are now saved encrypted": "گاوصندوق فعال شد — کلیدها اکنون رمزگذاری‌شده ذخیره می‌شوند",
   "All keys deleted": "همهٔ کلیدها حذف شدند",
   "Choose a model first": "ابتدا یک مدل انتخاب کنید",
