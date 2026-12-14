@@ -684,7 +684,8 @@ export default {
       checkOrigin(request, env);
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
       const url = new URL(request.url);
-      if (url.pathname === "/health" && request.method === "GET") return json({ ok: true, service: "aroman-cloudflare-backend" }, 200, headers);
+      const method = request.method;
+      if (url.pathname === "/health" && method === "GET") return json({ ok: true, service: "aroman-cloudflare-backend" }, 200, headers);
       if ((url.pathname === "/v1/auth/register" || url.pathname === "/v1/auth/login") && request.method === "POST") return withHeaders(await registerOrLogin(request, env, url.pathname.endsWith("/register")), headers);
       if (url.pathname === "/v1/anonymous/workspace" && request.method === "POST") {
         await rateLimit(request, env);

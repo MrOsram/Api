@@ -4,6 +4,7 @@ import { buildPlan, loopSegment, synthId, type PlanTask } from "./graph";
 import { AgentInput, runAgent } from "./runtime";
 import { describeError } from "./providers/adapters";
 import { clipText } from "./context";
+import { isFullAutonomy } from "./permissions";
 
 const TERMINAL = new Set(["completed", "failed", "cancelled", "skipped"]);
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -55,12 +56,15 @@ export async function executeRun(input: Run, o: ExecOpts): Promise<Run> {
   async function runTask(t: TaskState) {
     const agent = o.agents[t.agentId];
     const p = planById.get(t.id)!;
-    // human approval edges
-    for (const e of incoming(t.agentId).filter((x) => x.type === "approval")) {
-      const src = srcTask(e, t.id);
-      set(t.id, { status: "waiting_approval" }); ev("approval", `Waiting for approval before ${agent.name}`, t);
-      const ok = await D().confirm({ title: `Approve handoff to “${agent.name}”?`, detail: `From ${nameOf(e.from)}:\n${src?.result?.summary ?? ""}`, risk: "medium" });
-      if (!ok) { set(t.id, { status: "skipped", error: "Rejected by user", endedAt: Date.now() }); ev("approval", `Rejected: ${agent.name}`, t); return; }
+    // human approval edges (full autonomy approves handoffs itself instead of pausing)
+    const approvals = incoming(t.agentId).filter((x) => x.type === "approval");
+    if (approvals.length && !isFullAutonomy(D().settings())) {
+      for (const e of approvals) {
+        const src = srcTask(e, t.id);
+        set(t.id, { status: "waiting_approval" }); ev("approval", `Waiting for approval before ${agent.name}`, t);
+        const ok = await D().confirm({ title: `Approve handoff to “${agent.name}”?`, detail: `From ${nameOf(e.from)}:\n${src?.result?.summary ?? ""}`, risk: "medium" });
+        if (!ok) { set(t.id, { status: "skipped", error: "Rejected by user", endedAt: Date.now() }); ev("approval", `Rejected: ${agent.name}`, t); return; }
+      }
     }
     const inputs: AgentInput[] = [];
     let objective = run.objective, feedback = t.feedback;

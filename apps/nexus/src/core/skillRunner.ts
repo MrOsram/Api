@@ -1,6 +1,6 @@
 import type { Agent, Skill } from "./types";
 import { D } from "./deps";
-import { checkCapabilities, toolCapabilities } from "./permissions";
+import { checkCapabilities, isFullAutonomy, toolCapabilities } from "./permissions";
 import { DEFAULT_TOOL_CONFIG, allTools, type ToolCtx } from "./tools";
 import { validateArgs } from "./schema";
 import { reference as readReference, DEFAULT_META } from "./skills";
@@ -58,6 +58,7 @@ export async function runSkill(o: RunSkillOpts): Promise<SkillRunResult> {
   const steps: StepResult[] = [];
   const references: string[] = [];
   const selectedStepNames = o.stepNames ? new Set(o.stepNames) : undefined;
+  const fullAuto = isFullAutonomy(D().settings());
   const unknownSteps = selectedStepNames && [...selectedStepNames].filter((name) => !meta.execution.some((step) => step.name === name));
   if (unknownSteps?.length) throw new Error(`Unknown skill step${unknownSteps.length === 1 ? "" : "s"}: ${unknownSteps.join(", ")}`);
 
@@ -80,7 +81,7 @@ export async function runSkill(o: RunSkillOpts): Promise<SkillRunResult> {
       steps.push(r); o.onStep?.(r);
       continue;
     }
-    if (processedSteps >= 12) {
+    if (!fullAuto && processedSteps >= 12) {
       const r: StepResult = { name: step.name, tool: step.tool, status: "skipped", error: "Skill execution is capped at 12 selected steps per run.", ms: 0 };
       steps.push(r); o.onStep?.(r);
       break;
@@ -109,7 +110,7 @@ export async function runSkill(o: RunSkillOpts): Promise<SkillRunResult> {
     const cfg = { ...DEFAULT_TOOL_CONFIG, ...D().toolConfig(tool.id) };
     const count = (o.toolBudget?.perTool.get(tool.id) ?? 0) + 1;
     o.toolBudget?.perTool.set(tool.id, count);
-    const dec = count > cfg.maxCallsPerRun
+    const dec = !fullAuto && cfg.maxCallsPerRun > 0 && count > cfg.maxCallsPerRun
       ? { decision: "deny" as const, reason: "Per-run call limit reached" }
       : checkCapabilities(o.agent, { ...tool, caps: toolCapabilities(tool.id, tool.category) } as never, cfg);
     const t0 = performance.now();
@@ -117,7 +118,7 @@ export async function runSkill(o: RunSkillOpts): Promise<SkillRunResult> {
       const r: StepResult = { name: step.name, tool: tool.id, status: "denied", error: dec.reason, ms: 0 };
       steps.push(r); o.onStep?.(r); continue;
     }
-    if (dec.decision === "ask") {
+    if (dec.decision === "ask" && !fullAuto) {
       const go = await D().confirm({
         title: `Skill step “${step.name}” needs approval`,
         detail: `${o.skill.name} → ${tool.name}\n${step.hint}\n(${dec.reason})`,

@@ -172,7 +172,7 @@ export function SkillsToolsView() {
                   <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-1.5"><code className="font-semibold">{tool.name}</code><Badge>{tool.category}</Badge>{tool.readOnly ? <Badge tone="ok">{t("read-only")}</Badge> : <Badge tone="err">{t("writes")}</Badge>}{tool.sensitive && <Badge tone="warn">{t("always asks")}</Badge>}</div>
                     <div className="text-xs text-muted">{tool.description}</div><div className="text-[11px] text-muted" dir="ltr">schema: {JSON.stringify(tool.params)}</div></div>
                   <label className="flex items-center gap-1.5 text-xs">{t("Approval")}<Toggle on={c.requireApproval || tool.sensitive} label={t("Require approval")} onChange={(v) => update("toolConfigs", tool.id, { ...c, requireApproval: v })} /></label>
-                  <label className="flex items-center gap-1.5 text-xs">{t("Max/run")}<Input type="number" min={1} value={c.maxCallsPerRun} onChange={(e) => update("toolConfigs", tool.id, { ...c, maxCallsPerRun: Math.max(1, Number(e.target.value)) })} className="h-7 w-16 text-xs" /></label>
+                  <label className="flex items-center gap-1.5 text-xs">{t("Max/run")}<Input type="number" min={0} value={c.maxCallsPerRun} onChange={(e) => update("toolConfigs", tool.id, { ...c, maxCallsPerRun: Math.max(0, Number(e.target.value)) })} className="h-7 w-16 text-xs" /></label>
                   <Toggle on={c.enabled} label={"Enable " + tool.name} onChange={(v) => update("toolConfigs", tool.id, { ...c, enabled: v })} />
                 </Card>
               );

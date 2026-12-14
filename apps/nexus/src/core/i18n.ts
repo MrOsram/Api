@@ -584,6 +584,11 @@ const fa: Record<string, string> = {
  Unavailable: "ناموجود",
  None: "هیچ",
  "No limit": "بدون سقف",
+ "Full autonomy": "خودمختاری کامل",
+ "0 = unlimited": "۰ = نامحدود",
+ "ctx unlimited": "بافت نامحدود",
+ "unlimited (full window)": "نامحدود (کل پنجره)",
+ "Agents act on their own: no approval prompts, no stopping at tool, iteration, token or time limits, and unlimited context. Turn off to require approvals and honour per-agent caps.": "ایجنت‌ها خودشان عمل می‌کنند: بدون پرسش تأیید، بدون توقف در سقف ابزار، تکرار، توکن یا زمان، و بافت نامحدود. برای درخواست تأیید و اعمال سقف‌های هر ایجنت آن را خاموش کنید.",
  Manual: "دستی",
 
   "Model to test": "مدل برای تست",
