@@ -25,6 +25,8 @@ workspace across devices. Provider keys used by the static app are still added
 manually in **Providers** and stay local to each browser (or its encrypted vault);
 the backend's encrypted key-vault endpoints are available for direct API clients.
 
+For a single Cloudflare deployment that serves both the frontend and account/workspace API from one `workers.dev` URL, follow [`apps/nexus/backend/cloudflare/README.md`](apps/nexus/backend/cloudflare/README.md). It includes the D1, Queues, secrets, and deploy steps. The app itself still runs in the browser; FFmpeg/Whisper media tools require a separate host.
+
 The site has **no landing/banner page**: the root URL opens the workspace
 directly (EN / FA switch lives in the sidebar).
 

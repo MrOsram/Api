@@ -1,12 +1,19 @@
-name = "aroman-backend"
+name = "aroman"
 main = "worker.mjs"
 compatibility_date = "2025-01-01"
 workers_dev = true
 
+[assets]
+# Built from the repository root with `npm run build`.
+directory = "../../../../site"
+binding = "ASSETS"
+run_worker_first = true
+not_found_handling = "single-page-application"
+
 [vars]
-# Replace/add your exact frontend origin(s), comma-separated. For Cloudflare Pages,
-# use the origin only (for example https://mrosram.github.io, no /Api path).
-CORS_ORIGINS = "https://mrosram.github.io"
+# Replace/add exact frontend origin(s), comma-separated; use scheme + host, no path.
+# This is the workers.dev URL supplied by the owner.
+CORS_ORIGINS = "https://aroman.altiora-ir.workers.dev"
 
 [[d1_databases]]
 binding = "DB"

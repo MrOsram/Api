@@ -329,6 +329,7 @@ export default {
         if (!env.JOBS_QUEUE && request.method === "POST") throw new HttpError(503, "Background queue is not configured.");
         return withHeaders(await jobsRoute(request, env, url, account, operator), headers);
       }
+      if (env.ASSETS && (request.method === "GET" || request.method === "HEAD")) return env.ASSETS.fetch(request);
       return json({ error: "Not found." }, 404, headers);
     } catch (error) {
       return json({ error: error instanceof HttpError ? error.message : "Internal server error." }, error.status || 500, headers);

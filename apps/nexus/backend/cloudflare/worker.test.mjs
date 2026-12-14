@@ -57,10 +57,10 @@ class MemoryD1 {
 
 const env = () => ({
   DB: new MemoryD1(),
-  CORS_ORIGINS: "https://mrosram.github.io",
+  CORS_ORIGINS: "https://aroman.altiora-ir.workers.dev",
   PROVIDER_ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 });
-const req = (path, { method = "GET", token, body, origin = "https://mrosram.github.io" } = {}) => new Request(`https://api.example${path}`, {
+const req = (path, { method = "GET", token, body, origin = "https://aroman.altiora-ir.workers.dev" } = {}) => new Request(`https://api.example${path}`, {
   method,
   headers: { ...(origin ? { origin } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body ? { "content-type": "application/json" } : {}) },
   ...(body ? { body: JSON.stringify(body) } : {}),
@@ -72,7 +72,7 @@ const req = (path, { method = "GET", token, body, origin = "https://mrosram.gith
     const health = await worker.fetch(req("/health"), bindings);
     assert.equal(health.status, 200);
     assert.deepEqual(await health.json(), { ok: true, service: "aroman-cloudflare-backend" });
-    assert.equal(health.headers.get("access-control-allow-origin"), "https://mrosram.github.io");
+    assert.equal(health.headers.get("access-control-allow-origin"), "https://aroman.altiora-ir.workers.dev");
     const preflight = await worker.fetch(req("/v1/workspace", { method: "OPTIONS" }), bindings);
     assert.equal(preflight.status, 204);
     assert.equal(preflight.headers.get("access-control-allow-methods").includes("PUT"), true);
@@ -81,12 +81,22 @@ const req = (path, { method = "GET", token, body, origin = "https://mrosram.gith
     assert.equal(denied.headers.get("access-control-allow-origin"), null);
   });
 
+  it("serves built frontend assets from the same Worker", async () => {
+    const bindings = env();
+    let requestedPath = "";
+    bindings.ASSETS = { fetch: async (request) => { requestedPath = new URL(request.url).pathname; return new Response("frontend index"); } };
+    const response = await worker.fetch(req("/"), bindings);
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), "frontend index");
+    assert.equal(requestedPath, "/");
+  });
+
   it("registers separate accounts, syncs versioned workspaces, and encrypts provider keys per owner", async () => {
     const bindings = env();
     const register = async (email) => {
       const response = await worker.fetch(req("/v1/auth/register", { method: "POST", body: { email, password: "a-strong-personal-password" } }), bindings);
       assert.equal(response.status, 201);
-      assert.equal(response.headers.get("access-control-allow-origin"), "https://mrosram.github.io");
+      assert.equal(response.headers.get("access-control-allow-origin"), "https://aroman.altiora-ir.workers.dev");
       return (await response.json()).token;
     };
     const first = await register("first@example.com");
