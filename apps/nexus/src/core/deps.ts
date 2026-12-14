@@ -32,6 +32,8 @@ export interface EngineDeps {
   scheduleRun?(job: { id: string; projectId: string; prompt: string; dueAt: number }): void;
   /** Keep a generated file as an editable scratch document. */
   saveScratch?(name: string, code: string): void;
+  /** Record provider health from real calls (status badge + FAILED cell). */
+  markProvider?(id: string, patch: Pick<ProviderConn, "status" | "lastError" | "lastCheck">): void;
 }
 
 let current: EngineDeps | null = null;

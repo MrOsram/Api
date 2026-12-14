@@ -663,6 +663,15 @@ export function bindEngine() {
         localStorage.setItem("nexus.scheduled.count", String(at + 1));
       } catch { /* best effort */ }
     },
+    markProvider: (id, patch) => {
+      const current = state.providers[id];
+      if (!current) return;
+      // Only write when the health state actually changes, so repeated failures
+      // or every successful request do not churn persistence and account sync
+      // with a fresh lastCheck.
+      if (current.status === patch.status && current.lastError === patch.lastError) return;
+      update("providers", id, (p) => ({ ...p!, ...patch }));
+    },
   });
   // one gate for every GitHub write: it reads the same connection record the UI shows
   setAccessResolver((projectId) => {

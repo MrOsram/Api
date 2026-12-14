@@ -3,7 +3,8 @@ import { estimateTokens } from "../tokens";
 
 export type ErrorKind = "auth" | "rate_limit" | "quota" | "bad_request" | "not_found" | "server" | "network" | "timeout" | "aborted" | "invalid_config";
 export class ApiError extends Error {
-  constructor(public kind: ErrorKind, message: string, public status?: number, public retryAfter?: number) { super(message); }
+  /** `requestId` is the upstream gateway's support reference (e.g. MiaRouter `request id: …`), kept verbatim. */
+  constructor(public kind: ErrorKind, message: string, public status?: number, public retryAfter?: number, public requestId?: string) { super(message); }
 }
 
 export interface ChatMsg { role: "user" | "assistant"; content: string; images?: string[] }
@@ -67,17 +68,29 @@ function classify(status: number, msg: string): ErrorKind {
   return "bad_request";
 }
 
+const REQUEST_ID_RE = /request[ _-]?id\s*[:=]\s*([A-Za-z0-9._-]{4,})/i;
+const headerRequestId = (res: Response) => res.headers.get("x-request-id") || res.headers.get("request-id") || res.headers.get("x-amzn-requestid") || undefined;
+
 async function toApiError(res: Response): Promise<ApiError> {
   const text = await res.text().catch(() => "");
   let msg = text.slice(0, 400);
+  let requestId = headerRequestId(res);
   try {
     const j = JSON.parse(text);
     const e = j.error ?? j;
     msg = (typeof e === "string" ? e : e.message ?? e.error ?? msg) || msg;
     if (typeof msg !== "string") msg = JSON.stringify(msg).slice(0, 300);
+    const id = typeof e === "object" && e ? e.request_id ?? e.requestId ?? e.id : undefined;
+    if (typeof id === "string" && id.trim()) requestId ??= id.trim();
   } catch { /* plain text */ }
+  // Gateways such as MiaRouter put the support reference inside the message
+  // body ("… (request id: …)"). Keep it on the error so the user can hand it to
+  // support even after retries and failover fail.
+  if (!requestId) requestId = REQUEST_ID_RE.exec(msg)?.[1] ?? undefined;
+  if (!requestId) requestId = REQUEST_ID_RE.exec(text)?.[1] ?? undefined;
   const ra = Number(res.headers.get("retry-after"));
-  return new ApiError(classify(res.status, msg), `${res.status}: ${msg || res.statusText}`, res.status, Number.isFinite(ra) && ra > 0 ? ra : undefined);
+  const message = `${res.status}: ${msg || res.statusText}${requestId && !msg.includes(requestId) ? ` (request id: ${requestId})` : ""}`;
+  return new ApiError(classify(res.status, msg), message, res.status, Number.isFinite(ra) && ra > 0 ? ra : undefined, requestId);
 }
 
 function link(a?: AbortSignal, ms = 0): { signal: AbortSignal; done: () => void; timedOut: () => boolean } {
@@ -105,14 +118,28 @@ export async function fetchChecked(url: string, init: RequestInit, opts: { timeo
   } finally { l.done(); }
 }
 
-/** Retries only before a response exists (429/502/503/504/network). Timeouts are NOT retried to avoid double billing. */
+/** Backoff before retry `n` (0-based): provider Retry-After wins, else exponential with jitter. */
+export function retryDelayMs(n: number, retryAfter?: number): number {
+  if (retryAfter && retryAfter > 0) return Math.min(30_000, retryAfter * 1000);
+  return Math.min(15_000, 1000 * 2 ** n + Math.random() * 400);
+}
+
+const RETRYABLE_SERVER_STATUS = new Set([500, 502, 503, 504, 529]);
+
+/**
+ * Retries only before a response exists (429/5xx/network). Timeouts are NOT
+ * retried to avoid double billing. 500 and 529 (Anthropic "overloaded") are
+ * retried like 502/503/504 because gateways surface temporary upstream faults
+ * under all of these. Backoff starts at ~1s so a short gateway outage can
+ * clear; the caller bounds the total time via the retry count.
+ */
 export async function withRetry<T>(fn: () => Promise<T>, retries: number, signal?: AbortSignal): Promise<T> {
   for (let n = 0; ; n++) {
     try { return await fn(); } catch (e) {
       const er = e as ApiError;
-      const retryable = er instanceof ApiError && (er.kind === "rate_limit" || er.kind === "network" || (er.kind === "server" && [502, 503, 504].includes(er.status ?? 0)));
-      if (!retryable || n >= retries) throw e;
-      await sleep(Math.min(20_000, er.retryAfter ? er.retryAfter * 1000 : 600 * 2 ** n + Math.random() * 300), signal);
+      const retryable = er instanceof ApiError && (er.kind === "rate_limit" || er.kind === "network" || (er.kind === "server" && RETRYABLE_SERVER_STATUS.has(er.status ?? 0)));
+      if (!retryable || n >= retries || signal?.aborted) throw e;
+      await sleep(retryDelayMs(n, er.retryAfter), signal);
     }
   }
 }
@@ -310,7 +337,7 @@ export async function listModels(conn: ProviderConn, apiKey: string, signal?: Ab
   });
 }
 
-export function describeError(e: unknown): { kind: ErrorKind | "unknown"; message: string } {
-  if (e instanceof ApiError) return { kind: e.kind, message: e.message };
+export function describeError(e: unknown): { kind: ErrorKind | "unknown"; message: string; status?: number; requestId?: string } {
+  if (e instanceof ApiError) return { kind: e.kind, message: e.message, status: e.status, requestId: e.requestId };
   return { kind: "unknown", message: (e as Error)?.message ?? String(e) };
 }

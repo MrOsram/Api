@@ -5,7 +5,7 @@ import { mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promis
 import path from 'node:path';
 import { handleMcp } from './video-tools.mjs';
 import { AccountStore, accountError } from './accounts.mjs';
-import { resolveProviderEndpoint, requestProvider } from './provider-network.mjs';
+import { resolveProviderEndpoint, requestProvider, providerErrorMessage } from './provider-network.mjs';
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -161,7 +161,14 @@ const worker = async (job) => {
   }
   const target = await resolveProviderEndpoint(apiUrl, { allowLocal: ALLOW_LOCAL_PROVIDER_URLS });
   const response = await requestProvider(target, { headers, body: JSON.stringify(payload), timeoutMs: 120_000, maxBytes: 1_500_000 });
-  if (response.status < 200 || response.status >= 300) throw new Error(`Provider returned HTTP ${response.status}.`);
+  if (response.status < 200 || response.status >= 300) {
+    const error = new Error(providerErrorMessage(response));
+    error.status = response.status;
+    // A provider 401/400/404 will not succeed on a timer: retrying only burns
+    // queue capacity. 408/409/429 and 5xx (the gateway 503s) are retried.
+    error.retryable = !(response.status >= 400 && response.status < 500 && ![408, 409, 429].includes(response.status));
+    throw error;
+  }
   return JSON.parse(response.text);
 };
 async function execute(job) {
@@ -172,7 +179,7 @@ async function execute(job) {
     job.status = 'completed'; job.resultEncrypted = accounts.encrypt(JSON.stringify(result)); job.completedAt = new Date().toISOString();
   } catch (err) {
     job.error = String(err.message || err).slice(0, 1000);
-    if (job.attempts < 3 && !job.cancelRequested) { job.status = 'queued'; job.runAt = Date.now() + RETRY_MS * job.attempts; }
+    if (job.attempts < 3 && !job.cancelRequested && err.retryable !== false) { job.status = 'queued'; job.runAt = Date.now() + RETRY_MS * job.attempts; }
     else job.status = job.cancelRequested ? 'cancelled' : 'failed';
   }
   if (['completed', 'failed', 'cancelled'].includes(job.status) && job.input?.apiKeyEncrypted) delete job.input.apiKeyEncrypted;

@@ -253,6 +253,17 @@ network issues cannot silently blank the workspace:
 * **Interrupted sessions recover.** A run left in `running`, or a message left
   `streaming` when the tab was killed, is marked cancelled/interrupted on the next
   boot rather than spinning forever.
+* **Gateway outages are retried, then routed around.** 429, 500, 502, 503, 504 and
+  529 responses before any text arrives are retried with bounded exponential
+  backoff (honouring `Retry-After`), then the call fails over to the provider's
+  **Fallback model** when one is configured and usable — plain chat, research and
+  the automatic planner included, not only agents. A final error keeps the
+  provider's own message and its support **request id** (header, JSON field or
+  `(request id: …)` in the body), and provider failures mark that provider's
+  status so the *FAILED* cell in the instrument strip reflects reality. The Node
+  and Cloudflare job runners surface the same provider text and request id
+  instead of a bare `Provider returned HTTP <status>.`, and no longer retry
+  permanent 4xx answers (except 408/409/429).
 * **Seeded data is localized at render.** The default project is stored as
   `Personal` and translated on the way out, so a user who renames it keeps exactly
   what they typed.
