@@ -107,3 +107,57 @@ export function parseToolCall(text: string): ParsedCall | null {
 export const stripToolCalls = (t: string) => t.replace(/<tool_call>[\s\S]*?(<\/tool_call>|$)/g, "").trim();
 /** For display only: also hides the machine-readable handoff block. */
 export const stripMarkup = (t: string) => stripToolCalls(t).replace(/<handoff>[\s\S]*?(<\/handoff>|$)/g, "").trim();
+
+/* ---------------------------------------------------------------------------
+ * Honest availability registry
+ *
+ * A browser page cannot reach arbitrary origins, drive a Chromium tab or run a
+ * shell. Astra was explicit about that instead of showing a disabled button with
+ * no reason; the merged console keeps the same contract — every tool declares
+ * where it can actually run and, when it cannot, why.
+ * ------------------------------------------------------------------------- */
+import type { ToolManifestEntry, ToolAvailability } from "./registry";
+
+const AVAILABILITY: Record<string, { a: ToolAvailability; note: string }> = {
+  web_search: { a: "provider", note: "Runs through the configured search provider (Tavily key, or the keyless Wikipedia fallback). Coverage depends on that provider." },
+  fetch_url: { a: "network-limited", note: "A page can only read origins that allow cross-origin requests. Pages that block CORS fail here; opt in to the reader proxy in Settings to route around it." },
+  repo_search: { a: "native", note: "Searches the index stored in this browser — no network call." },
+  repo_read_file: { a: "native", note: "Reads through the GitHub contents API with a token you supply." },
+  repo_tree: { a: "native", note: "Uses the tree already fetched for this repository." },
+  memory_save: { a: "native", note: "Writes to local project memory." },
+  ask_agent: { a: "native", note: "Delegates to another agent in this workspace, one level deep." },
+  generate_image: { a: "provider", note: "Needs a connected provider with an image endpoint. Without one this reports unavailable instead of pretending to generate." },
+};
+
+/** Description of a tool the browser genuinely cannot run, kept for the UI. */
+const IMPOSSIBLE: ToolManifestEntry["availabilityNote"] =
+  "A static page cannot do this. It stays listed — with the reason — so the registry is honest rather than hiding what is missing.";
+
+export function toolRegistry(): ToolManifestEntry[] {
+  const builtins = BUILTIN_TOOLS.map((t): ToolManifestEntry => {
+    const info = AVAILABILITY[t.id] ?? { a: "native" as ToolAvailability, note: "Runs locally." };
+    return {
+      id: t.id, name: t.name, category: t.category, description: t.description,
+      readOnly: t.readOnly, sensitive: t.sensitive,
+      availability: info.a, availabilityNote: info.note,
+      schema: JSON.stringify(t.params, null, 1),
+    };
+  });
+  const custom = D().customTools().map((t): ToolManifestEntry => ({
+    id: "custom:" + t.id, name: t.name, category: "custom", description: t.description,
+    readOnly: t.method === "GET", sensitive: true,
+    availability: "network-limited",
+    availabilityNote: "An HTTP call from this page: the target must allow CORS, and every call asks for your approval first.",
+    schema: JSON.stringify({ method: t.method, url: t.url, params: t.params }, null, 1),
+  }));
+  return [...builtins, ...custom];
+}
+
+/** Tools Nexus deliberately does not ship, each with the reason. */
+export const UNAVAILABLE_TOOLS: ToolManifestEntry[] = [
+  { id: "browser.read", name: "browser.read", category: "browser", description: "Read a page in a real browser tab.", readOnly: true, sensitive: false, availability: "unavailable", availabilityNote: "No extension or automation provider is connected, so there is no tab to read.", schema: "{}" },
+  { id: "browser.screenshot", name: "browser.screenshot", category: "browser", description: "Capture a screenshot of a live page.", readOnly: true, sensitive: false, availability: "unavailable", availabilityNote: "Screenshots need a browser-automation transport; a static page has none.", schema: "{}" },
+  { id: "shell.execute", name: "shell.execute", category: "system", description: "Run a shell command.", readOnly: false, sensitive: true, availability: "unavailable", availabilityNote: IMPOSSIBLE, schema: "{}" },
+  { id: "files.write", name: "files.write", category: "file", description: "Write to the local filesystem.", readOnly: false, sensitive: true, availability: "unavailable", availabilityNote: IMPOSSIBLE, schema: "{}" },
+  { id: "video.generate", name: "video.generate", category: "media", description: "Submit a text-to-video job.", readOnly: false, sensitive: true, availability: "provider", availabilityNote: "Only works when a connected provider exposes a /videos endpoint; job schemas differ per provider.", schema: "{}" },
+];

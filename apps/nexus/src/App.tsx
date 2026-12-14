@@ -19,6 +19,7 @@ import { createConversation, undoLast } from "./state/actions";
 import { CommandPalette, usePaletteHotkey, onPaletteRequest } from "./ui/CommandPalette";
 import { cn } from "./utils/cn";
 import { ErrorBoundary } from "./ui/ErrorBoundary";
+import { InstrumentStrip } from "./ui/InstrumentStrip";
 
 bindEngine();
 
@@ -136,6 +137,7 @@ function Workspace() {
           <IconBtn n="panelR" label={t("Toggle context panel")} active={st.rightOpen} onClick={() => patchSettings({ rightOpen: !st.rightOpen })} className={cn(st.view !== "chat" && "invisible")} />
         </div>
         <div className="min-h-0 flex-1"><View id={st.view} /></div>
+        <InstrumentStrip />
       </main>
       {showRight && <Resizer side="right" onDrag={(dx) => patchSettings({ rightW: Math.max(260, Math.min(520, st.rightW - dx)) })} />}
       {showRight && <aside style={{ width: st.rightW }} className="hidden shrink-0 lg:block"><RightPanel /></aside>}

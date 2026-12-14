@@ -8,7 +8,6 @@
     "build": "vite build && tsc -p tsconfig.json --noEmit",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:phone": "node scripts/phone-test.mjs",
     "i18n:check": "node scripts/i18n-check.mjs"
   },
   "dependencies": {

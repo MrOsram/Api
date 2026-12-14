@@ -1,9 +1,8 @@
 /**
  * Builds the whole GitHub Pages site into ./site:
  *
- *   site/            -> launcher (choose a workspace)
+ *   site/            -> landing page (opens the workspace)
  *   site/nexus/      -> Nexus   (single-file app)
- *   site/astra/      -> Astra   (single-file app + image assets)
  *
  * Each app is built with base "./" so it works from a sub-path on Pages.
  */
@@ -47,14 +46,6 @@ run("npx", ["vite", "build", "--base", "./", "--outDir", "dist", "--emptyOutDir"
 mkdirSync(join(site, "nexus"), { recursive: true });
 cpSync(join(nexus, "dist"), join(site, "nexus"), { recursive: true });
 assertBuilt(join(site, "nexus", "index.html"));
-
-// 3. astra --------------------------------------------------------------------
-const astra = join(root, "apps", "astra");
-ensureDeps(astra);
-run("npx", ["vite", "build", "--base", "./", "--outDir", "dist", "--emptyOutDir"], astra);
-mkdirSync(join(site, "astra"), { recursive: true });
-cpSync(join(astra, "dist"), join(site, "astra"), { recursive: true });
-assertBuilt(join(site, "astra", "index.html"));
 
 // sub-path hosting can't answer extensionless deep links; give Pages a 404 that
 // bounces back to the launcher instead of GitHub's default page.

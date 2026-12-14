@@ -21,6 +21,10 @@ export interface State {
   busy: Record<string, boolean>;
   /** Set when the workspace could not be read from IndexedDB at all. */
   bootError?: string;
+  /** Last successful IndexedDB write — drives the "saved" indicator. */
+  savedAt?: number;
+  /** True while a write is queued or in flight. */
+  saving?: boolean;
   toast?: { id: number; text: string; kind: "info" | "error" | "ok" };
 }
 
@@ -61,10 +65,13 @@ async function flush() {
   timer = undefined;
   const jobs = [...dirty.entries()];
   dirty.clear();
+  setState({ saving: true });
   for (const [c, d] of jobs) {
     const cur = state[c] as M<unknown>;
     try { await putMany(c, [...d.put].filter((k) => k in cur).map((id) => ({ id, value: cur[id] })), [...d.del]); } catch { /* quota: keep running in-memory */ }
   }
+  // a queue that refilled while we were writing keeps the indicator honest
+  setState({ saving: dirty.size > 0, savedAt: Date.now() });
 }
 export const flushNow = () => flush();
 

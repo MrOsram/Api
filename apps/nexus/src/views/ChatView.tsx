@@ -5,7 +5,7 @@ import { createConversation, updateConversation } from "../state/actions";
 import { editAndResend, sendMessage } from "../state/chat";
 import { Markdown } from "../ui/Markdown";
 import { Composer } from "../ui/Composer";
-import { Badge, Btn, Dots, Icon, IconBtn, Spinner, Textarea, useT, useTP } from "../ui/kit";
+import { Badge, Btn, Dots, Icon, IconBtn, Spinner, Textarea, useLocale, useT, useTP } from "../ui/kit";
 import { digits, activeLangOf, seededName } from "../core/i18n";
 import { fmtNum, fmtUsd } from "../core/tokens";
 import { cn } from "../utils/cn";
@@ -41,6 +41,40 @@ function ToolEvents({ m }: { m: Message }) {
   );
 }
 
+/**
+ * Execution trace — every route decision, model call, tool call and error for
+ * this reply, in order, with timestamps. Ported from Astra: the point is that a
+ * slow or odd answer can be explained without opening devtools.
+ */
+function Trace({ m }: { m: Message }) {
+  const t = useT();
+  const loc = useLocale();
+  const testId = `trace-${m.id}`;
+  if (!m.trace?.length) return null;
+  const tone = (k: string) =>
+    k === "error" ? "text-red-400" : k === "route" ? "text-sky-400" : k === "model" ? "text-emerald-400" : k === "approval" ? "text-amber-400" : "text-muted";
+  return (
+    <details className="mt-2 rounded-lg border border-line bg-panel2/50" data-testid={testId}>
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-2.5 py-1.5 text-[11px] text-muted hover:text-fg">
+        <Icon n="code" className="size-3.5" />
+        {t("Execution trace")} · {m.trace.length} {t(m.trace.length === 1 ? "step" : "steps")}
+      </summary>
+      <ol className="border-t border-line">
+        {m.trace.map((e, i) => (
+          <li key={i} className="flex gap-2 border-b border-line/60 px-2.5 py-1.5 text-[11px] last:border-0">
+            <span className="w-14 shrink-0 font-mono text-[10px] text-muted">{new Date(e.ts).toLocaleTimeString(loc)}</span>
+            <span className={cn("w-14 shrink-0 font-mono text-[10px] uppercase", tone(e.type))}>{t(e.type)}</span>
+            <span className="min-w-0 flex-1 break-words">
+              {e.text}
+              {e.detail && <span className="mt-0.5 block font-mono text-[10px] text-muted" dir="auto">{e.detail}</span>}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
 function MessageView({ m, conv, last }: { m: Message; conv: Conversation; last: boolean }) {
   const models = useStore((s) => s.models), agents = useStore((s) => s.agents);
   const t = useT();
@@ -67,6 +101,7 @@ function MessageView({ m, conv, last }: { m: Message; conv: Conversation; last: 
         ) : user ? <div dir="auto" className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{m.content}</div>
           : m.content ? <Markdown text={m.content} citations={m.citations} /> : m.streaming && !m.toolEvents?.length ? <Dots /> : null}
         {!user && <ToolEvents m={m} />}
+        {!user && <Trace m={m} />}
         {m.media?.map((x, i) => x.type === "image" ? <img key={i} src={x.url} alt={x.prompt ?? "generated"} className="my-2 max-h-[28rem] rounded-xl border border-line" /> : x.type === "video" ? <video key={i} src={x.url} controls className="my-2 max-h-96 rounded-xl" /> : <audio key={i} src={x.url} controls className="my-2" />)}
         {m.streaming && m.content && <span className="ms-1 inline-block"><Dots /></span>}
         {m.error && (
@@ -76,6 +111,7 @@ function MessageView({ m, conv, last }: { m: Message; conv: Conversation; last: 
               <Btn s="sm" v="soft" icon="refresh" onClick={() => void sendMessage(conv.id, { text: "", regenerate: true })}>{t("Retry")}</Btn>
               <Btn s="sm" v="ghost" icon="copy" onClick={() => { void navigator.clipboard?.writeText(m.error ?? ""); toast(t("Error copied"), "ok"); }}>{t("Copy")}</Btn>
               <Btn s="sm" v="ghost" icon="plug" onClick={() => patchSettings({ view: "providers" })}>{t("Check providers")}</Btn>
+              <Btn s="sm" v="ghost" icon="spark" onClick={() => void sendMessage(conv.id, { text: `The previous request failed with: ${m.error}. Explain in one short paragraph, for a non-developer, what most likely caused it and the exact next step to fix it. Do not retry the original request.` })}>{t("Diagnose")}</Btn>
             </div>
           </div>
         )}

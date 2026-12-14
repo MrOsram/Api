@@ -2,7 +2,8 @@ import { useMemo, useRef, useState } from "react";
 import type { CustomTool, Skill } from "../core/types";
 import { remove, toast, toastT, uid, update, useStore } from "../state/store";
 import { parseSkill, saveSkill, updateAgent, updateProject } from "../state/actions";
-import { BUILTIN_TOOLS, DEFAULT_TOOL_CONFIG } from "../core/tools";
+import { BUILTIN_TOOLS, DEFAULT_TOOL_CONFIG, toolRegistry, UNAVAILABLE_TOOLS } from "../core/tools";
+import type { ToolAvailability } from "../core/registry";
 import { fetchChecked } from "../core/providers/adapters";
 import { Badge, Btn, Card, Empty, Field, Input, Modal, Page, Select, Tabs, Textarea, Toggle, useLocale, useT } from "../ui/kit";
 import { cn } from "../utils/cn";
@@ -62,6 +63,59 @@ function ToolEditor({ tool, onClose }: { tool: CustomTool; onClose: () => void }
   );
 }
 
+const AVAIL_TONE: Record<ToolAvailability, "ok" | "info" | "warn" | "err"> = { native: "ok", provider: "info", "network-limited": "warn", unavailable: "err" };
+
+/**
+ * Tool registry — ported from Astra.
+ *
+ * Lists every tool the engine can hand to a model, what it actually needs to
+ * run, and the ones this page cannot run at all with the reason. Hiding an
+ * impossible feature is dishonest; showing a dead button is worse. Showing it
+ * with a limitation is the honest middle.
+ */
+function RegistryPanel() {
+  const t = useT();
+  const [open, setOpen] = useState<string | null>(null);
+  const rows = useMemo(() => toolRegistry(), [useStore((x) => x.customTools)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const count = (a: ToolAvailability) => [...rows, ...UNAVAILABLE_TOOLS].filter((r) => r.availability === a).length;
+  return (
+    <Card className="space-y-2 p-3">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-sm font-semibold">{t("Tool registry")}</span>
+        <Badge tone="ok">{count("native")} {t("native")}</Badge>
+        <Badge tone="info">{count("provider")} {t("provider-backed")}</Badge>
+        <Badge tone="warn">{count("network-limited")} {t("network-limited")}</Badge>
+        <Badge tone="err">{count("unavailable")} {t("unavailable")}</Badge>
+      </div>
+      <p className="text-xs text-muted">{t("Every tool states where it can run. Tools this page cannot run stay listed with the reason — nothing is simulated.")}</p>
+      <div className="divide-y divide-line rounded-lg border border-line">
+        {[...rows, ...UNAVAILABLE_TOOLS].map((r) => (
+          <div key={r.id} className="text-xs">
+            <button onClick={() => setOpen(open === r.id ? null : r.id)} aria-expanded={open === r.id}
+              className="flex w-full flex-wrap items-center gap-2 px-2.5 py-2 text-start hover:bg-panel2">
+              <code className="font-semibold" dir="ltr">{r.id}</code>
+              <Badge>{r.category}</Badge>
+              <Badge tone={AVAIL_TONE[r.availability]}>{t(r.availability)}</Badge>
+              {r.readOnly && <Badge tone="ok">{t("read-only")}</Badge>}
+              <span className="ms-auto text-[10px] text-muted">{open === r.id ? t("hide") : t("manifest")}</span>
+            </button>
+            {open === r.id && (
+              <div className="space-y-1.5 border-t border-line bg-panel2/60 px-2.5 py-2">
+                <p className="text-muted">{r.description}</p>
+                <p className={cn("rounded-md border px-2 py-1", r.availability === "unavailable" ? "border-red-500/30 bg-red-500/10 text-red-300" : "border-amber-500/30 bg-amber-500/10 text-amber-200")}>
+                  <b className="me-1">{t("limitation")}</b>{r.availabilityNote}
+                </p>
+                <div className="text-[10px] font-medium uppercase tracking-wide text-muted">{t("parameters")}</div>
+                <pre className="max-h-40 overflow-auto rounded bg-bg/60 p-2 font-mono text-[10.5px]" dir="ltr">{r.schema}</pre>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
 export function SkillsToolsView() {
   const [tab, setTab] = useState<"skills" | "tools" | "logs">("skills");
   const skills = useStore((s) => s.skills), customTools = useStore((s) => s.customTools), cfgs = useStore((s) => s.toolConfigs), logs = useStore((s) => s.toolLogs);
@@ -109,6 +163,7 @@ export function SkillsToolsView() {
         )}
         {tab === "tools" && (
           <>
+            <RegistryPanel />
             <div className="space-y-2">{BUILTIN_TOOLS.map((tool) => {
               const c = { ...DEFAULT_TOOL_CONFIG, ...cfgs[tool.id] };
               return (

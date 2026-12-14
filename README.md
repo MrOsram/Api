@@ -1,14 +1,15 @@
-# Multi-Agent Workspaces
+# Nexus
 
-Two complete, local-first, browser-only multi-agent AI consoles, extracted from
-their source archives and shipped behind a single **launcher** that lets you pick
-which one to open.
+One complete, local-first, browser-only multi-agent AI workspace.
 
 ```
-/                launcher  — choose Nexus or Astra (EN / FA)
-/nexus/          Nexus     — dark, dense, chat-first workspace
-/astra/          Astra     — vellum/ink "control console" with an instrument strip
+/                landing page — opens the workspace (EN / FA)
+/nexus/          Nexus — dark, dense, chat-first console with instruments
 ```
+
+Astra Workbench used to ship beside Nexus as a second app. Its distinguishing
+features were ported into Nexus (see [What Astra added](#what-astra-added--and-where-it-lives-now))
+and the app was removed, so there is one workspace to maintain instead of two.
 
 Live site: **https://mrosram.github.io/Api/**
 
@@ -24,10 +25,9 @@ browser to the providers you add.
 
 | Path | What it is |
 |---|---|
-| `launcher/` | Dependency-free landing page: two cards, one per workspace, with an EN/FA switch |
-| `apps/nexus/` | Nexus — 20+ providers, Agent Studio, graph orchestrator, token budgeting, research, media, repo index |
-| `apps/astra/` | Astra Workbench — instrument strip (live tokens/cost/health), graph canvas, ops console, settings |
-| `scripts/build-site.mjs` | Builds `site/` = launcher + `/nexus/` + `/astra/` + a `404.html` redirect |
+| `launcher/` | Dependency-free landing page with an EN/FA switch |
+| `apps/nexus/` | Nexus — 20+ providers, Agent Studio, graph orchestrator, token budgeting, research, media, repo index, instrument strip |
+| `scripts/build-site.mjs` | Builds `site/` = landing page + `/nexus/` + a `404.html` redirect |
 | `.github/workflows/deploy-pages.yml` | Typecheck → test → build → deploy to GitHub Pages on every push to `main` |
 
 ## Develop
@@ -35,11 +35,9 @@ browser to the providers you add.
 ```bash
 npm --prefix launcher   install
 npm --prefix apps/nexus install
-npm --prefix apps/astra install
 
-npm run dev:launcher     # http://localhost:5173  (links point at /nexus, /astra)
-npm run dev:nexus        # Nexus alone
-npm run dev:astra        # Astra alone
+npm run dev:launcher     # http://localhost:5173  (links to /nexus)
+npm run dev:nexus        # the workspace itself
 ```
 
 The dev servers are independent; to preview the *whole* site the way Pages serves
@@ -52,53 +50,71 @@ npx serve site -l 4173
 
 ## Using it
 
-Speed is part of the design, not an afterthought. Both apps share the same patterns:
+Speed is part of the design, not an afterthought:
 
-| | Nexus | Astra |
-|---|---|---|
-| Command palette | **Ctrl/⌘ K** or `/` or the search field | **Ctrl/⌘ K** or `?` |
-| New chat | **Ctrl ⇧ O** | **Ctrl/⌘ ↵** |
-| Toggle sidebar | **Ctrl B** | drawer on phones, rail on desktop |
-| Undo a delete | **Ctrl Z** (whole item, via toast) | **Ctrl Z** (graph edits) |
-| Failed reply | inline *Retry · Copy · Check providers* | inline *Retry · Diagnose · Copy* |
+| | Nexus |
+|---|---|
+| Command palette | **Ctrl/⌘ K** or `/` or the search field |
+| New chat | **Ctrl ⇧ O** |
+| Toggle sidebar / panel | **Ctrl B** / **Ctrl E** |
+| Undo a delete | **Ctrl Z** (whole item, via toast; graph edits have their own history) |
+| Failed reply | inline *Retry · Copy · Check providers · Diagnose* |
 
 **No blocking dialogs.** Deleting a conversation applies immediately and offers an
 **Undo** in the toast (and on Ctrl+Z), instead of stopping you with a `confirm()`.
 **Nothing fails silently.** Unknown slash commands, a bad `/model`, a missing key or
 a bad token count all report what went wrong and what to type instead.
-**You can see it saved.** Astra's ticker and Nexus's status show a `LOCAL → SAVED`
-pulse whenever IndexedDB is written.
+**You can see it saved.** The instrument strip at the bottom of every view shows
+`LOCAL → SAVING → SAVED` (with a timestamp) matching each IndexedDB write, and
+clicking it flushes the queue immediately.
 
 ## Test
 
 ```bash
-npm --prefix apps/nexus run test        # 56 unit, mocked e2e, UX and resilience tests
-npm --prefix apps/nexus run test:phone  # 10 phone-layout, UX and Persian tests (375 × 812), both apps
+npm --prefix apps/nexus run test        # 60 unit, mocked e2e, phone, UX, resilience and merged-feature tests
 npm --prefix apps/nexus run i18n:check  # fails if any UI string lacks Persian copy
-npm --prefix apps/astra run i18n:check  # same check for the Astra console
 ```
 
 `i18n:check` is part of the Pages workflow, so a new English string without a
 Persian translation fails the build instead of shipping as a residue of English.
 
-`test:phone` stages `apps/astra/src` inside the Nexus project for the duration of
-the run so both apps share one React instance, then removes the copy. The suite
-proves that:
+The suite proves that:
 
-* every Nexus view renders at 375 × 812, the phone top bar opens the drawer, the
+* every view renders at 375 × 812, the phone top bar opens the drawer, the
   backdrop dismisses it, and a new chat docks the composer;
-* Astra exposes a six-tab bottom nav in the right DOM order, each tab renders, and
-  the mobile bar opens and closes the context sheet;
 * **Ctrl+K opens a working command palette** that lists views, sessions, agents and
   actions (also verified with a Persian/RTL query);
-* a toast renders with an **Undo** button that actually restores the deleted item.
+* a toast renders with an **Undo** button that actually restores the deleted item;
+* the instruments report real numbers (an injected usage record shows up as cost
+  and live-provider counts), the execution trace of a stored reply is rendered,
+  and the tool registry never claims a capability the page does not have;
+* a render error shows the localized fallback, and a blocked database surfaces a
+  recovery screen instead of a permanent splash.
+
+## What Astra added — and where it lives now
+
+Astra Workbench was a second, more instrumented console. Each thing it did better
+was ported rather than dropped:
+
+| Astra feature | Now in Nexus |
+|---|---|
+| Instrument strip: live tokens in/out/cached, cost, context pressure, provider health, keys in RAM, failed calls, clock | `ui/InstrumentStrip.tsx`, a footer under every view (`CTX` reads the active conversation, `PROVIDERS LIVE` counts enabled providers with a key in memory) |
+| `LOCAL → SAVED` write indicator | `saving`/`savedAt` in the store, fed by the real IndexedDB flush; click the chip to flush now |
+| Per-message execution trace (route → model → tool → error) with timestamps | `Message.trace`, written by `state/chat.ts` and rendered by the *Execution trace* disclosure on every assistant reply — persisted, so it survives a reload |
+| **Honest tool registry**: every tool declares `native` / `provider` / `network-limited` / `unavailable` | `toolRegistry()` + `UNAVAILABLE_TOOLS` in `core/tools.ts`, shown at the top of **Skills & Tools → Tools** with the reason each impossible tool is impossible |
+| Inline *Diagnose* action on a failed reply | The error card now offers Retry · Copy · Check providers · **Diagnose**, which asks the model to explain the failure and the next step |
+| Write-gated external actions (approve once / deny) | Already stronger in Nexus: `requestApproval` gates every sensitive tool, with the same "the requesting agent cannot approve itself" rule |
+
+What did **not** come across: the vellum/paper theme, the second set of
+Persian strings, and a duplicate graph canvas, since Nexus already had a full
+graph editor with its own undo history.
 
 ## Failure paths
 
 A static, local-first app has no server to fall back on, so both consoles own
 their failure states:
 
-* **A render error can't blank the page.** Nexus and Astra wrap the workspace in an
+* **A render error can't blank the page.** The workspace is wrapped in an
   error boundary with a localized fallback (`Something broke in this view`), the
   error message behind a *details* disclosure, and a reload button. The workspace
   in IndexedDB is untouched, so reloading loses nothing.
@@ -117,17 +133,16 @@ their failure states:
 
 ## Mobile
 
-Both apps are phone-first, not phone-tolerated:
+Nexus is phone-first, not phone-tolerated:
 
-* **Astra** gained a real mobile shell — a slim top bar (context sheet, instrument
-  sheet, settings) and a six-tab bottom nav; the context column becomes a
-  full-width drawer; the graph canvas pans by dragging and zooms by pinching, with
-  a Canvas / Inspector switcher; the providers and agents tables scroll inside
-  their own container; modals are bottom-anchored sheets.
-* **Nexus** already had a drawer-based layout; it now adds pinch-zoom to the graph,
-  a full-width toolbar, bottom-sheet modals, larger icon buttons on touch, and
-  16px form controls so iOS Safari never zooms a focused field.
-* Both respect `env(safe-area-inset-*)` for notches and use `100dvh` so browser
+* a drawer-based layout with a slim top bar: the sidebar and context panel become
+  overlays, and the composer docks above the keyboard;
+* pinch-zoom and drag-pan on the graph, a full-width toolbar, bottom-sheet modals,
+  larger icon buttons on touch, and 16px form controls so iOS Safari never zooms a
+  focused field;
+* the instrument strip drops its secondary cells on phones and keeps cost,
+  context pressure and the save dot, so it never competes with the composer;
+* `env(safe-area-inset-*)` is respected and the shell uses `100dvh` so browser
   chrome can't clip the composer.
 
 ## Notes & limitations
@@ -137,5 +152,7 @@ Both apps are phone-first, not phone-tolerated:
 * Seed prices/capabilities come from public docs and may drift; use "Fetch models"
   and edit per model in Providers.
 * Tests use mocked APIs; they do not prove connectivity to a real provider.
-* The two source archives are ignored (`*.zip`) and the original copies in the zip
-  are not kept in Git — `apps/nexus` and `apps/astra` are the extracted sources.
+* The source archives are ignored (`*.zip`) and the original copies in the zip are
+  not kept in Git — `apps/nexus` is the extracted source.
+* Astra Workbench was removed in this round; its features now live in Nexus, so
+  existing `/astra/` bookmarks fall through to the `404.html` redirect.

@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#0b0b0f" />
     <meta name="color-scheme" content="dark" />
-    <meta name="description" content="Two local-first, browser-only multi-agent AI workspaces. Pick the one you want to open." />
-    <title>Workspaces — choose your model</title>
+    <meta name="description" content="Nexus — a local-first, browser-only multi-agent AI workspace. Keys, chats and graphs stay in your browser." />
+    <title>Nexus — multi-agent AI workspace</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -19,7 +19,7 @@
     <div class="glow" aria-hidden="true"></div>
 
     <header class="bar">
-      <a class="brand" href="./index.html" aria-label="Workspaces home">
+      <a class="brand" href="./index.html" aria-label="Nexus home">
         <span class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 32 32" width="26" height="26" fill="none">
             <path d="M16 5 L26 11 L26 21 L16 27 L6 21 L6 11 Z" stroke="currentColor" stroke-width="1.4" />
@@ -29,7 +29,7 @@
             <circle cx="16" cy="16" r="2" fill="var(--spark)" />
           </svg>
         </span>
-        <span class="brand-text">Workspaces</span>
+        <span class="brand-text">Nexus</span>
       </a>
 
       <div class="bar-right">
@@ -42,34 +42,32 @@
 
     <main id="main">
       <section class="hero">
-        <p class="eyebrow" data-i18n="eyebrow">TWO BUILDS · ONE REPO</p>
-        <h1 data-i18n="title">Choose your workspace</h1>
+        <p class="eyebrow" data-i18n="eyebrow">ONE WORKSPACE · NO BACKEND</p>
+        <h1 data-i18n="title">Nexus</h1>
         <p class="lede" data-i18n="lede">
-          Both are complete, offline-capable multi-agent AI consoles. Keys, chats and graphs stay in your browser.
-          Pick a model to open it — you can always come back here.
+          A complete, offline-capable multi-agent AI console. Keys, chats, graphs and instruments stay in your browser.
         </p>
       </section>
 
       <section class="compare" aria-label="At a glance">
         <div class="cmp">
-          <span class="cmp-k" data-i18n="cmp.1k">If you want…</span>
-          <span class="cmp-v" data-i18n="cmp.1v">…to pick a model per conversation and never think about a canvas</span>
+          <span class="cmp-k" data-i18n="cmp.1k">Models</span>
+          <span class="cmp-v" data-i18n="cmp.1v">20+ providers, a picker on every chat, automatic routing when you want it</span>
           <span class="cmp-tag cmp-nexus">Nexus</span>
         </div>
         <div class="cmp">
-          <span class="cmp-k" data-i18n="cmp.2k">If you want…</span>
-          <span class="cmp-v" data-i18n="cmp.2v">…to wire agents together and watch tokens and cost in real time</span>
-          <span class="cmp-tag cmp-astra">Astra</span>
+          <span class="cmp-k" data-i18n="cmp.2k">Instruments</span>
+          <span class="cmp-v" data-i18n="cmp.2v">Live tokens, cost, context pressure and provider health in one strip</span>
+          <span class="cmp-tag cmp-astra">Live</span>
         </div>
         <div class="cmp">
-          <span class="cmp-k" data-i18n="cmp.3k">Both</span>
+          <span class="cmp-k" data-i18n="cmp.3k">Privacy</span>
           <span class="cmp-v" data-i18n="cmp.3v">Keys, chats and graphs stay in this browser. Nothing is uploaded.</span>
           <span class="cmp-tag">↔</span>
         </div>
       </section>
 
-      <section class="cards" aria-label="Workspaces">
-        <!-- ============================ NEXUS ============================ -->
+      <section class="cards" aria-label="Workspace">
         <article class="card card-nexus" tabindex="0" aria-labelledby="nexus-name">
           <div class="preview preview-nexus" aria-hidden="true">
             <div class="nx-window">
@@ -89,8 +87,11 @@
                 <div class="nx-bubble ai"><span class="ln w95"></span><span class="ln w88"></span><span class="ln w65"></span></div>
                 <div class="nx-compose"><span class="ln w50"></span><span class="nx-send"></span></div>
               </div>
+              <div class="as-strip">
+                <div class="as-stat"></div><div class="as-stat"></div><div class="as-stat"></div>
+              </div>
             </div>
-            <span class="preview-tag">DARK · DENSE · CHAT-FIRST</span>
+            <span class="preview-tag">DARK · DENSE · INSTRUMENTS</span>
           </div>
 
           <div class="body">
@@ -107,82 +108,20 @@
               <li data-i18n="nexus.f1">Model picker per chat, agent and run · 20+ providers</li>
               <li data-i18n="nexus.f2">Agent Studio, graph orchestrator with approval gates</li>
               <li data-i18n="nexus.f3">Token budgeting, research pipelines, media generation</li>
-              <li data-i18n="nexus.f4">AES-GCM key vault · English + Persian (RTL)</li>
+              <li data-i18n="nexus.f4">Instrument strip, execution traces, honest tool registry</li>
+              <li data-i18n="nexus.f5">AES-GCM key vault · English + Persian (RTL)</li>
             </ul>
 
             <div class="card-foot">
-              <a class="cta cta-nexus" href="./nexus/" data-i18n="open">
-                Open Nexus
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">
-                  <path d="M5 12h13M12 5l7 7-7 7" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
-              </a>
+              <a class="cta cta-nexus" href="./nexus/" data-i18n="open">Open Nexus</a>
               <code class="path">/nexus</code>
-            </div>
-          </div>
-        </article>
-
-        <!-- ============================ ASTRA ============================ -->
-        <article class="card card-astra" tabindex="0" aria-labelledby="astra-name">
-          <div class="preview preview-astra" aria-hidden="true">
-            <div class="as-window">
-              <div class="as-rail">
-                <i class="on"></i><i></i><i></i><i></i><i></i><i></i>
-              </div>
-              <div class="as-col">
-                <div class="as-label"></div>
-                <div class="as-tile on"></div>
-                <div class="as-tile"></div>
-                <div class="as-tile"></div>
-                <div class="as-tile"></div>
-              </div>
-              <div class="as-main">
-                <div class="as-head"><span class="as-cond"></span><span class="as-rule"></span></div>
-                <div class="as-line w92"></div>
-                <div class="as-line w84"></div>
-                <div class="as-line w70"></div>
-                <div class="as-box"><span class="as-mono"></span></div>
-                <div class="as-compose"><span class="as-mono w40"></span><span class="as-send"></span></div>
-              </div>
-              <div class="as-strip">
-                <div class="as-stat"></div><div class="as-stat"></div><div class="as-stat"></div>
-              </div>
-            </div>
-            <span class="preview-tag">PAPER · CONSOLE · INSTRUMENTS</span>
-          </div>
-
-          <div class="body">
-            <div class="card-head">
-              <div>
-                <h2 id="astra-name">Astra Workbench</h2>
-                <p class="sub" data-i18n="astra.sub">Multi-agent control console</p>
-              </div>
-              <span class="dot dot-astra" aria-hidden="true"></span>
-            </div>
-            <p class="bestfor" data-i18n="astra.best">Best for: orchestrating agents on a canvas while watching cost and tokens live.</p>
-
-            <ul class="features">
-              <li data-i18n="astra.f1">Instrument strip: live tokens, cost and provider health</li>
-              <li data-i18n="astra.f2">Graph canvas, wire nodes, run logs and validation</li>
-              <li data-i18n="astra.f3">Vellum / ink-board themes, compact density</li>
-              <li data-i18n="astra.f4">English + Persian (RTL) · keyboard-first console</li>
-            </ul>
-
-            <div class="card-foot">
-              <a class="cta cta-astra" href="./astra/" data-i18n="open">
-                Open Astra
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">
-                  <path d="M5 12h13M12 5l7 7-7 7" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
-              </a>
-              <code class="path">/astra</code>
             </div>
           </div>
         </article>
       </section>
 
       <p class="hint" data-i18n="hint">
-        Tip: on a phone, add this page to your home screen — both workspaces are full-screen and touch-ready.
+        Tip: on a phone, add this page to your home screen — Nexus is full-screen and touch-ready.
       </p>
     </main>
 
