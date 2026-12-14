@@ -1,58 +1,113 @@
-# Run Aroman's API on Cloudflare Workers
+# Deploy Aroman frontend and backend on one Cloudflare Worker
 
-This is the Cloudflare-native backend for the account/workspace and background-job API. It replaces the Node server's file-based storage with D1, uses a Cloudflare Queue for jobs, and encrypts personal provider keys with AES-GCM using a Workers secret. The existing Node backend remains available for VPS/container deployments. This Worker does **not** include the FFmpeg/Whisper video MCP tools; keep those on the documented media-tools container host.
+This configuration serves the built Aroman frontend and its API from the same Worker URL. The Worker handles `/health` and `/v1/*`; all other page requests are served from the built static site. D1 stores separate user accounts/workspaces and encrypted provider-key records, and Cloudflare Queues run background jobs. The optional FFmpeg/Whisper media tools are not part of Workers and need a separate host.
+
+The configured Worker name is `aroman`, intended for the supplied URL `https://aroman.altiora-ir.workers.dev`. If that URL belongs to another Cloudflare account or uses a different Workers subdomain, update the Worker name and `CORS_ORIGINS` as appropriate before deploying. Deploying this config updates/replaces the Worker named `aroman` in the currently authenticated Cloudflare account.
 
 ## One-time setup
 
-Requirements: a Cloudflare account, Node.js 20+, and Wrangler. Commands below run from this directory:
+### 1. Build and test from the repository root
+
+```sh
+npm run test:backend
+npm run build
+```
+
+The build creates `site/` in the repository root. Wrangler uploads that folder as static assets.
+
+### 2. Authenticate and create D1
 
 ```sh
 cd apps/nexus/backend/cloudflare
-npx wrangler login
-npx wrangler d1 create aroman-backend-db
+npx wrangler@4 login
+npx wrangler@4 d1 create aroman-backend-db
 ```
 
-Copy the `database_id` printed by Wrangler into `wrangler.toml` where it says `REPLACE_WITH_D1_DATABASE_ID`. Create the job and dead-letter queues, then initialize D1:
+Copy the `database_id` printed by Wrangler into `wrangler.toml`, replacing `REPLACE_WITH_D1_DATABASE_ID`.
+
+Set `CORS_ORIGINS` in `wrangler.toml` to the exact frontend origin. The default matches the URL supplied by the owner:
+
+```toml
+CORS_ORIGINS = "https://aroman.altiora-ir.workers.dev"
+```
+
+An origin is only scheme plus hostname; do not include a path or trailing slash. If using a custom domain, set its origin instead. To accept both the workers.dev URL and a custom domain, use a comma-separated list, for example:
+
+```toml
+CORS_ORIGINS = "https://aroman.altiora-ir.workers.dev,https://app.example.com"
+```
+
+### 3. Create queues and apply the database migration
 
 ```sh
-npx wrangler queues create aroman-jobs
-npx wrangler queues create aroman-jobs-dlq
-npx wrangler d1 migrations apply aroman-backend-db --remote
+npx wrangler@4 queues create aroman-jobs
+npx wrangler@4 queues create aroman-jobs-dlq
+npx wrangler@4 d1 migrations apply aroman-backend-db --remote
 ```
 
-Add two independent random secrets. Keep the first for trusted operator/MCP-style access; it is **not** an end-user token. The second encrypts all personal provider keys stored in D1. Losing the encryption key makes those encrypted keys unrecoverable, so back it up securely outside Cloudflare and keep it separate from the database:
+Create each resource only once. If it already exists in this account, do not create a duplicate; continue with the existing resource.
+
+### 4. Add the two private Worker secrets
+
+Generate a separate random value for each secret and paste it at the Wrangler prompt. Do not put either value in the frontend, source code, GitHub, or chat.
 
 ```sh
 node -p "require('node:crypto').randomBytes(32).toString('hex')"
-npx wrangler secret put AROMAN_BACKEND_TOKEN
+npx wrangler@4 secret put AROMAN_BACKEND_TOKEN
 
 node -p "require('node:crypto').randomBytes(32).toString('hex')"
-npx wrangler secret put PROVIDER_ENCRYPTION_KEY
+npx wrangler@4 secret put PROVIDER_ENCRYPTION_KEY
 ```
 
-For each `secret put`, paste the newly generated value when prompted. Never paste either value into the frontend, this repository, or chat. Set `CORS_ORIGINS` in `wrangler.toml` to the exact site origin(s), comma-separated. The provided default is `https://mrosram.github.io`; an origin is only scheme + hostname (no `/Api` path).
+Keep a secure backup of `PROVIDER_ENCRYPTION_KEY`; losing it makes provider keys encrypted in D1 unrecoverable. `AROMAN_BACKEND_TOKEN` is an operator secret, not an end-user login token, and must never go in the browser.
 
-Deploy:
+### 5. Deploy the combined frontend and backend
+
+From this directory:
 
 ```sh
-npx wrangler deploy
+npx wrangler@4 deploy
 ```
 
-Wrangler prints a public `workers.dev` HTTPS URL, such as `https://aroman-backend.<your-subdomain>.workers.dev`. Put that base URL in the app at **Settings → Personal account & workspace → Backend URL**, then create a separate account for each person. Each person still enters their own provider API keys manually; workspace sync never uploads local API keys.
+The configured static-assets directory is `../../../../site`, relative to this config. The resulting Worker should serve the app at `https://aroman.altiora-ir.workers.dev`, and its backend endpoints at the same base URL.
 
-## Updates and checks
-
-After changing the Worker, run tests from the repository root and then apply any new D1 migrations and deploy again from this directory:
+Check the API:
 
 ```sh
-# From the repository root:
+curl https://aroman.altiora-ir.workers.dev/health
+```
+
+Expected response includes `"ok":true`.
+
+## Connect the app
+
+Open `https://aroman.altiora-ir.workers.dev`, then go to **Settings → Personal account & workspace**. Enter this as **Backend URL**:
+
+```text
+https://aroman.altiora-ir.workers.dev
+```
+
+Create a personal account and test saving/loading its workspace. Since the app and API are on the same origin, use exactly the same Worker URL. Every person creates a separate account. Provider API keys used by the frontend are added manually under **Providers** and remain in that person's browser; workspace sync does not upload them.
+
+## Updating the site or Worker
+
+From the repository root, run tests and rebuild the frontend:
+
+```sh
 npm run test:backend
-
-# From apps/nexus/backend/cloudflare:
-npx wrangler d1 migrations apply aroman-backend-db --remote
-npx wrangler deploy
+npm run build
 ```
 
-`GET /health` is public. Authentication, version-checked per-account workspace sync, the encrypted provider-key routes, and account-scoped `/v1/jobs` use the same REST contract as the Node backend. Job messages carry only a job ID in the Queue; the queued provider API key is encrypted in D1 and erased after a terminal result. Restrict the Worker to your exact frontend origins and do not publish the operator secret.
+Then deploy the new build from the Cloudflare config directory:
 
-The rest of the app stays on Cloudflare Pages as it is now; the Worker is a separate Cloudflare service. This setup needs no VPS or container for accounts, sync, or background jobs. The optional video-tool MCP service still needs the Node media container because it depends on FFmpeg/Whisper binaries.
+```sh
+cd apps/nexus/backend/cloudflare
+npx wrangler@4 d1 migrations apply aroman-backend-db --remote
+npx wrangler@4 deploy
+```
+
+Applying migrations again is safe when there are no pending migrations. Do not run `d1 create` or create queues again for an existing setup.
+
+## What this does not host
+
+The frontend UI runs in the user's browser. Workers provides account registration/login, workspace synchronization, encrypted provider-key API routes, and background jobs; it does not move the whole browser app runtime onto the server. FFmpeg/Whisper-based video tools still need a separate Node/container host.
