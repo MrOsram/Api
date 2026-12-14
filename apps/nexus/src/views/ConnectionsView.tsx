@@ -158,7 +158,7 @@ function GitHubSection({ connection, pid, repo, onManage }: { connection?: Conne
             </div>
           </div>
           {legacy && <div className="rounded-lg border border-amber-500/25 bg-amber-500/8 p-3 text-xs text-amber-300">{t("A GitHub token is present from Settings but has not been verified. Connecting will replace it with a scoped, verified connection.")}</div>}
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid gap-2 sm:grid-cols-3">
             {[["60 → 5k", t("requests per hour"), "zap"], [t("Private"), t("repositories you pick"), "lock"], [t("Approval"), t("on every write"), "shield"]].map(([big, small, icon]) => (
               <div key={String(big)} className="rounded-xl border border-line bg-bg/50 p-2.5">
                 <Icon n={String(icon)} className="mb-1.5 size-3.5 text-accent" />
