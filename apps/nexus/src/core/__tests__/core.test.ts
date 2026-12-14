@@ -4,7 +4,7 @@ import { buildContext, extractiveSummary, compactSummary, dedupeBlocks } from ".
 import { buildPlan, loopSegment, validateGraph, topoLayers } from "../graph";
 import { decide } from "../permissions";
 import { routeModel, classifyTask } from "../router";
-import { ApiError, authHeaders, chat, describeError, joinUrl, resolveEffort, retryDelayMs, validateEndpoint, wireId, withRetry } from "../providers/adapters";
+import { ApiError, authHeaders, chat, describeError, joinUrl, listModels, resolveEffort, retryDelayMs, validateEndpoint, wireId, withRetry } from "../providers/adapters";
 import { newConn, presetById, seedModels, mergeLive, PRESETS } from "../providers/catalog";
 import { decryptSecrets, encryptSecrets } from "../crypto";
 import { diffLines, unifiedDiff } from "../diff";
@@ -550,6 +550,38 @@ describe("provider 5xx resilience (MiaRouter-style gateway outages)", () => {
     }
     expect(retryDelayMs(10)).toBeLessThanOrEqual(15_000);
     expect(retryDelayMs(10)).toBeGreaterThanOrEqual(15_000);
+  });
+
+  it("lists models with a key that is loaded, and reports the provider's own words with status and request id", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ data: [{ id: "m1" }] }), { status: 200, headers: { "content-type": "application/json" } })));
+    const conn = newConn("miarouter", "mia", { retries: 0 });
+    const live = await listModels(conn, "k");
+    expect(live).toHaveLength(1);
+    expect(live[0].id).toBe("m1");
+  });
+
+  it("never sends an unauthenticated request for a key-requiring connection", async () => {
+    const fetched = vi.fn();
+    vi.stubGlobal("fetch", fetched);
+    const conn = newConn("miarouter", "mia", { retries: 0 });
+    await expect(listModels(conn, "")).rejects.toMatchObject({ kind: "auth", message: expect.stringMatching(/No API key loaded/) });
+    await expect(listModels(conn, "   ")).rejects.toMatchObject({ kind: "auth" });
+    expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it("keeps the provider's own message for a 401 'not active' wall, with status and request id", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { message: "User account is not active", request_id: "acct_req_123" } }), { status: 401, headers: { "x-request-id": "acct_req_123" } })));
+    const err = await chat({ conn: newConn("miarouter", "mia", { retries: 0 }), apiKey: "k", model: seedModels("miarouter", "mia").find((m) => m.id === "gpt-6.3-astra")!, messages: [{ role: "user", content: "hi" }] }).catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.kind).toBe("auth");
+    const d = describeError(err);
+    expect(d.kind).toBe("auth");
+    expect(d.status).toBe(401);
+    expect(d.requestId).toBe("acct_req_123");
+    // The provider's exact words and status — no fabricated "check your account" story.
+    expect(d.message).toContain("User account is not active");
+    expect(d.message).not.toMatch(/Account not active:/);
+    expect(d.message).not.toMatch(/good standing/);
   });
 
   it("does not retry 400/401/404 on the same provider", async () => {
