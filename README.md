@@ -71,7 +71,7 @@ clicking it flushes the queue immediately.
 ## Test
 
 ```bash
-npm --prefix apps/nexus run test        # 60 unit, mocked e2e, phone, UX, resilience and merged-feature tests
+npm --prefix apps/nexus run test        # 97 unit, mocked e2e, phone, UX, resilience and ecosystem tests
 npm --prefix apps/nexus run i18n:check  # fails if any UI string lacks Persian copy
 ```
 
@@ -90,6 +90,75 @@ The suite proves that:
   and the tool registry never claims a capability the page does not have;
 * a render error shows the localized fallback, and a blocked database surfaces a
   recovery screen instead of a permanent splash.
+
+## Tool & skills ecosystem
+
+Four views behind the sidebar: **Skills library**, **Tools**, **Tool catalog**,
+**Routing**, **Evaluation**. Each one is the working engine's own surface — the
+routing tester runs the same classifier and ranker the runtime uses, so what it
+shows is the decision, not a drawing of one.
+
+**Twelve tool families** (`core/catalog.ts`). Every capability row states where it
+runs: `built in` (local code, needs nothing), `needs a key` (native path plus a
+provider key), `network-limited` (a server, an extension, or CORS stands in the
+way — with the reason), or `not installed` (deliberately left out: second
+orchestrators, duplicate editors and duplicate search indexes). A family is only
+counted `live` when something in it is actually connected, so a fresh install
+honestly reads `0 connected`. Workflow automation (n8n, Temporal, Trigger.dev,
+Inngest, Pipedream) is listed and never required: every built-in flow runs without
+a backend.
+
+**SKILL.md skills** (`core/skills.ts`) are parsed with their front matter —
+category, triggers, required/optional tools, dependencies, compatibility, risk,
+`context-cost` — plus `references/` files and executable steps. Disclosure is four
+levels and only level 1 is always present: discovery rows (~60 tokens per skill) →
+activation for the skills that match (~260) → one reference file on request (~700)
+→ executable steps, inert until approved. Import inspects before it installs:
+`child_process`-style dependencies are blockers, network/storage/credential
+patterns are warnings, dependencies are resolved for order and cycles, and the
+install button stays disabled until you tick that you have read it. An imported
+skill lands **disabled**; nothing in a skill ever grants a tool or a permission.
+
+**Selection** (`core/selection.ts`) runs seven stages: classify (deterministic
+patterns, no extra model call) → capability match with hard constraints before
+ranking → skill retrieval → ranking by editable weights (suitability 30 / quality
+20 / reliability 15 / cost 15 / latency 10 / privacy 10, under four policies:
+economy, balanced, quality, private) → a compact plan that goes to the execution
+timeline and never into the prompt → execution → verification. **Zero tools is a
+first-class outcome**: "what does CRDT stand for" selects nothing and says so.
+
+The **ten rules** (`core/rules.ts`) are code, not prompt text — a rule in a prompt
+is a suggestion. They suppress a tool when model knowledge suffices, skip search
+without freshness, prefer one page over a crawl and one file over a repo, keep one
+agent unless the work is independent, prefer the cheapest sufficient model, reuse
+a valid result, and force confirmation on anything irreversible.
+
+**Permissions** (`core/permissions.ts`) are thirteen capabilities — tool discovery
+and execution, file read/write, browser read/interact, repo read/write, search,
+media, delegation, external API, local storage — each `auto`, `ask` or `deny`, with
+four presets. They are checked in the runtime before a tool runs, and delegation
+computes the child's rights as the intersection of parent and child, so an agent
+can never gain permission by handing work to another agent.
+
+**Verification** (`core/verify.ts`) refuses to treat a 200 as success: a failed tool
+call, an evidence-based answer with no citation, a media call with no artifact, or
+figures that appear nowhere in the tool output all produce a visible verdict on the
+message — `50%` and a list of what failed, rather than a green check.
+
+**Arguments** are validated with Zod (`core/schema.ts`) before a tool sees them, so
+a bad call comes back as a correctable "argument `query` expected…" instead of a
+crash, and reads inside one run are deduplicated.
+
+**Evaluation** (`core/metrics.ts`, **Evaluation** view) is local-only: calls,
+successes, failures, denials and average duration from your own log; auto-flags for
+unused, unreliable, noisy, expensive and duplicate tools, each with the action to
+take; and labelled selection cases scored for correct-tool rate and unnecessary
+invocations. There is no telemetry — an empty install reports empty numbers.
+
+What it will not do, on the same page: run a headless browser, spawn a local
+process, or call an API that blocks cross-origin requests from a page. Those need a
+server or a browser extension, and the catalog says so instead of offering a button
+that fails.
 
 ## What Astra added — and where it lives now
 
@@ -156,3 +225,10 @@ Nexus is phone-first, not phone-tolerated:
   not kept in Git — `apps/nexus` is the extracted source.
 * Astra Workbench was removed in this round; its features now live in Nexus, so
   existing `/astra/` bookmarks fall through to the `404.html` redirect.
+* The tool ecosystem ships as *connectors, not activations*: the catalog knows about
+  twelve families, but only the connectors you give a key to become live. The suite
+  deliberately does not install every framework it can name — a second orchestrator,
+  a duplicate editor or a second lexical index would be a defect, not a feature.
+* Tesseract.js, Transformers.js, FFmpeg.wasm and OPFS are listed as
+  `network-limited` because their assets are multi-megabyte (or absent in some
+  browsers) and must be fetched on first use; nothing downloads them at boot.

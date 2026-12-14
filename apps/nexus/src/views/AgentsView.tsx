@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Agent } from "../core/types";
+import type { Agent, PermitMode } from "../core/types";
+import { CAPABILITIES } from "../core/types";
 import { patchSettings, useStore } from "../state/store";
 import { createAgent, createFromTemplate, deleteAgent, duplicateAgent, updateAgent } from "../state/actions";
 import { TEMPLATES } from "../core/templates";
 import { allTools } from "../core/tools";
+import { effective, PERMISSION_PRESETS as PRESETS } from "../core/permissions";
 import { Badge, Btn, Empty, Field, Icon, IconBtn, Input, Modal, Page, Select, Tabs, Textarea, Toggle, useT } from "../ui/kit";
 import { ModelPicker } from "../ui/ModelPicker";
 import { newChatFor } from "../state/chat";
@@ -95,8 +97,29 @@ function Editor({ a }: { a: Agent }) {
       )}
       {tab === "perm" && (
         <div className="space-y-3">
-          <label className="flex items-center justify-between rounded-lg border border-line px-3 py-2.5 text-sm"><span>{t("Read-only (blocks every tool that writes)")}</span><Toggle on={a.permissions.readOnly} label={t("Read only")} onChange={(v) => set({ permissions: { ...a.permissions, readOnly: v } })} /></label>
-          <label className="flex items-center justify-between rounded-lg border border-line px-3 py-2.5 text-sm"><span>{t("Require approval for every tool call")}</span><Toggle on={a.permissions.approvalRequired} label={t("Approval")} onChange={(v) => set({ permissions: { ...a.permissions, approvalRequired: v } })} /></label>
+          <label className="flex items-center justify-between rounded-lg border border-line px-3 py-2.5 text-sm"><span>{t("Read-only (blocks every tool that writes)")}</span><Toggle on={!!a.permissions.readOnly} label={t("Read only")} onChange={(v) => set({ permissions: { ...a.permissions, readOnly: v } })} /></label>
+          <label className="flex items-center justify-between rounded-lg border border-line px-3 py-2.5 text-sm"><span>{t("Require approval for every tool call")}</span><Toggle on={!!a.permissions.approvalRequired} label={t("Approval")} onChange={(v) => set({ permissions: { ...a.permissions, approvalRequired: v } })} /></label>
+          <Field label={t("Start from a preset")} hint={t("Presets set every capability at once; you can adjust them below.")}>
+            <div className="flex flex-wrap gap-1.5">{(Object.keys(PRESETS) as (keyof typeof PRESETS)[]).map((k) => <Btn key={k} s="sm" onClick={() => set({ permissions: { ...PRESETS[k], caps: { ...PRESETS[k].caps } } })}>{k}</Btn>)}</div>
+          </Field>
+          <div className="overflow-hidden rounded-lg border border-line">
+            <div className="grid grid-cols-[1fr_auto] gap-2 border-b border-line bg-panel px-3 py-2 text-[11px] uppercase tracking-wider text-muted"><span>{t("Capability")}</span><span>{t("Mode")}</span></div>
+            {CAPABILITIES.map((cap) => {
+              const mode = effective(a.permissions, cap);
+              const setCap = (m: PermitMode) => set({ permissions: { ...a.permissions, caps: { ...(a.permissions.caps ?? {}), [cap]: m } } });
+              return (
+                <div key={cap} className="grid grid-cols-[1fr_auto] items-center gap-2 border-b border-line/60 px-3 py-2 last:border-0">
+                  <span className="font-mono text-xs">{cap}</span>
+                  <div className="flex gap-1">
+                    {(["auto", "ask", "deny"] as PermitMode[]).map((m) => (
+                      <button key={m} onClick={() => setCap(m)} className={cn("rounded-md border px-2 py-0.5 text-[11px]", mode === m ? (m === "auto" ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-300" : m === "ask" ? "border-amber-500/50 bg-amber-500/10 text-amber-300" : "border-red-500/50 bg-red-500/10 text-red-300") : "border-line text-muted")}>{m}</button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <p className="text-xs text-muted">{t("Enforced by the runtime, not by the prompt. A read-only agent cannot be escalated by delegation.")}</p>
           <Field label={t("Restricted tools (never allowed for this agent)")}><div className="flex flex-wrap gap-1.5">{allTools().map((tl) => <button key={tl.id} onClick={() => set({ permissions: { ...a.permissions, restricted: a.permissions.restricted.includes(tl.id) ? a.permissions.restricted.filter((x) => x !== tl.id) : [...a.permissions.restricted, tl.id] } })} className={cn("rounded-lg border px-2 py-1 text-xs", a.permissions.restricted.includes(tl.id) ? "border-red-500/50 bg-red-500/10 text-red-300" : "border-line text-muted")}>{tl.name}</button>)}</div></Field>
         </div>
       )}

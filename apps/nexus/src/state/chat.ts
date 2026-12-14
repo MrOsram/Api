@@ -6,6 +6,7 @@ import { converse, callModel, pickModel, runAgent, usableModels, resolveModel, t
 import { buildContext, clipText, dedupeBlocks, type CtxMsg } from "../core/context";
 import { estimateTokens, planBudget } from "../core/tokens";
 import { modeDef } from "../core/modes";
+import { classify } from "../core/selection";
 import { describeError } from "../core/providers/adapters";
 import { runResearch } from "../core/research";
 import { generateImages } from "../core/media";
@@ -161,7 +162,13 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
 
     let res: ConverseResult;
     if (agent) {
-      const r = await runAgent({ agent, taskId: asstId, objective: lastUser.content, inputs: [], phase: "main", projectId: conv.projectId, signal: ac.signal, history: history as never, stream, onTool, images: imagesOk ? lastUser.images : undefined, mode, forceModelKey: model.key });
+      const r = await runAgent({
+        agent, taskId: asstId, objective: lastUser.content, inputs: [], phase: "main", projectId: conv.projectId, signal: ac.signal,
+        history: history as never, stream, onTool, images: imagesOk ? lastUser.images : undefined, mode, forceModelKey: model.key,
+        onEvent: (type, text) => traceMsg(convId, asstId, { type, text }),
+      });
+      // verification is a runtime fact, not the agent's own opinion of its work
+      if (r.verification) patchMsg(convId, asstId, { verification: r.verification });
       res = { text: r.result, transcript: r.result, usage: r.usage, cost: r.cost, toolEvents: [], warnings: r.warnings, modelKey: r.modelKey ?? model.key };
     } else {
       const tools = md.tools ? allTools().filter((t) => (t.category !== "repo" || !!repo) && t.id !== "ask_agent" && (mode === "agent" || mode === "code" || mode === "custom" ? true : false) && (getState().toolConfigs[t.id]?.enabled ?? true)) : [];
@@ -178,6 +185,7 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
         limits: { maxIterations: tools.length ? 6 : 1, maxToolCalls: 8, tokenBudget: 200_000 }, temperature: custom?.temperature ?? md.temperature, maxOutput: Math.min(md.maxOutput, model.maxOutput ?? Infinity), reasoning,
         signal: ac.signal, stream, onTool, meta, retries: 2,
         onStatus: () => {},
+        plan: classify(lastUser.content, { mode }),
       });
     }
     if (tm) clearTimeout(tm);
