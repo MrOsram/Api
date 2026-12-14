@@ -72,7 +72,16 @@ export function RoutingView() {
                   </div>
                 ))}
               </div>
-              <Btn s="sm" onClick={() => patchSettings({ selectionWeights: undefined })}>{t("Reset to policy defaults")}</Btn>
+              <div className="flex flex-wrap items-end gap-3 pt-1">
+                <label className="flex items-center gap-2 text-xs">
+                  <span className="text-muted">{t("Tool schemas per request")}</span>
+                  <input type="number" min={1} max={24} value={settings.maxToolsPerRequest ?? 4}
+                    onChange={(e) => patchSettings({ maxToolsPerRequest: Math.max(1, Math.min(24, Number(e.target.value) || 4)) })}
+                    className="h-7 w-16 rounded-md border border-line bg-panel2 px-2 text-xs" aria-label={t("Tool schemas per request")} />
+                </label>
+                <Btn s="sm" onClick={() => patchSettings({ selectionWeights: undefined, maxToolsPerRequest: undefined })}>{t("Reset to policy defaults")}</Btn>
+              </div>
+              <p className="text-[11px] text-muted">{t("This is a display limit, not a ban: a request that names a tool explicitly still gets it.")}</p>
             </Card>
 
             <Card className="space-y-1 text-xs text-muted">

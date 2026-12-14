@@ -79,8 +79,10 @@ describe("tool registry", () => {
       expect(t.schema).toBeTruthy();
     }
     const ids = UNAVAILABLE_TOOLS.map((t) => t.id);
+    // what a page genuinely cannot do stays listed with its reason
     expect(ids).toContain("shell.execute");
-    expect(ids).toContain("browser.screenshot");
+    expect(ids).toContain("host.files.write");
+    expect(ids).toContain("browser.other_tabs");
     // a custom HTTP tool is network-limited, because CORS decides
     update("customTools", "ct-1", { id: "ct-1", name: "lookup", description: "d", method: "GET", url: "https://example.test/{q}", headers: {}, params: ["q"] });
     expect(toolRegistry().find((t) => t.id === "custom:ct-1")?.availability).toBe("network-limited");

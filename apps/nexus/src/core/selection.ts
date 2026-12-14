@@ -179,7 +179,7 @@ export function constraints(c: Candidate, a: TaskAnalysis, hasKey: boolean): str
 export interface SelectOpts {
   weights?: Partial<Weights>;
   stats?: Record<string, ToolStats>;
-  /** Hard cap on how many tool schemas the model may see at once. */
+  /** Cap on how many tool schemas the model may see at once. Configurable in Settings. */
   maxTools?: number;
   /** Tools already enabled on the agent; filtering happened upstream. */
   hasKey?: boolean;
@@ -230,7 +230,11 @@ export function selectTools(text: string, available: ToolDef[], o: SelectOpts & 
     usable.push(c);
   }
   const scored = rank(usable, analysis, { weights: o.weights, stats: o.stats }).sort((a, b) => b.score - a.score);
-  const cap = Math.max(1, Math.min(o.maxTools ?? 4, analysis.complexity + 1));
+  // The ceiling is the user's setting; complexity only orders the candidates. An
+  // explicit request that names a tool is honoured beyond it, because a cap should
+  // shape the default, never refuse an instruction.
+  const explicit = available.filter((t) => new RegExp(`\\b${t.id}\\b`, "i").test(text));
+  const cap = Math.max(explicit.length, o.maxTools ?? 4);
   // a tool must beat a plain answer: with no task fit, the model answers alone
   const relevant = scored.filter((s) => s.candidate.suits.length === 0 || analysis.classes.some((k) => s.candidate.suits.includes(k)));
   const chosen = relevant.slice(0, cap).map((s) => s.candidate);

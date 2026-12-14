@@ -29,7 +29,7 @@ function SkillEditor({ s, onClose }: { s: Skill; onClose: () => void }) {
         <Field label={t("Name")}><Input value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} /></Field>
         <Field label={t("Version")}><Input value={d.version} onChange={(e) => setD({ ...d, version: e.target.value })} /></Field>
         <Field label={t("Description")} className="sm:col-span-2"><Input value={d.description} onChange={(e) => setD({ ...d, description: e.target.value })} /></Field>
-        <Field label={t("Instructions")} className="sm:col-span-2" hint={t("Injected into the agent's prompt (max ~1800 chars used). Skills are guidance only and never grant permissions.")}><Textarea rows={8} value={d.instructions} onChange={(e) => setD({ ...d, instructions: e.target.value })} dir="auto" className="font-mono text-xs" /></Field>
+        <Field label={t("Instructions")} className="sm:col-span-2" hint={t("Loaded at level 2 when the skill activates: summary plus playbook. References load only when a step asks for them.")}><Textarea rows={8} value={d.instructions} onChange={(e) => setD({ ...d, instructions: e.target.value })} dir="auto" className="font-mono text-xs" /></Field>
         <Field label={t("Required tools (comma separated ids)")} hint={t("Requests only — the agent must already have these tools enabled.")}><Input value={d.requiredTools.join(", ")} onChange={(e) => setD({ ...d, requiredTools: csv(e.target.value) })} /></Field>
         <Field label={t("Declared permissions")}><Input value={d.permissions.join(", ")} onChange={(e) => setD({ ...d, permissions: csv(e.target.value) })} /></Field>
         <Field label={t("Dependencies (other skills)")}><Input value={d.dependencies.join(", ")} onChange={(e) => setD({ ...d, dependencies: csv(e.target.value) })} /></Field>
@@ -144,7 +144,7 @@ export function SkillsToolsView() {
       <div className="mx-auto max-w-4xl space-y-4 p-4 sm:p-7">
         {tab === "skills" && (
           <>
-            <Card className="flex items-start gap-2 text-xs text-muted"><span>🛡️</span><p>{t("Skill files are treated as")} <b>{t("untrusted input")}</b>{t(": they are stored as text, HTML is stripped, they can only add prompt guidance, and installing one never grants tool access. Permissions stay under the Permission Manager.")}</p></Card>
+            <Card className="flex items-start gap-2 text-xs text-muted"><span>🧩</span><p>{t("Skills add knowledge and executable steps. Import a SKILL.md file or a whole folder — references/ and scripts/ come with it — then assign it to an agent or a project.")}</p></Card>
             <div className="flex flex-wrap gap-2">
               <Btn v="primary" icon="plus" onClick={() => setEdit(blank())}>{t("New skill")}</Btn>
               <Btn icon="upload" onClick={() => file.current?.click()}>{t("Import file")}</Btn>
@@ -156,7 +156,7 @@ export function SkillsToolsView() {
               {Object.values(skills).map((s) => (
                 <Card key={s.id} className="space-y-2"><div className="flex items-start justify-between gap-2"><div className="min-w-0"><div className="truncate font-semibold">{s.name}</div><div className="line-clamp-2 text-xs text-muted">{s.description || s.instructions.slice(0, 100)}</div></div><Badge>v{s.version}</Badge></div>
                   <div className="flex flex-wrap gap-1"><Badge tone="info">{s.scope}</Badge>{!s.trusted && <Badge tone="warn">{t("imported · untrusted")}</Badge>}{s.requiredTools.map((t) => <Badge key={t}>{t}</Badge>)}</div>
-                  <div className="flex gap-2"><Btn s="sm" icon="edit" onClick={() => setEdit(s)}>{t("Edit / assign")}</Btn><Btn s="sm" v="danger" icon="trash" onClick={() => confirm("Delete skill?") && remove("skills", s.id)}>{t("Delete")}</Btn></div></Card>
+                  <div className="flex gap-2"><Btn s="sm" icon="edit" onClick={() => setEdit(s)}>{t("Edit / assign")}</Btn><Btn s="sm" v="danger" icon="trash" onClick={() => remove("skills", s.id)}>{t("Delete")}</Btn></div></Card>
               ))}
             </div>
           </>

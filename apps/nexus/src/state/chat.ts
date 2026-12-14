@@ -165,13 +165,16 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
       const r = await runAgent({
         agent, taskId: asstId, objective: lastUser.content, inputs: [], phase: "main", projectId: conv.projectId, signal: ac.signal,
         history: history as never, stream, onTool, images: imagesOk ? lastUser.images : undefined, mode, forceModelKey: model.key,
+        attachments: user.attachments,
         onEvent: (type, text) => traceMsg(convId, asstId, { type, text }),
       });
       // verification is a runtime fact, not the agent's own opinion of its work
       if (r.verification) patchMsg(convId, asstId, { verification: r.verification });
       res = { text: r.result, transcript: r.result, usage: r.usage, cost: r.cost, toolEvents: [], warnings: r.warnings, modelKey: r.modelKey ?? model.key };
     } else {
-      const tools = md.tools ? allTools().filter((t) => (t.category !== "repo" || !!repo) && t.id !== "ask_agent" && (mode === "agent" || mode === "code" || mode === "custom" ? true : false) && (getState().toolConfigs[t.id]?.enabled ?? true)) : [];
+      // Chat may use every enabled tool. Nothing is hidden by mode, and repo tools
+      // simply report "no repository attached" if that is the truth.
+      const tools = md.tools ? allTools().filter((t) => (getState().toolConfigs[t.id]?.enabled ?? true)) : [];
       const custom = mode === "custom" ? s.settings.customMode : null;
       const sys = [
         "You are a helpful, precise AI assistant inside a multi-agent workspace. Answer in the user's language.",

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useStore } from "../state/store";
 import { CAPABILITIES_CATALOG, FAMILIES, familyStatus, type FamilyId } from "../core/catalog";
+import { LIBRARY_SKILLS, LIBRARY_TOOLS, libraryCounts, type ToolGroup } from "../core/library";
 import { Badge, Card, Empty, Input, Page, useT } from "../ui/kit";
 import { cn } from "../utils/cn";
 
@@ -96,6 +97,35 @@ export function CatalogView() {
             ))}
           </div>
         )}
+
+        {/* The installed library: real implementations, counted per family. */}
+        <Card className="space-y-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-sm font-semibold">{t("Installed tools")}</span>
+            <Badge tone="ok">{LIBRARY_TOOLS.length} {t("tools")}</Badge>
+            <Badge tone="info">{LIBRARY_SKILLS.length} {t("built-in skills")}</Badge>
+          </div>
+          <p className="text-xs text-muted">{t("These are implemented in this build. A tool that needs a key says which key; nothing here is a placeholder.")}</p>
+          <div className="divide-y divide-line rounded-lg border border-line">
+            {LIBRARY_TOOLS.map((tool) => (
+              <div key={tool.id} className="flex flex-wrap items-center gap-2 px-2.5 py-2 text-xs">
+                <code className="font-semibold" dir="ltr">{tool.id}</code>
+                <Badge>{t(tool.group)}</Badge>
+                <span className="min-w-0 flex-1 truncate">{tool.description}</span>
+                {tool.requiresKey && <Badge tone="warn">{t("key")}: {tool.requiresKey}</Badge>}
+                <Badge tone={TONE[tool.availability]}>{t(tool.availability)}</Badge>
+                {tool.readOnly ? <Badge tone="ok">{t("read-only")}</Badge> : <Badge tone="err">{t("writes")}</Badge>}
+                <span className="w-full ps-1 text-[11px] text-muted">{tool.note}</span>
+              </div>
+            ))}
+          </div>
+          <div className="grid gap-1 text-[11px] text-muted sm:grid-cols-3">
+            {(Object.keys(libraryCounts()) as ToolGroup[]).map((g) => {
+              const c = libraryCounts()[g];
+              return <div key={g}>{t(g)}: <b>{c.total}</b> · {c.native} {t("native")} · {c.provider} {t("provider-backed")} · {c.limited} {t("network-limited")}</div>;
+            })}
+          </div>
+        </Card>
 
         <Card className="space-y-1 text-xs text-muted">
           <div className="text-sm font-semibold text-fg">{t("What this page will not do")}</div>
