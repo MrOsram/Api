@@ -294,6 +294,11 @@ const fa: Record<string, string> = {
   "Encrypted into your vault and saved in this browser.": "در گاوصندوق شما رمزنگاری و در همین مرورگر ذخیره می‌شود.",
   "Kept in memory for this session — enable the encrypted vault in Settings to keep it after a reload.": "فقط در حافظهٔ همین نشست نگه داشته می‌شود — برای ماندن پس از بازبارگذاری، گاوصندوق رمزنگاری‌شده را در تنظیمات فعال کنید.",
   "This credential lives in memory only and disappears on reload. Enable the encrypted vault in Settings to keep the connection.": "این اعتبار فقط در حافظه است و با بازبارگذاری از بین می‌رود. برای نگه‌داشتن اتصال، گاوصندوق رمزنگاری‌شده را در تنظیمات فعال کنید.",
+  "This token was verified, but is only in memory because the encrypted vault is not unlocked. Unlock the vault, then reconnect GitHub to save it.": "توکن تأیید شد، اما چون گاوصندوق رمزنگاری‌شده باز نیست فقط در حافظه قرار دارد. گاوصندوق را باز کنید و دوباره GitHub را وصل کنید تا توکن ذخیره شود.",
+  "Open Settings": "باز کردن تنظیمات",
+  "Could not save encrypted tokens. Check browser storage and try again.": "ذخیرهٔ توکن‌های رمزگذاری‌شده ناموفق بود. فضای ذخیره‌سازی مرورگر را بررسی و دوباره تلاش کنید.",
+  "The encrypted vault is not unlocked. Unlock it before connecting GitHub so the verified token can be saved.": "گاوصندوق رمزنگاری‌شده باز نیست. پیش از اتصال GitHub آن را باز کنید تا توکن تأییدشده ذخیره شود.",
+  "GitHub verified the token, but the encrypted vault could not save it: {message}": "GitHub توکن را تأیید کرد، اما گاوصندوق رمزنگاری‌شده نتوانست آن را ذخیره کند: {message}",
   "Access to {repo} is checked automatically.": "دسترسی به {repo} به‌صورت خودکار بررسی می‌شود.",
 
     "Keep secrets after reload": "نگه‌داشتن کلیدها پس از بازبارگذاری",
