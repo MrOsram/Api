@@ -1,26 +1,204 @@
+import { useEffect, useRef } from "react";
 import { useStore } from "../state/store";
 import { useT } from "./kit";
 
-/** Tiny decorative companion driven by persisted real run state, not a fake progress loop. */
+type Mode = "idle" | "active" | "waiting" | "alert" | "disabled";
+type Point = { x: number; y: number };
+type Leg = { side: -1 | 1; root: Point; index: number };
+const TAU = Math.PI * 2;
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+const angleMix = (a: number, b: number, t: number) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
+
+export function solveLegJoint(hip: Point, foot: Point, l1: number, l2: number, bend: number): Point {
+  const dx = foot.x - hip.x, dy = foot.y - hip.y;
+  const rawDistance = Math.hypot(dx, dy), d = clamp(rawDistance, Math.abs(l1 - l2) + .01, l1 + l2 - .01);
+  const ux = dx / Math.max(rawDistance, .001), uy = dy / Math.max(rawDistance, .001);
+  const along = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
+  const across = Math.sqrt(Math.max(0, l1 * l1 - along * along)) * bend;
+  return { x: hip.x + ux * along - uy * across, y: hip.y + uy * along + ux * across };
+}
+
+function limb(ctx: CanvasRenderingContext2D, hip: Point, foot: Point, l1: number, l2: number, bend: number, phase: number) {
+  const joint = solveLegJoint(hip, foot, l1, l2, bend);
+  ctx.beginPath(); ctx.moveTo(hip.x, hip.y); ctx.lineTo(joint.x, joint.y); ctx.lineTo(foot.x, foot.y);
+  ctx.stroke();
+  for (const [p, r] of [[hip, 1.05], [joint, 1.18], [foot, .82]] as const) {
+    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.fill();
+  }
+  // Tiny grounded contact tick: gives the foot a readable planted/reaching cue.
+  const lift = Math.max(0, Math.sin(phase)) * 2.5;
+  if (lift > .25) { ctx.globalAlpha *= .48; ctx.beginPath(); ctx.moveTo(foot.x - 1, foot.y + lift); ctx.lineTo(foot.x + 1, foot.y + lift); ctx.stroke(); ctx.globalAlpha /= .48; }
+}
+
+function drawSpider(ctx: CanvasRenderingContext2D, x: number, y: number, heading: number, gait: number, speed: number, mode: Exclude<Mode, "disabled">, time: number) {
+  const size = 1;
+  ctx.save(); ctx.translate(x, y); ctx.rotate(heading); ctx.scale(size * 1.3, size * 1.3);
+  ctx.translate(0, Math.sin(time * (mode === "active" ? 10 : 3)) * (mode === "active" ? .58 : .32));
+  const pulse = .86 + .14 * Math.sin(time * (mode === "active" ? 9 : 2.2));
+  const color = mode === "alert" ? "#ff718f" : "#ff39c8";
+  const glow = mode === "alert" ? "rgba(255,85,125,.52)" : "rgba(255,40,203,.43)";
+  ctx.globalAlpha = mode === "idle" ? .78 : .96;
+  ctx.shadowColor = glow; ctx.shadowBlur = 5.5 * pulse;
+  ctx.strokeStyle = color; ctx.fillStyle = "#ffd5f5"; ctx.lineWidth = .78;
+  const legs: Leg[] = [];
+  for (let side of [-1, 1] as const) for (let i = 0; i < 4; i++) legs.push({ side, index: i, root: { x: 3.3 - i * 2.15, y: side * 2.05 } });
+  for (const leg of legs) {
+    const phaseOffset = (leg.index % 2 === 0 ? 0 : Math.PI) + (leg.side < 0 ? Math.PI : 0);
+    const phase = gait * TAU * .32 + phaseOffset + leg.index * .11;
+    const stride = 8.2;
+    // Feet advance in alternating pairs; foot lift is small so planted legs do not skate.
+    const fx = leg.root.x + (Math.cos(phase) * stride) + (1.8 - leg.index) * 1.8;
+    const lift = Math.max(0, Math.sin(phase)) * (speed > .5 ? 3.6 : 1.6);
+    const fy = leg.side * (15.5 + (leg.index % 2) * 1.1) - lift;
+    const foot = { x: fx, y: fy };
+    const mid = { x: mix(leg.root.x, foot.x, .51) + (leg.side * .8), y: leg.side * 9.5 - lift * .38 };
+    // First short coxa plus a two-link IK leg. The extra knee marker separates the segments.
+    ctx.beginPath(); ctx.moveTo(leg.root.x, leg.root.y); ctx.lineTo(mid.x, mid.y); ctx.stroke();
+    limb(ctx, mid, foot, 13.2, 12.2, leg.index % 2 ? -leg.side : leg.side, phase);
+  }
+  ctx.shadowBlur = 3.8 * pulse; ctx.lineWidth = .85; ctx.strokeStyle = "#ff8fe2";
+  // Fine cephalothorax and tapered abdomen: understated, no eyes or mascot styling.
+  ctx.beginPath(); ctx.ellipse(3.2, 0, 4.1, 3.05, 0, 0, TAU); ctx.fillStyle = "#310c30"; ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(-4.1, 0, 4.2, 2.55, 0, 0, TAU); ctx.fillStyle = "#210b25"; ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#fff0fc"; ctx.shadowBlur = 5; ctx.beginPath(); ctx.arc(3.6, -.75, .72, 0, TAU); ctx.fill();
+  ctx.restore();
+}
+
+function readObstacles() {
+  return [...document.querySelectorAll<HTMLElement>("button, input, textarea, select, [role=dialog], [role=menu], .composer-box")]
+    .filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden"; })
+    .map((el) => { const r = el.getBoundingClientRect(); return { left: r.left - 18, right: r.right + 18, top: r.top - 14, bottom: r.bottom + 14 }; });
+}
+
+type Surface = { rect: DOMRect; agentId?: string };
+function getSurfaceTargets(): Surface[] {
+  return [...document.querySelectorAll<HTMLElement>("[data-spider-surface]")].map<Surface | null>((el) => {
+    const rect = el.getBoundingClientRect();
+    return rect.width > 90 && rect.height > 80 && rect.bottom > 0 && rect.top < innerHeight ? { rect, agentId: el.dataset.spiderAgent } : null;
+  }).filter((r): r is Surface => !!r);
+}
+
+function pointIsClear(p: Point, obstacles: ReturnType<typeof readObstacles>) {
+  return !obstacles.some((r) => p.x > r.left && p.x < r.right && p.y > r.top && p.y < r.bottom);
+}
+
+/** Canvas-based procedural companion. React only observes coarse task-state transitions. */
 export function ActivitySpider() {
   const t = useT();
-  const enabled = useStore((s) => s.settings.spiderEnabled !== false && !s.settings.reducedMotion);
-  const commander = useStore((s) => s.settings.commanderEnabled !== false);
-  const activity = useStore((s) => Object.values(s.runs).some((r) => Object.values(r.tasks).some((x) => ["running", "tool", "planning"].includes(x.status))));
-  const waiting = useStore((s) => Object.values(s.runs).some((r) => Object.values(r.tasks).some((x) => x.status === "waiting_approval")));
-  if (!enabled) return null;
-  const mode = waiting ? "waiting" : activity ? "active" : "idle";
-  return <div className={`activity-spider spider-${mode}`} role="img" aria-label={t(waiting ? "Spider paused while an agent needs approval" : activity ? "Spider tracking active agent work" : "Aroman activity spider")}>
-    <svg viewBox="0 0 64 56" aria-hidden="true" focusable="false">
-      <g className="spider-legs" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M26 24 17 17 8 17 3 11"/><path d="M24 29 14 27 6 31 2 28"/><path d="M24 34 14 38 8 46 3 47"/><path d="M28 39 21 47 18 54 13 55"/>
-        <path d="m38 24 9-7h9l5-6"/><path d="m40 29 10-2 8 4 4-3"/><path d="m40 34 10 4 6 8 5 1"/><path d="m36 39 7 8 3 7 5 1"/>
-      </g>
-      <ellipse cx="32" cy="33" rx="11" ry="12" fill="currentColor" className="spider-body"/>
-      <circle cx="32" cy="17" r="8" fill="currentColor"/>
-      <circle cx="29" cy="16" r="1.5" fill="#fff"/><circle cx="35" cy="16" r="1.5" fill="#fff"/>
-      <path d="M27 10 24 6m13 4 3-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
-    </svg>
-    {commander && waiting && <span className="spider-alert" aria-hidden="true" />}
-  </div>;
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const activity = useStore((s) => {
+    if (s.settings.spiderEnabled === false) return "disabled";
+    if (s.settings.reducedMotion) return "waiting";
+    const runs = Object.values(s.runs);
+    const tasks = runs.flatMap((r) => Object.values(r.tasks));
+    const approval = tasks.find((x) => x.status === "waiting_approval");
+    if (approval) return `waiting:${approval.agentId}`;
+    const latest = runs.reduce<typeof runs[number] | undefined>((best, run) => !best || run.startedAt > best.startedAt ? run : best, undefined);
+    const latestTasks = latest ? Object.values(latest.tasks) : [];
+    const alertTask = latestTasks.find((x) => x.result?.verification?.checks.some((c) => c.status === "fail" || c.status === "warn"));
+    const failedRun = latest?.status === "failed" || latestTasks.some((x) => x.status === "failed");
+    if (failedRun || alertTask) return `alert:${alertTask?.agentId ?? latestTasks.find((x) => x.status === "failed")?.agentId ?? ""}`;
+    const active = tasks.find((x) => ["running", "tool", "planning"].includes(x.status));
+    return active ? `active:${active.agentId}` : "idle";
+  });
+  const [modeKey, preferredAgent] = activity.split(":", 2);
+  const mode = modeKey as Mode;
+  const modeRef = useRef<Mode>(mode);
+  const agentRef = useRef(preferredAgent || "");
+  const wakeRef = useRef<() => void>(() => {});
+  modeRef.current = mode;
+  agentRef.current = preferredAgent || "";
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || mode === "disabled") return;
+    // JSDOM and older embedded browsers can lack a 2D context; the UI remains usable.
+    if (typeof CanvasRenderingContext2D === "undefined") return;
+    const ctx = canvas.getContext("2d", { alpha: true });
+    if (!ctx) return;
+    let width = innerWidth, height = innerHeight, dpr = Math.min(2, devicePixelRatio || 1);
+    let x = width * .16, y = height * .22, vx = 0, vy = 0, heading = 0, target: Point = { x: width * .7, y: height * .6 };
+    let pauseUntil = 0, completionUntil = 0, last = 0, lastObstacleRead = 0, obstacles: ReturnType<typeof readObstacles> = [], surfaces: ReturnType<typeof getSurfaceTargets> = [];
+    let raf = 0, lastMode = modeRef.current, lastAgent = agentRef.current;
+    const motionPreference = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
+    let reduceMotion = !!motionPreference?.matches;
+    const resize = () => { width = innerWidth; height = innerHeight; dpr = Math.min(2, devicePixelRatio || 1); canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr); canvas.style.width = `${width}px`; canvas.style.height = `${height}px`; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); };
+    resize();
+    const chooseTarget = (now: number, agentId = "") => {
+      obstacles = readObstacles(); surfaces = getSurfaceTargets();
+      const pad = 42, candidates: Point[] = [];
+      // While an agent runs, favor that agent's actual card; otherwise roam along card edges.
+      const relevantSurfaces = agentId ? surfaces.filter((surface) => surface.agentId === agentId) : [];
+      for (const { rect: r } of relevantSurfaces.length ? relevantSurfaces : surfaces) {
+        const inset = 17;
+        candidates.push({ x: r.left + inset, y: r.top + inset }, { x: r.right - inset, y: r.top + inset }, { x: r.right - inset, y: r.bottom - inset }, { x: r.left + inset, y: r.bottom - inset });
+      }
+      for (let i = 0; i < 20; i++) candidates.push({ x: pad + Math.random() * Math.max(1, width - 2 * pad), y: pad + Math.random() * Math.max(1, height - 2 * pad) });
+      const clean = candidates.filter((p) => p.x > pad && p.x < width - pad && p.y > pad && p.y < height - pad && pointIsClear(p, obstacles));
+      const useful = clean.filter((p) => Math.hypot(p.x - x, p.y - y) > Math.min(110, Math.min(width, height) * .22));
+      const choices = useful.length ? useful : clean;
+      if (choices.length) {
+        // Bias some targets toward cards/panels, but choose among several candidates to avoid rigid routes.
+        const ordered = choices.map((p) => ({ p, rank: Math.hypot(p.x - x, p.y - y) + Math.random() * 180 })).sort((a, b) => a.rank - b.rank);
+        target = ordered[Math.floor(Math.random() * Math.min(4, ordered.length))].p;
+      }
+      pauseUntil = now + (Math.random() < .28 ? 700 + Math.random() * 1000 : 180);
+    };
+    let resume = () => {};
+    const onVisibility = () => { if (document.hidden) { cancelAnimationFrame(raf); raf = 0; last = 0; } else resume(); };
+    const onMotionPreference = (event: MediaQueryListEvent) => {
+      reduceMotion = event.matches;
+      if (reduceMotion) { cancelAnimationFrame(raf); raf = 0; last = 0; frame(performance.now()); }
+      else resume();
+    };
+    const frame = (stamp: number) => {
+      if (modeRef.current === "disabled" || document.hidden) { raf = 0; return; }
+      const dt = Math.min(.034, last ? (stamp - last) / 1000 : 1 / 60); last = stamp;
+      const now = stamp, currentMode = reduceMotion ? "waiting" : modeRef.current;
+      if (currentMode !== lastMode) {
+        if (lastMode === "active" && currentMode !== "active") completionUntil = now + 950;
+        lastMode = currentMode;
+        if (currentMode !== "waiting") chooseTarget(now, currentMode === "active" ? agentRef.current : "");
+      }
+      if (currentMode === "active" && agentRef.current !== lastAgent) { lastAgent = agentRef.current; chooseTarget(now, lastAgent); }
+      if (now - lastObstacleRead > 1600) { obstacles = readObstacles(); surfaces = getSurfaceTargets(); lastObstacleRead = now; }
+      const alert = currentMode === "alert";
+      const justCompleted = !alert && currentMode === "idle" && now < completionUntil;
+      let speedMax = currentMode === "active" ? 88 : justCompleted ? 25 : 34;
+      if (alert) speedMax = 12;
+      const dx = target.x - x, dy = target.y - y, dist = Math.hypot(dx, dy);
+      if (dist < 10 && now > pauseUntil) chooseTarget(now);
+      const shouldMove = currentMode !== "waiting" && now > pauseUntil && dist > 8;
+      const desiredVx = shouldMove ? dx / Math.max(dist, 1) * Math.min(speedMax, dist * 1.5) : 0;
+      const desiredVy = shouldMove ? dy / Math.max(dist, 1) * Math.min(speedMax, dist * 1.5) : 0;
+      const response = shouldMove ? 2.5 : 4.1;
+      vx += (desiredVx - vx) * (1 - Math.exp(-response * dt)); vy += (desiredVy - vy) * (1 - Math.exp(-response * dt));
+      const next = { x: x + vx * dt, y: y + vy * dt };
+      if (!pointIsClear(next, obstacles) && shouldMove) { vx = -vx * .35; vy = -vy * .35; chooseTarget(now); }
+      else { x = clamp(next.x, 26, width - 26); y = clamp(next.y, 26, height - 26); }
+      if (Math.hypot(vx, vy) > 3) heading = angleMix(heading, Math.atan2(vy, vx), 1 - Math.exp(-5 * dt));
+      ctx.clearRect(0, 0, width, height);
+      // Tiny, restrained motion echo only while fast; no particles or persistent trails.
+      const speed = Math.hypot(vx, vy);
+      if (speed > 58) { ctx.save(); ctx.globalAlpha = .12; ctx.translate(x - Math.cos(heading) * 8, y - Math.sin(heading) * 8); ctx.rotate(heading); ctx.fillStyle = "#ff39c8"; ctx.beginPath(); ctx.ellipse(0, 0, 4, 1.2, 0, 0, TAU); ctx.fill(); ctx.restore(); }
+      drawSpider(ctx, x, y, heading, stamp / 1000, speed, currentMode, stamp / 1000);
+      if (currentMode !== "waiting") raf = requestAnimationFrame(frame); else raf = 0;
+    };
+    resume = () => { if (!raf && !reduceMotion && !document.hidden && modeRef.current !== "waiting" && modeRef.current !== "disabled") raf = requestAnimationFrame(frame); };
+    wakeRef.current = resume;
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
+    observer?.observe(document.documentElement);
+    window.addEventListener("resize", resize, { passive: true }); document.addEventListener("visibilitychange", onVisibility);
+    motionPreference?.addEventListener("change", onMotionPreference);
+    chooseTarget(performance.now());
+    if (modeRef.current === "waiting" || reduceMotion) { frame(performance.now()); } else resume();
+    return () => { cancelAnimationFrame(raf); wakeRef.current = () => {}; observer?.disconnect(); window.removeEventListener("resize", resize); document.removeEventListener("visibilitychange", onVisibility); motionPreference?.removeEventListener("change", onMotionPreference); };
+  }, [mode === "disabled"]);
+
+  useEffect(() => { if (mode !== "waiting" && mode !== "disabled") wakeRef.current(); }, [mode]);
+
+  if (mode === "disabled") return null;
+  const aria = mode === "active" ? "Spider tracking active agent work" : mode === "waiting" ? "Spider paused while an agent needs approval" : mode === "alert" ? "Spider alert: agent verification needs attention" : "Aroman activity spider";
+  return <canvas ref={canvasRef} className="activity-spider" aria-label={t(aria)} role="img" />;
 }
