@@ -104,6 +104,7 @@ export function ActivitySpider() {
   });
   const [modeKey, preferredAgent] = activity.split(":", 2);
   const mode = modeKey as Mode;
+  const approvalWait = useStore((s) => Object.values(s.runs).some((run) => Object.values(run.tasks).some((task) => task.status === "waiting_approval")));
   const modeRef = useRef<Mode>(mode);
   const agentRef = useRef(preferredAgent || "");
   const wakeRef = useRef<() => void>(() => {});
@@ -199,6 +200,6 @@ export function ActivitySpider() {
   useEffect(() => { if (mode !== "waiting" && mode !== "disabled") wakeRef.current(); }, [mode]);
 
   if (mode === "disabled") return null;
-  const aria = mode === "active" ? "Spider tracking active agent work" : mode === "waiting" ? "Spider paused while an agent needs approval" : mode === "alert" ? "Spider alert: agent verification needs attention" : "Aroman activity spider";
+  const aria = mode === "active" ? "Spider tracking active agent work" : mode === "waiting" && approvalWait ? "Spider paused while an agent needs approval" : mode === "alert" ? "Spider alert: agent verification needs attention" : "Aroman activity spider";
   return <canvas ref={canvasRef} className="activity-spider" aria-label={t(aria)} role="img" />;
 }
