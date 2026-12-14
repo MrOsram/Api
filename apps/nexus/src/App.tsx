@@ -25,6 +25,8 @@ import { CommandPalette, usePaletteHotkey, onPaletteRequest } from "./ui/Command
 import { cn } from "./utils/cn";
 import { ErrorBoundary } from "./ui/ErrorBoundary";
 import { InstrumentStrip } from "./ui/InstrumentStrip";
+import { ActivitySpider } from "./ui/ActivitySpider";
+import { CommanderView } from "./views/CommanderView";
 
 bindEngine();
 
@@ -59,6 +61,7 @@ function View({ id }: { id: string }): ReactNode {
     case "research": return <ResearchView />;
     case "media": return <MediaView />;
     case "usage": return <UsageView />;
+    case "commander": return <CommanderView />;
     case "settings": return <SettingsView />;
     default: return <ChatView />;
   }
@@ -164,6 +167,7 @@ function Workspace() {
         <div className="fixed inset-0 z-40"><div className="absolute inset-0 bg-black/50 backdrop-blur-[2px]" onClick={() => setDrawer(null)} /><aside className="fade-up absolute inset-y-0 end-0 w-[88vw] max-w-sm border-s border-line shadow-2xl"><RightPanel /></aside></div>
       )}
       <CommandPalette open={palette} onClose={() => setPalette(false)} />
+      <ActivitySpider />
       <ApprovalHost /><VaultGate /><Toast />
     </div>
   );

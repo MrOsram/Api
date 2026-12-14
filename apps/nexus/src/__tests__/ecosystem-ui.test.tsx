@@ -10,6 +10,7 @@ import { SkillsView } from "../views/SkillsView";
 import { CatalogView } from "../views/CatalogView";
 import { RoutingView } from "../views/RoutingView";
 import { EvalView } from "../views/EvalView";
+import { CommanderView } from "../views/CommanderView";
 
 beforeAll(() => {
   Object.defineProperty(window, "innerWidth", { value: 1280, writable: true, configurable: true });
@@ -20,7 +21,7 @@ const tick = (ms = 20) => act(async () => { await new Promise((r) => setTimeout(
 
 async function render(el: HTMLElement) {
   const root = createRoot(el);
-  await act(async () => { root.render(el.id === "skills" ? createElement(SkillsView) : el.id === "catalog" ? createElement(CatalogView) : el.id === "routing" ? createElement(RoutingView) : createElement(EvalView)); });
+  await act(async () => { root.render(el.id === "skills" ? createElement(SkillsView) : el.id === "catalog" ? createElement(CatalogView) : el.id === "routing" ? createElement(RoutingView) : el.id === "commander" ? createElement(CommanderView) : createElement(EvalView)); });
   await tick(40);
   return root;
 }
@@ -34,6 +35,7 @@ describe("ecosystem views", () => {
       ["catalog", ["Honest capability report", "Twelve"]],
       ["routing", ["Routing policy", "Ranking weights"]],
       ["eval", ["Tool health", "Selection accuracy"]],
+      ["commander", ["COMMANDER", "No execution telemetry recorded yet"]],
     ];
     for (const [id, needles] of cases) {
       const el = document.createElement("div");

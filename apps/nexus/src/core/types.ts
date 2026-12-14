@@ -227,6 +227,8 @@ export interface Settings {
   customMode: { name: string; prompt: string; temperature: number };
   search: { provider: "wikipedia" | "tavily"; readerOptIn: boolean };
   persistSecrets: boolean; reducedMotion: boolean; dailyBudgetUsd?: number;
+  /** Local event-driven activity indicators; these never trigger model calls. */
+  commanderEnabled?: boolean; spiderEnabled?: boolean;
   /** Routing policy preset; the weight profile lives in core/rules.ts. */
   routingPolicy?: "economy" | "balanced" | "quality" | "private";
   /** How many tool schemas the model may see per request (default 4). */
