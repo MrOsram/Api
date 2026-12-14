@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { blankAgent } from "../templates";
-import { allowedAgentTools, fallbackAgentPlan, graphForAgentTeam, isAgentCreationRequest, parseAgentPlan, shouldAutoBuildTeam } from "../agentFactory";
+import { allowedAgentTools, fallbackAgentPlan, findReusableAutoAgent, graphForAgentTeam, isAgentCreationRequest, parseAgentPlan, shouldAutoBuildTeam } from "../agentFactory";
 import type { Agent } from "../types";
 
 const spec = (name: string, final = false, dependsOn: string[] = []) => ({
@@ -56,5 +56,14 @@ describe("automatic agent teams", () => {
     expect(plan.execute).toBe(true);
     expect(plan.agents.length).toBeGreaterThanOrEqual(2);
     expect(plan.agents.at(-1)?.final).toBe(true);
+  });
+
+  it("reuses matching auto specialists in the same project without duplicating a team member", () => {
+    const existing = { ...agent("saved", "Researcher"), templateId: "auto-generated", role: "Evidence & Research Specialist", category: "Research" };
+    const otherProject = { ...existing, id: "other", projectId: "other-project" };
+    const spec = { role: "evidence research specialist", category: "research" };
+    expect(findReusableAutoAgent(spec, [otherProject, existing], "project")?.id).toBe("saved");
+    expect(findReusableAutoAgent(spec, [existing], "project", new Set(["saved"]))).toBeUndefined();
+    expect(findReusableAutoAgent(spec, [{ ...existing, templateId: undefined }], "project")).toBeUndefined();
   });
 });

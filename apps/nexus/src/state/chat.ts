@@ -2,7 +2,7 @@ import type { Agent, Attachment, Conversation, MediaRef, Message, ModeId, ToolEv
 import { getState, patchSettings, resolveSecret, setState, toast, toastT, uid, update } from "./store";
 import { createAgent, createConversation, startRun, startRunWithGraph, updateConversation, updateProject } from "./actions";
 import { allTools, toolInstructions } from "../core/tools";
-import { allowedAgentTools, fallbackAgentPlan, graphForAgentTeam, isAgentCreationRequest, parseAgentPlan, shouldAutoBuildTeam, type AgentPlan } from "../core/agentFactory";
+import { allowedAgentTools, fallbackAgentPlan, findReusableAutoAgent, graphForAgentTeam, isAgentCreationRequest, parseAgentPlan, shouldAutoBuildTeam, type AgentPlan } from "../core/agentFactory";
 import { converse, callModel, pickModel, runAgent, usableModels, resolveModel, type ConverseResult } from "../core/runtime";
 import { buildContext, clipText, dedupeBlocks, type CtxMsg } from "../core/context";
 import { emptyUsage, estimateTokens, planBudget } from "../core/tokens";
@@ -102,9 +102,16 @@ async function planAutomaticAgents(text: string, projectId: string, preferredMod
 
 function persistAutomaticAgents(projectId: string, plan: AgentPlan, modelKey?: string): Agent[] {
   const safeToolIds = safeReadOnlyToolIds();
+  const available = Object.values(getState().agents);
+  const reused = new Set<string>();
   const avatars = ["🧭", "🔬", "💻", "🛡️", "🧪", "📋"];
   const colors = ["#38bdf8", "#a78bfa", "#22c55e", "#f59e0b", "#f472b6", "#14b8a6"];
   return plan.agents.map((spec, index) => {
+    const match = findReusableAutoAgent(spec, available, projectId, reused);
+    if (match) {
+      reused.add(match.id);
+      return match;
+    }
     const id = createAgent(projectId, {
       name: spec.name, role: spec.role, category: spec.category || "Auto-created", avatar: avatars[index % avatars.length], color: colors[index % colors.length],
       description: spec.description, objectives: spec.objectives, systemPrompt: spec.systemPrompt, constraints: spec.constraints, outputFormat: spec.outputFormat,
