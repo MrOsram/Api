@@ -216,3 +216,22 @@ PR [#80](https://github.com/MrOsram/Api/pull/80) ادغام شد. اجرای ا�
 **محدودیت:** درگاه MiaRouter از این محیط sandbox قابل اتصال مستقیم نبود (خطای TLS در curl)؛ رفتار با fetch شبیه‌سازی‌شده و سرور محلی تست شد، نه تماس واقعی با MiaRouter.
 
 **اعتبارسنجی:** frontend **۲۷ فایل / ۲۶۷ تست موفق**؛ backend **۸ تست موفق**؛ `tsc --noEmit`، `i18n:check` (۹۶۴ کلید، پوشش کامل) و `npm run build` موفق.
+
+## جایگزینی خودکار ارائه‌دهنده هنگام قطعی MiaRouter (۱۴ دسامبر ۲۰۲۶)
+
+**گزارش دوم کاربر:** همان خطای `server — 503: MiaRouter is temporarily unable to serve this request…` ادامه داشت.
+
+**بررسی:** استقرار درست بود (workflowهای Worker و Pages پس از merge موفق؛ `defaultFallbackKey` و failover در `origin/main` هست) و خطا از خود درگاه MiaRouter می‌آید. صفحهٔ قیمت‌گذاری MiaRouter در زمان بررسی هر ۱۰ مدل فهرست‌شده را **Down** نشان می‌داد؛ یعنی قطعی سمت ارائه‌دهنده است. اما اصلاح قبلی فقط وقتی کمک می‌کرد که کاربر از پیش **Fallback model** را در Providers انتخاب کرده باشد؛ اگر انتخاب نشده باشد (حالت پیش‌فرض) خطا عیناً برمی‌گشت، حتی اگر ارائه‌دهندهٔ سالم دیگری مثل Coarena پیکربندی شده باشد.
+
+**اصلاحات:**
+
+- `src/core/runtime.ts`: تابع `failoverCandidates(modelKey, fallbackKey, needsImg, est)` — اگر fallback انتخاب‌شدهٔ کاربر (پارامتر فراخوان یا Fallback model ارائه‌دهنده) وجود داشته باشد فقط همان بررسی و استفاده می‌شود؛ اگر هیچ fallbackی تنظیم نشده باشد و `settings.autoFallback` خاموش نباشد، حداکثر ۲ مدل chat قابل‌استفاده از **ارائه‌دهندهٔ دیگر** (نه همان درگاه خراب) با ترتیب: ارائه‌دهندهٔ بدون وضعیت `error`، مدل پیش‌فرض ارائه‌دهنده، ردهٔ بالاتر، کلید مدل انتخاب می‌شود. شرایط توانمندی (context window ≥ est×۱٫۲ و imageInput در صورت وجود تصویر) و فعال‌بودن/کلید/policy رعایت می‌شود. `callModel` روی همهٔ کاندیدها به‌ترتیب تلاش می‌کند، با خطای non-failover (۴xx درخواستی) روی fallback زود متوقف می‌شود، و اگر هیچ جایگزینی نبود یا همه شکست خوردند خطای اصلی و request id حفظ و به آن راهنمای دقیق (`No alternative model could take over…` یا فهرست fallbackهای شکست‌خورده) اضافه می‌شود. گزینهٔ `noFallback` به `CallOpts` اضافه شد تا «Test model» فقط مدل انتخاب‌شده را بسنجد.
+- `src/state/actions.ts`: `testModel` با `noFallback: true` تا نتیجهٔ تست، سلامت مدل را با جواب مدل دیگری اشتباه نگیرد.
+- `src/core/types.ts`, `src/state/store.ts`: افزودن `Settings.autoFallback` (پیش‌فرض `true`).
+- `src/views/SettingsView.tsx`: کلید «جایگزینی خودکار ارائه‌دهنده» در بخش بهینه‌سازی توکن.
+- `src/core/i18n.ts`: ترجمهٔ فارسی سه کلید جدید (پوشش کامل: ۹۹۸ کلید استفاده‌شده).
+- `src/core/__tests__/failover.test.ts`: ۶ تست جدید — failover خودکار به ارائه‌دهندهٔ دیگر روی 503، هرگز ماندن روی همان ارائه‌دهندهٔ خراب، ترجیح ارائه‌دهندهٔ سالم/مدل پیش‌فرض، انحصاری‌بودن fallback انتخابی کاربر و احترام به خاموش‌کردن `autoFallback`، عدم failover با `noFallback` (Test model) و روی خطای ۴xx، و رد کردن مدل‌های نامناسب (بدون vision یا context کم).
+
+**اعتبارسنجی:** frontend **۲۷ فایل / ۲۷۵ تست موفق**؛ backend **۹ تست موفق**؛ `tsc --noEmit`، `i18n:check` (۹۹۸ کلید، پوشش کامل) و `npm run build` موفق.
+
+**راهنمای کاربر:** خطای 503 از MiaRouter است و مدل‌های آن در زمان بررسی همه Down بودند. برای عبور از آن: (۱) در **Providers** مدل chat را از ارائه‌دهندهٔ سالم دیگری انتخاب کنید یا (۲) **Fallback model** را روی مدل ارائه‌دهندهٔ دیگری بگذارید، یا (۳) با کلید «جایگزینی خودکار ارائه‌دهنده» (پیش‌فرض روشن) در Settings → Token optimisation، برنامه خودش روی ارائه‌دهندهٔ سالم دیگر امتحان می‌کند. برای پیگیری نزد پشتیبانی MiaRouter، `request id: 20261214161928357635347965124bdyGj1DS9p` را بدهید.
