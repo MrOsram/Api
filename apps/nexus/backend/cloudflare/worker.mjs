@@ -360,7 +360,63 @@ function cleanHeaders(input) {
   return out;
 }
 
+
+const RELAY_ALLOWED_PATHS = new Set(["/chat/completions", "/responses", "/v1/messages", "/models"]);
+const RELAY_MAX_PAYLOAD_BYTES = 500_000;
+const RELAY_ALLOWED_METHODS = new Set(["POST", "GET"]);
+const RELAY_AUTH_SCHEMES = new Set(["bearer", "x-api-key", "custom-header", "none"]);
+
+/**
+ * Narrow provider relay: forwards the exact provider request a browser could
+ * not send itself (CORS-blocked provider) to the allowlisted provider, with
+ * the workspace session as the caller. It is not a generic fetch proxy: only
+ * known provider paths, HTTPS allowlisted hosts, a bounded JSON payload and a
+ * bounded auth scheme are accepted.
+ */
+async function providerChat(request, env) {
+  if (request.method !== "POST") throw new HttpError(405, "Method not allowed.");
+  const input = await readJson(request, 700_000);
+  const method = input.method === undefined ? "POST" : input.method;
+  if (!RELAY_ALLOWED_METHODS.has(method)) throw new HttpError(400, "Unsupported relay method.");
+  const path = typeof input.path === "string" ? input.path : "";
+  if (!RELAY_ALLOWED_PATHS.has(path)) throw new HttpError(400, "Provider path is not allowed.");
+  if (method === "GET" && path !== "/models") throw new HttpError(400, "Provider path is not allowed for GET.");
+  const auth = typeof input.auth === "string" ? input.auth : "none";
+  if (!RELAY_AUTH_SCHEMES.has(auth)) throw new HttpError(400, "Unsupported auth scheme.");
+  if (typeof input.baseUrl !== "string") throw new HttpError(400, "Expected baseUrl.");
+  const base = validateProviderUrl(input.baseUrl, env.ALLOW_LOCAL_PROVIDER_URLS === "true", env);
+  const apiKey = typeof input.apiKey === "string" ? input.apiKey : "";
+  if (apiKey.length > 4096) throw new HttpError(400, "Invalid API key.");
+  if (auth !== "none" && !apiKey.trim()) throw new HttpError(400, "Missing API key.");
+  const customHeaders = cleanHeaders(input.headers);
+  const headers = { "content-type": "application/json", ...customHeaders };
+  if (auth === "bearer") headers["authorization"] = `Bearer ${apiKey}`;
+  else if (auth === "x-api-key") headers["x-api-key"] = apiKey;
+  else if (auth === "custom-header") {
+    const name = typeof input.authHeader === "string" ? input.authHeader : "";
+    if (!/^[!#$%&'*+.^_`|~0-9a-z-]{1,80}$/i.test(name) || ["authorization", "x-api-key", "host", "cookie", "set-cookie", "content-length", "connection"].includes(name.toLowerCase())) {
+      throw new HttpError(400, "Invalid custom auth header name.");
+    }
+    headers[name] = apiKey;
+  }
+  let body;
+  if (method === "POST") {
+    if (!input.payload || typeof input.payload !== "object" || Array.isArray(input.payload)) throw new HttpError(400, "Expected a JSON object payload.");
+    body = JSON.stringify(input.payload);
+    if (encoder.encode(body).byteLength > RELAY_MAX_PAYLOAD_BYTES) throw new HttpError(413, "Relay payload is too large.");
+  }
+  const upstreamUrl = base.toString().replace(/\/+$/, "") + path;
+  const target = new URL(upstreamUrl);
+  if (target.hostname.toLowerCase() !== base.hostname.toLowerCase()) throw new HttpError(400, "Provider path must stay on the approved host.");
+  const upstream = await fetch(target, { method, headers, body, signal: AbortSignal.timeout(120_000), redirect: "error" });
+  return new Response(upstream.body, {
+    status: upstream.status,
+    headers: { "content-type": upstream.headers.get("content-type") || "application/json", "cache-control": "no-store" },
+  });
+}
+
 async function createJob(request, env, account) {
+
   const input = await readJson(request);
   const preset = jobPresets[input.provider];
   requireInput((typeof input.apiUrl === "string" || preset) && typeof input.apiKey === "string" && input.apiKey.length > 0 && input.apiKey.length <= 4096 && typeof input.model === "string" && input.model.length > 0 && input.model.length <= 200 && Array.isArray(input.messages) && input.messages.length >= 1 && input.messages.length <= 100, "Expected apiUrl (or supported provider), apiKey, model, and 1–100 messages.");
@@ -721,6 +777,13 @@ export default {
       if (url.pathname.startsWith("/v1/account/") || url.pathname === "/v1/auth/session") {
         const account = await requireAccount(request, env);
         return withHeaders(await accountRoutes(request, env, url, account), headers);
+      }
+      if (url.pathname === "/v1/provider/chat" && request.method === "POST") {
+        const operator = isOperator(request, env);
+        const account = operator ? null : await authenticate(request, env);
+        const anonymous = operator || account ? null : await authenticateAnonymous(request, env);
+        if (!operator && !account && !anonymous) throw new HttpError(401, "Workspace session is invalid. Start a new anonymous workspace or sign in.");
+        return withHeaders(await providerChat(request, env), headers);
       }
       if (url.pathname === "/v1/jobs" || url.pathname.startsWith("/v1/jobs/")) {
         const operator = isOperator(request, env);

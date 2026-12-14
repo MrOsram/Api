@@ -546,6 +546,56 @@ function providerHeaders(input) {
   }
   return headers;
 }
+const RELAY_PATHS = new Set(['/chat/completions', '/responses', '/v1/messages', '/models']);
+const RELAY_ALLOWED_METHODS = new Set(['POST', 'GET']);
+const RELAY_AUTH_SCHEMES = new Set(['bearer', 'x-api-key', 'custom-header', 'none']);
+const RELAY_MAX_PAYLOAD_BYTES = 500_000;
+
+/** Narrow provider relay: forwards the exact provider request a browser could
+ *  not send itself (CORS-blocked provider) to the allowlisted provider. Not a
+ *  generic fetch proxy: known provider paths, HTTPS public hosts, bounded
+ *  payload, bounded auth scheme. Mirrors the Cloudflare worker's relay. */
+async function handleProviderChatRelay(req, res) {
+  const input = await body(req);
+  const method = input.method === undefined ? 'POST' : input.method;
+  if (!RELAY_ALLOWED_METHODS.has(method)) throw Object.assign(new Error('Unsupported relay method.'), { status: 400 });
+  const path = typeof input.path === 'string' ? input.path : '';
+  if (!RELAY_PATHS.has(path)) throw Object.assign(new Error('Provider path is not allowed.'), { status: 400 });
+  if (method === 'GET' && path !== '/models') throw Object.assign(new Error('Provider path is not allowed for GET.'), { status: 400 });
+  const auth = typeof input.auth === 'string' ? input.auth : 'none';
+  if (!RELAY_AUTH_SCHEMES.has(auth)) throw Object.assign(new Error('Unsupported auth scheme.'), { status: 400 });
+  if (typeof input.baseUrl !== 'string') throw Object.assign(new Error('Expected baseUrl.'), { status: 400 });
+  const baseUrl = input.baseUrl.replace(/\/+$/, '') + path;
+  let target;
+  try { target = await resolveProviderEndpoint(baseUrl, { allowLocal: ALLOW_LOCAL_PROVIDER_URLS }); }
+  catch (error) { throw Object.assign(new Error(error.message), { status: 400 }); }
+  const apiKey = typeof input.apiKey === 'string' ? input.apiKey : '';
+  if (apiKey.length > 4096) throw Object.assign(new Error('Invalid API key.'), { status: 400 });
+  if (auth !== 'none' && !apiKey.trim()) throw Object.assign(new Error('Missing API key.'), { status: 400 });
+  const headers = { 'content-type': 'application/json', ...providerHeaders(input.headers) };
+  if (auth === 'bearer') headers.authorization = `Bearer ${apiKey}`;
+  else if (auth === 'x-api-key') headers['x-api-key'] = apiKey;
+  else if (auth === 'custom-header') {
+    const name = typeof input.authHeader === 'string' ? input.authHeader : '';
+    if (!/^[!#$%&'*+.^_`|~0-9a-z-]{1,80}$/i.test(name) || ['authorization', 'x-api-key', 'host', 'cookie', 'set-cookie', 'content-length', 'connection'].includes(name.toLowerCase())) {
+      throw Object.assign(new Error('Invalid custom auth header name.'), { status: 400 });
+    }
+    headers[name] = apiKey;
+  }
+  let payload;
+  if (method === 'POST') {
+    if (!input.payload || typeof input.payload !== 'object' || Array.isArray(input.payload)) throw Object.assign(new Error('Expected a JSON object payload.'), { status: 400 });
+    payload = JSON.stringify(input.payload);
+    if (Buffer.byteLength(payload) > RELAY_MAX_PAYLOAD_BYTES) throw Object.assign(new Error('Relay payload is too large.'), { status: 413 });
+  }
+  const response = await requestProvider(target, { method, headers, body: method === 'POST' ? payload : undefined, timeoutMs: 120_000, maxBytes: 1_500_000 });
+  const origin = req.headers.origin;
+  const corsHeaders = { 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'POST,OPTIONS', vary: 'Origin' };
+  if (origin && ALLOWED_ORIGINS.includes(origin)) corsHeaders['access-control-allow-origin'] = origin;
+  res.writeHead(response.status, { 'content-type': response.headers?.['content-type'] || 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...corsHeaders });
+  res.end(response.text);
+}
+
 const worker = async (job) => {
   const { apiUrl, model, protocol = 'openai-chat', maxOutput = 2048 } = job.input;
   const messages = JSON.parse(accounts.decrypt(job.input.messagesEncrypted));
@@ -668,6 +718,19 @@ const server = http.createServer(async (req, res) => {
       }
       return reply(404, { error: 'Not found.' });
     } catch (error) { return reply(error.status || 500, accountError(error)); }
+  }
+  if (requestUrl.pathname === '/v1/provider/chat' && req.method === 'POST') {
+    const serviceAccess = safeEqual(accountToken, TOKEN);
+    const relayAccount = serviceAccess ? null : accounts.authenticate(accountToken);
+    const relayAnonymous = serviceAccess ? null : accounts.authenticateAnonymous(accountToken);
+    if (!serviceAccess && !relayAccount && !relayAnonymous) return reply(401, { error: 'Workspace session is invalid. Start a new anonymous workspace or sign in.' });
+    try {
+      await handleProviderChatRelay(req, res);
+      return;
+    } catch (error) {
+      if (res.headersSent) { res.destroy?.(); return; }
+      return reply(error.status || 500, { error: error.status ? error.message : 'Internal server error.' });
+    }
   }
   if (requestUrl.pathname.startsWith('/v1/account/') || requestUrl.pathname === '/v1/auth/session') {
     const account = accounts.authenticate(accountToken);

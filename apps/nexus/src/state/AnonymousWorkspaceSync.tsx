@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { COLLS, getState, setState, useStore } from "./store";
 import { applyWorkspace, beginWorkspaceSync, normalizedWorkspace, sameWorkspace, stopWorkspaceSync, workspaceSnapshot } from "./backendSync";
 import { translate } from "../core/i18n";
+import { setProviderProxyVolatileToken } from "../core/providers/adapters";
 
 const URL_KEY = "aroman.backend.url";
 const TOKEN_KEY = "aroman.anonymous.workspace.tokens";
@@ -20,6 +21,9 @@ export function anonymousTokenForBackend(base: string) {
 function rememberAnonymousToken(base: string, token: string) {
   const backend = backendKey(base);
   volatileToken = { backend, token };
+  // Keep the backend provider-proxy bridge in step with the volatile token so
+  // the chat layer can forward requests when the provider blocks browser calls.
+  setProviderProxyVolatileToken({ baseUrl: backend, token });
   try {
     const tokens = JSON.parse(localStorage.getItem(TOKEN_KEY) || "{}") as Record<string, string>;
     tokens[backend] = token;
