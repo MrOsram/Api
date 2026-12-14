@@ -1009,152 +1009,119 @@ export default {
   },
 
   // Scheduled handler for cron triggers (fallback when queues aren't available)
-  async scheduled(event, env, ctx) {
-    console.log('Scheduled event:', event.timestamp);
-    
+  async scheduled(event, env) {
     if (!env.DB) {
-      console.error('D1 database not configured');
+      console.error("D1 database not configured");
       return;
     }
-    
-    const db = await env.DB.bind();
-    
-    // Check if this is a run processing trigger
-    const scheduleType = event.schedule?.match(/(runs|cleanup)/)?.[1];
-    
-    if (scheduleType === 'runs' || !scheduleType) {
-      // Process any queued runs
-      const runs = await db.prepare(`
-        SELECT id, status FROM runs 
-        WHERE status = 'queued' 
-        ORDER BY created_at ASC 
-        LIMIT 10
-      `).all();
-      
+    const db = env.DB;
+    // Cleanup runs once a day at 03:00 UTC; every other trigger processes queued runs.
+    const cleanupOnly = event.cron === "0 3 * * *";
+
+    if (!cleanupOnly) {
+      const runs = (await db.prepare("SELECT id FROM runs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 10").all()).results || [];
       for (const run of runs) {
-        console.log('Processing queued run via cron:', run.id);
-        
-        // Update status to running
-        await db.prepare("UPDATE runs SET status = 'running', started_at = ? WHERE id = ?")
-          .bind(nowIso(), run.id);
-        
+        console.log("Processing queued run via cron:", run.id);
+        await db.prepare("UPDATE runs SET status = 'running', started_at = ? WHERE id = ? AND status = 'queued'").bind(nowIso(), run.id).run();
         try {
-          // Reuse the same logic as queue handler
           const runData = await db.prepare("SELECT * FROM runs WHERE id = ?").bind(run.id).first();
-          if (!runData) continue;
-          
-          if (runData.status !== 'running') continue;
-          
+          if (!runData || runData.status !== "running") continue;
+
           const configResult = await db.prepare("SELECT data FROM server_config LIMIT 1").first();
           const config = configResult?.data ? JSON.parse(configResult.data) : {};
-          
           const providerKeys = {
-            miarouter: config.miarouterApiKey || env.MIAROUTER_API_KEY || '',
-            coarena: config.coarenaApiKey || env.COARENA_API_KEY || '',
-            openai: config.openaiApiKey || env.OPENAI_API_KEY || '',
-            anthropic: config.anthropicApiKey || env.ANTHROPIC_API_KEY || '',
+            miarouter: config.miarouterApiKey || env.MIAROUTER_API_KEY || "",
+            coarena: config.coarenaApiKey || env.COARENA_API_KEY || "",
+            openai: config.openaiApiKey || env.OPENAI_API_KEY || "",
+            anthropic: config.anthropicApiKey || env.ANTHROPIC_API_KEY || "",
           };
-          
           if (!providerKeys.miarouter && !providerKeys.coarena && !providerKeys.openai && !providerKeys.anthropic) {
             await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ? WHERE id = ?")
-              .bind('No provider API keys configured', nowIso(), run.id);
+              .bind("No provider API keys configured", nowIso(), run.id).run();
             continue;
           }
-          
-          // Process tasks (simplified version - same as queue handler)
-          const tasks = await db.prepare("SELECT * FROM tasks WHERE run_id = ? AND status = 'queued'").bind(run.id).all();
-          const agentsResult = await db.prepare("SELECT * FROM agents WHERE run_id = ?").bind(run.id).all();
+
+          const tasks = (await db.prepare("SELECT * FROM tasks WHERE run_id = ? AND status = 'queued'").bind(run.id).all()).results || [];
+          const agentsResult = (await db.prepare("SELECT * FROM agents WHERE run_id = ?").bind(run.id).all()).results || [];
           const agents = {};
-          for (const a of agentsResult) {
-            agents[a.id] = { ...a, tools: JSON.parse(a.tools || '[]') };
-          }
-          
+          for (const a of agentsResult) agents[a.id] = { ...a, tools: JSON.parse(a.tools || "[]") };
+
           let completedCount = 0;
           let failedCount = 0;
-          
           for (const task of tasks) {
             try {
-              const agent = agents[task.agent_id] || agents['agent-1'];
+              const agent = agents[task.agent_id] || agents["agent-1"];
               if (!agent) throw new Error(`Agent not found: ${task.agent_id}`);
-              
-              const providerId = agent.provider_id || 'miarouter';
+              const providerId = agent.provider_id || "miarouter";
               const apiKey = providerKeys[providerId];
               if (!apiKey) throw new Error(`No API key for provider: ${providerId}`);
-              
-              const systemPrompt = `You are ${agent.name}, a ${agent.role || 'helpful assistant'}.\n${agent.description || ''}\n${task.objective || ''}\n${task.instructions || ''}\n${task.constraints ? 'Constraints: ' + task.constraints : ''}\nOutput format: ${task.output_format || 'Provide a clear, concise response.'}`;
-              
+
+              const systemPrompt = `You are ${agent.name}, a ${agent.role || "helpful assistant"}.\n${agent.description || ""}\n${task.objective || ""}\n${task.instructions || ""}\n${task.constraints ? "Constraints: " + task.constraints : ""}\nOutput format: ${task.output_format || "Provide a clear, concise response."}`;
               let endpoint;
-              if (providerId === 'anthropic') endpoint = 'https://api.anthropic.com/v1/messages';
-              else if (providerId === 'miarouter') endpoint = 'https://miarouter.online/v1/chat/completions';
-              else if (providerId === 'coarena') endpoint = 'https://coarena.ai/api/v1/chat/completions';
+              if (providerId === "anthropic") endpoint = "https://api.anthropic.com/v1/messages";
+              else if (providerId === "miarouter") endpoint = "https://miarouter.online/v1/chat/completions";
+              else if (providerId === "coarena") endpoint = "https://coarena.ai/api/v1/chat/completions";
               else endpoint = `https://${providerId}/v1/chat/completions`;
-              
               const headers = {
-                'content-type': 'application/json',
-                ...(providerId === 'anthropic' ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' } : { authorization: `Bearer ${apiKey}` }),
+                "content-type": "application/json",
+                ...(providerId === "anthropic" ? { "x-api-key": apiKey, "anthropic-version": "2023-06-01" } : { authorization: `Bearer ${apiKey}` }),
               };
-              
-              const payload = providerId === 'anthropic' ? {
-                model: agent.model || 'claude-3-haiku',
+              const payload = providerId === "anthropic" ? {
+                model: agent.model || "claude-3-haiku",
                 max_tokens: 4096,
-                messages: [{ role: 'user', content: systemPrompt + '\n\n' + (task.objective || 'Execute this task.') }],
+                messages: [{ role: "user", content: systemPrompt + "\n\n" + (task.objective || "Execute this task.") }],
               } : {
-                model: agent.model || 'gpt-4o',
+                model: agent.model || "gpt-4o",
                 messages: [
-                  { role: 'system', content: systemPrompt },
-                  { role: 'user', content: task.objective || task.description || 'Execute this task.' },
+                  { role: "system", content: systemPrompt },
+                  { role: "user", content: task.objective || task.description || "Execute this task." },
                 ],
                 max_tokens: 4096,
               };
-              
-              const response = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload) });
-              
+              const response = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify(payload) });
               if (response.status >= 400) {
                 const errorText = await readBoundedPrefix(response, 16384);
                 throw new Error(`Provider error ${response.status}: ${errorText}`);
               }
-              
               const data = await response.json();
-              const text = providerId === 'anthropic' ? data.content?.[0]?.text || '' : data.choices?.[0]?.message?.content || '';
-              
+              const text = providerId === "anthropic" ? data.content?.[0]?.text || "" : data.choices?.[0]?.message?.content || "";
               await db.prepare("UPDATE tasks SET status = 'completed', result = ?, completed_at = ? WHERE id = ?")
-                .bind(JSON.stringify({ taskId: task.id, agentId: task.agent_id, result: text, summary: text.slice(0, 500), completedAt: nowIso() }), nowIso(), task.id);
-              
+                .bind(JSON.stringify({ taskId: task.id, agentId: task.agent_id, result: text, summary: text.slice(0, 500), completedAt: nowIso() }), nowIso(), task.id).run();
               completedCount++;
             } catch (err) {
               await db.prepare("UPDATE tasks SET status = 'failed', error = ? WHERE id = ?")
-                .bind(err.message.slice(0, 500), task.id);
+                .bind(err.message.slice(0, 500), task.id).run();
               failedCount++;
             }
           }
-          
-          // Update run status
+
           const totalTasks = tasks.length;
-          const newStatus = failedCount > 0 && completedCount === 0 ? 'failed' : completedCount > 0 ? 'partial' : 'failed';
+          const newStatus = failedCount > 0 && completedCount === 0 ? "failed" : completedCount > 0 ? "partial" : "failed";
+          const completedTasks = (await db.prepare("SELECT result FROM tasks WHERE run_id = ? AND status = 'completed'").bind(run.id).all()).results || [];
+          const summary = completedCount > 0
+            ? completedTasks.map((t) => JSON.parse(t.result).summary).join("\n\n")
+            : "Execution completed";
           const result = JSON.stringify({
             ok: completedCount > 0,
-            summary: completedCount > 0 
-              ? (await db.prepare("SELECT result FROM tasks WHERE run_id = ? AND status = 'completed'").bind(run.id).all())
-                  .map(t => JSON.parse(t.result).summary).join('\n\n')
-              : 'Execution completed',
+            summary,
             stats: { total: totalTasks, completed: completedCount, failed: failedCount },
           });
-          
           await db.prepare("UPDATE runs SET status = ?, result = ?, completed_at = ? WHERE id = ?")
-            .bind(newStatus, result, nowIso(), run.id);
+            .bind(newStatus, result, nowIso(), run.id).run();
         } catch (err) {
-          console.error('Error processing run:', err);
+          console.error("Error processing run:", err);
           await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ? WHERE id = ?")
-            .bind(err.message.slice(0, 500), nowIso(), run.id);
+            .bind(err.message.slice(0, 500), nowIso(), run.id).run();
         }
       }
     }
-    
-    if (scheduleType === 'cleanup' || !scheduleType) {
+
+    if (cleanupOnly || !event.cron) {
       // Cleanup old completed/failed runs (older than 7 days)
       const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
       const deleted = await db.prepare("DELETE FROM runs WHERE status IN ('completed', 'failed', 'cancelled') AND completed_at < ?").bind(sevenDaysAgo).run();
-      console.log(`Cleaned up ${deleted ? deleted Changes || 0 : 0} old runs`);
+      console.log(`Cleaned up ${deleted?.meta?.changes ?? 0} old runs`);
     }
   },
+
 };

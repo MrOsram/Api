@@ -57,7 +57,6 @@ dead_letter_queue = "aroman-jobs-dlq"
 
 # Cron triggers for scheduled execution (fallback when queues unavailable)
 [triggers]
-crons = [
-  { name = "process-runs", schedule = "*/2 * * * *" },  # Every 2 minutes
-  { name = "cleanup-runs", schedule = "0 3 * * *" },     # Every day at 3 AM UTC
-]
+# Every 2 minutes: process queued runs (fallback when Queues are unavailable).
+# 03:00 UTC daily: clean up old terminal runs.
+crons = ["*/2 * * * *", "0 3 * * *"]
