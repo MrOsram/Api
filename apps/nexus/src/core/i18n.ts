@@ -459,7 +459,11 @@ const fa: Record<string, string> = {
 
   "Add provider": "افزودن ارائه‌دهنده",
  "API key": "کلید API",
- "API key (optional now)": "کلید API (اکنون اختیاری)",
+ "Where to enter your API key": "محل وارد کردن کلید API",
+ "Paste API key here": "کلید API را اینجا وارد کنید",
+ "Paste API key here (optional)": "کلید API را اینجا وارد کنید (اختیاری)",
+ "Paste your provider API key in the field below. You can also add it later from the provider card.": "کلید API ارائه‌دهنده را در کادر زیر وارد کنید. همچنین می‌توانید بعداً آن را از کارت ارائه‌دهنده اضافه کنید.",
+ "Paste your provider API key in this field, then choose Save key. Your key stays in this browser.": "کلید API ارائه‌دهنده را در این کادر وارد کنید و سپس «ذخیرهٔ کلید» را بزنید. کلید در همین مرورگر می‌ماند.",
 
   "Test connection": "تست اتصال",
  "Fetch models": "دریافت مدل‌ها",
