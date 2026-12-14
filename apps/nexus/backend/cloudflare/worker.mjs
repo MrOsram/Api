@@ -26,7 +26,12 @@ async function readLimitedText(response, maxBytes = MAX_PROVIDER_RESPONSE_BYTES)
 }
 const randomBytes = (length) => crypto.getRandomValues(new Uint8Array(length));
 const toHex = (bytes) => [...bytes].map((x) => x.toString(16).padStart(2, "0")).join("");
-const toB64 = (bytes) => btoa(String.fromCharCode(...bytes));
+const toB64 = (bytes) => {
+  // Chunked: spreading a multi-MB array into fromCharCode overflows the call stack (workspaces are up to 5 MB).
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+};
 const fromB64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 const sha256 = async (text) => toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(text))));
 const token = () => {

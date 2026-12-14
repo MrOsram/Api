@@ -20,6 +20,8 @@ const configuredMaxJobs = maxJobsSetting ? Number(maxJobsSetting) : 1000;
 const MAX_JOBS = Number.isFinite(configuredMaxJobs) && configuredMaxJobs >= 0 ? configuredMaxJobs : 1000;
 const WORKER_CONCURRENCY = Math.max(1, Number(process.env.WORKER_CONCURRENCY || 4));
 const ALLOW_LOCAL_PROVIDER_URLS = process.env.ALLOW_LOCAL_PROVIDER_URLS === 'true' && process.env.NODE_ENV !== 'production';
+const TRUST_PROXY = process.env.TRUST_PROXY === 'true';
+const JOB_RETENTION_MS = Math.max(0, Number(process.env.JOB_RETENTION_HOURS ?? 168) || 0) * 3_600_000;
 const MAX_MESSAGES_CHARS = 500_000;
 let activeWorkers = 0;
 const RETRY_MS = 5000;
@@ -35,7 +37,18 @@ await mkdir(DATA_DIR, { recursive: true, mode: 0o700 });
 const instanceLockPath = path.join(DATA_DIR, '.aroman-backend.lock');
 let instanceLock;
 try {
-  instanceLock = await open(instanceLockPath, 'wx', 0o600);
+  try { instanceLock = await open(instanceLockPath, 'wx', 0o600); }
+  catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    // Recover from a stale lock left by a crashed/killed process (SIGKILL, power loss).
+    let holder = 0;
+    try { holder = Number(JSON.parse(await readFile(instanceLockPath, 'utf8')).pid) || 0; } catch {}
+    let alive = true;
+    if (holder > 0) { try { process.kill(holder, 0); } catch (e) { alive = e.code === 'EPERM'; } } else alive = false;
+    if (alive && holder !== process.pid) throw error;
+    await unlink(instanceLockPath).catch(() => {});
+    instanceLock = await open(instanceLockPath, 'wx', 0o600);
+  }
   await instanceLock.writeFile(JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
 } catch (error) {
   if (error.code === 'EEXIST') throw new Error(`DATA_DIR is already locked by another backend process (or a stale lock). Verify no process is using this directory, then remove ${instanceLockPath} before restarting.`);
@@ -101,15 +114,20 @@ const safeEqual = (a, b) => {
   return x.length === y.length && timingSafeEqual(x, y);
 };
 const send = (res, status, payload, origin) => {
-  const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,DELETE,OPTIONS', vary: 'Origin' };
+  const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,PUT,DELETE,OPTIONS', vary: 'Origin' };
   if (origin && ALLOWED_ORIGINS.includes(origin)) headers['access-control-allow-origin'] = origin;
   res.writeHead(status, headers);
   res.end(status === 204 ? '' : JSON.stringify(payload));
 };
 async function body(req, maxBytes = MAX_BODY) {
-  let raw = ''; for await (const chunk of req) { raw += chunk; if (Buffer.byteLength(raw) > maxBytes) throw Object.assign(new Error('Request too large'), { status: 413 }); }
+  const chunks = []; let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > maxBytes) throw Object.assign(new Error('Request too large'), { status: 413 });
+    chunks.push(chunk);
+  }
   try {
-    const parsed = JSON.parse(raw || '{}');
+    const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Expected a JSON object.');
     return parsed;
   } catch { throw Object.assign(new Error('Invalid JSON object.'), { status: 400 }); }
@@ -133,12 +151,12 @@ const worker = async (job) => {
   if (protocol === 'anthropic-messages') {
     headers['x-api-key'] = apiKey;
     headers['anthropic-version'] ||= '2023-06-01';
-    const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\\n\\n');
+    const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
     payload = { model, max_tokens: maxOutput, messages: messages.filter(m => m.role !== 'system'), ...(system ? { system } : {}) };
   } else {
     headers.authorization = `Bearer ${apiKey}`;
     payload = protocol === 'openai-responses'
-      ? { model, input: messages.filter(m => m.role !== 'system'), ...(messages.some(m => m.role === 'system') ? { instructions: messages.filter(m => m.role === 'system').map(m => m.content).join('\\n\\n') } : {}), max_output_tokens: maxOutput }
+      ? { model, input: messages.filter(m => m.role !== 'system'), ...(messages.some(m => m.role === 'system') ? { instructions: messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n') } : {}), max_output_tokens: maxOutput }
       : { model, messages, max_tokens: maxOutput };
   }
   const target = await resolveProviderEndpoint(apiUrl, { allowLocal: ALLOW_LOCAL_PROVIDER_URLS });
@@ -174,6 +192,14 @@ async function runQueue() {
     execute(job).catch(err => console.error('Worker error:', err)).finally(() => { activeWorkers--; });
   }
 }
+const pruneJobs = () => {
+  if (!JOB_RETENTION_MS) return;
+  const cutoff = Date.now() - JOB_RETENTION_MS;
+  const kept = jobs.filter(j => ['queued', 'running'].includes(j.status) || Date.parse(j.completedAt || j.startedAt || j.createdAt) > cutoff);
+  if (kept.length !== jobs.length) { jobs = kept; persist().catch(e => console.error('Unable to persist job pruning:', e)); }
+};
+pruneJobs();
+setInterval(pruneJobs, 3_600_000).unref();
 setInterval(() => runQueue().catch(e => console.error('Queue error:', e)), 250).unref();
 
 const authAttempts = new Map();
@@ -193,7 +219,8 @@ const server = http.createServer(async (req, res) => {
   const requestUrl = new URL(req.url, 'http://backend');
   const authRoute = requestUrl.pathname === '/v1/auth/register' || requestUrl.pathname === '/v1/auth/login';
   if (authRoute && req.method === 'POST') {
-    const ip = req.socket.remoteAddress || 'unknown';
+    const forwarded = TRUST_PROXY ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : '';
+    const ip = forwarded || req.socket.remoteAddress || 'unknown';
     const now = Date.now();
     const attempts = (authAttempts.get(ip) || []).filter((at) => at > now - 60_000);
     if (attempts.length >= 20) return reply(429, { error: 'Too many sign-in attempts. Try again in a minute.' });
@@ -228,7 +255,7 @@ const server = http.createServer(async (req, res) => {
           return result ? reply(200, result) : reply(404, { error: 'Provider API key not found.' });
         }
         if (!keyPath && req.method === 'PUT') return reply(200, { provider: await accounts.putProvider(account, id, await body(req)) });
-        if (!keyPath && req.method === 'DELETE') return accounts.deleteProvider(account, id) ? reply(200, { ok: true }) : reply(404, { error: 'Provider not found.' });
+        if (!keyPath && req.method === 'DELETE') return (await accounts.deleteProvider(account, id)) ? reply(200, { ok: true }) : reply(404, { error: 'Provider not found.' });
       }
       if (requestUrl.pathname === '/v1/account/providers' && req.method === 'GET') return reply(200, { providers: accounts.listProviders(account) });
       return reply(404, { error: 'Not found.' });
@@ -237,7 +264,7 @@ const server = http.createServer(async (req, res) => {
   const serviceAccess = safeEqual(accountToken, TOKEN);
   const userAccount = accounts.authenticate(accountToken);
   if (!serviceAccess && !userAccount) return reply(401, { error: 'Unauthorized' });
-  if (req.url === '/mcp' && req.method === 'POST') return handleMcp(req, res, send, body);
+  if (requestUrl.pathname === '/mcp' && req.method === 'POST') return handleMcp(req, res, send, body);
   try {
     const url = new URL(req.url, 'http://backend');
     if (url.pathname === '/v1/jobs' && req.method === 'POST') {
@@ -279,6 +306,7 @@ async function shutdown() {
   shuttingDown = true;
   server.close();
   server.closeAllConnections?.();
+  await writing.catch(() => {});
   await instanceLock.close().catch(() => {});
   await unlink(instanceLockPath).catch(() => {});
   process.exit(0);
