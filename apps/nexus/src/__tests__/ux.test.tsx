@@ -58,6 +58,18 @@ describe("keyboard shortcuts", () => {
     await act(async () => root.unmount());
   });
 
+  it("Ctrl+E toggles the context panel repeatedly using current state", async () => {
+    const { root } = await mount();
+    const before = getState().settings.rightOpen;
+    await press("e", { ctrlKey: true });
+    await tick(30);
+    expect(getState().settings.rightOpen).toBe(!before);
+    await press("e", { ctrlKey: true });
+    await tick(30);
+    expect(getState().settings.rightOpen).toBe(before);
+    await act(async () => root.unmount());
+  });
+
   it("Ctrl+B toggles the sidebar and / opens the palette when not typing", async () => {
     const { el, root } = await mount();
     const before = getState().settings.leftOpen;

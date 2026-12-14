@@ -59,6 +59,10 @@ export interface CallOpts {
 export interface CallResult extends ChatResult { cost: number; modelKey: string; failedOver: boolean; cached: boolean }
 
 const cache = new Map<string, { ts: number; res: CallResult }>();
+/** Every response-affecting input belongs in the cache fingerprint. */
+export function responseCacheKey(modelKey: string, o: Pick<CallOpts, "system" | "messages" | "temperature" | "reasoning" | "maxOutput" | "json">): string {
+  return hashStr(modelKey + JSON.stringify([o.system, o.messages, o.temperature, o.reasoning, o.maxOutput, o.json]));
+}
 const spent = (pred: (r: { ts: number; providerId: string }) => boolean) => D().usageRecords().filter(pred).reduce((a, r) => a + r.cost, 0);
 
 async function callOnce(o: CallOpts, key: string): Promise<CallResult> {
@@ -70,7 +74,7 @@ async function callOnce(o: CallOpts, key: string): Promise<CallResult> {
   const est = estimateTokens((o.system ?? "") + o.messages.map((m) => m.content).join("")) + (o.messages.reduce((a, m) => a + (m.images?.length ?? 0), 0)) * 800;
   const bp = planBudget(est, Math.min(o.maxOutput ?? 1024, 4096), model.contextWindow, null);
   if (bp.status === "over" && model.contextWindow) throw new ApiError("bad_request", bp.message ?? "Context too large");
-  const ck = o.cacheable && !o.onDelta && D().settings().cacheResults ? hashStr(key + JSON.stringify([o.system, o.messages, o.temperature, o.reasoning, o.maxOutput])) : "";
+  const ck = o.cacheable && !o.onDelta && D().settings().cacheResults ? responseCacheKey(key, o) : "";
   if (ck) { const hit = cache.get(ck); if (hit && Date.now() - hit.ts < 15 * 60_000) return { ...hit.res, cost: 0, cached: true, usage: { ...hit.res.usage, input: 0, output: 0, cached: 0 } }; }
   const release = await acquire(conn.id, conn.maxConcurrency, o.signal).catch(() => { throw new ApiError("aborted", "Aborted"); });
   try {
