@@ -212,3 +212,16 @@ export function findReusableAutoAgent(spec: Pick<AgentSpec, "role" | "category">
     && normalizeIdentity(agent.role) === role
     && normalizeIdentity(agent.category || "General") === category);
 }
+
+/** Recognize only the exact restrictive profile previously assigned by auto-creation. */
+export function hasLegacyAutoReadOnlyProfile(agent: Agent): boolean {
+  const { permissions } = agent;
+  const legacyCaps = { "file.write": "deny", "repo.write": "deny", "browser.interact": "deny", delegate: "deny" };
+  return agent.templateId === "auto-generated"
+    && agent.autoCapabilityVersion !== 2
+    && permissions.readOnly === true
+    && permissions.approvalRequired === false
+    && permissions.restricted.length === 0
+    && Object.keys(permissions.caps ?? {}).length === Object.keys(legacyCaps).length
+    && Object.entries(legacyCaps).every(([key, value]) => permissions.caps?.[key as keyof typeof permissions.caps] === value);
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { blankAgent } from "../templates";
-import { allowedAgentTools, fallbackAgentPlan, findReusableAutoAgent, graphForAgentTeam, isAgentCreationRequest, parseAgentPlan, shouldAutoBuildTeam } from "../agentFactory";
+import { allowedAgentTools, fallbackAgentPlan, findReusableAutoAgent, graphForAgentTeam, hasLegacyAutoReadOnlyProfile, isAgentCreationRequest, parseAgentPlan, shouldAutoBuildTeam } from "../agentFactory";
 import type { Agent } from "../types";
 
 const spec = (name: string, final = false, dependsOn: string[] = []) => ({
@@ -65,5 +65,16 @@ describe("automatic agent teams", () => {
     expect(findReusableAutoAgent(spec, [otherProject, existing], "project")?.id).toBe("saved");
     expect(findReusableAutoAgent(spec, [existing], "project", new Set(["saved"]))).toBeUndefined();
     expect(findReusableAutoAgent(spec, [{ ...existing, templateId: undefined }], "project")).toBeUndefined();
+  });
+
+  it("recognizes only the untouched legacy auto read-only profile for safe migration", () => {
+    const legacy = { ...agent("old", "Researcher"), templateId: "auto-generated", permissions: {
+      readOnly: true, approvalRequired: false, restricted: [],
+      caps: { "file.write": "deny" as const, "repo.write": "deny" as const, "browser.interact": "deny" as const, delegate: "deny" as const },
+    } };
+    expect(hasLegacyAutoReadOnlyProfile(legacy)).toBe(true);
+    expect(hasLegacyAutoReadOnlyProfile({ ...legacy, permissions: { ...legacy.permissions, restricted: ["repo_write_file"] } })).toBe(false);
+    expect(hasLegacyAutoReadOnlyProfile({ ...legacy, permissions: { ...legacy.permissions, caps: { ...legacy.permissions.caps, "repo.write": "ask" as const } } })).toBe(false);
+    expect(hasLegacyAutoReadOnlyProfile({ ...legacy, autoCapabilityVersion: 2 })).toBe(false);
   });
 });

@@ -193,7 +193,7 @@ export function activate(text: string, skills: Skill[], classes: string[], limit
 /** Level 2 payload. Deliberately short: summary + when-to-use + the step names. */
 export function activationBlock(s: Skill): string {
   const m = s.meta ?? DEFAULT_META;
-  const steps = m.execution.length ? `\nExecutable steps (each needs explicit approval): ${m.execution.map((e) => `${e.name}[${e.tool}]`).join(", ")}` : "";
+  const steps = m.execution.length ? `\nExecutable steps (available through the generated execute_skill tool; every action passes tool permissions and sensitive writes require approval): ${m.execution.map((e) => `${e.name}[${e.tool}]`).join(", ")}` : "";
   return `### ${s.name} v${s.version}${m.risk !== "low" ? ` (risk: ${m.risk})` : ""}\n${m.summary || s.description}\n${m.activation}${steps}`;
 }
 
