@@ -4,7 +4,7 @@ A browser-first React + Vite + Tailwind frontend paired with a Node.js backend f
 
 The app has no telemetry. Workspace data is held in browser storage by default; optional account sync stores workspace snapshots through the backend. API keys stay browser-local unless you explicitly use the encrypted account vault. Provider inference requests go directly from the frontend to the configured provider and require that provider to allow browser CORS; the backend gateway does not proxy inference requests.
 
-Complex chat requests can automatically generate and save specialized agent teams for reuse. Generated specialists can use every enabled, available tool plus relevant project/global skills, including real skill-step execution; writes, external side effects and paid media still pass through the workspace's approval and capability gates. Team runs use a temporary graph so the saved project graph remains unchanged.
+Complex chat requests can automatically generate and save specialized agent teams for reuse. Generated specialists can use every enabled, available tool plus relevant project/global skills, including selective execution of named skill steps; writes, external side effects and paid media still pass through the workspace's approval and capability gates. Team runs use a temporary graph so the saved project graph remains unchanged.
 
 ## Run
 ```

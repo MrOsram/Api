@@ -323,6 +323,26 @@ describe("skill runner (level 4 really executes)", () => {
     expect(result).toContain("list (list_agents): done");
     expect(result).toContain("scan (scan_injection): done");
   });
+  it("runs only the explicitly selected skill steps", async () => {
+    const { runSkill } = await import("../skillRunner");
+    const res = await runSkill({ skill: skill() as never, agent: null, projectId: "p", stepNames: ["scan"] });
+    expect(res.steps.map((step) => step.status)).toEqual(["skipped", "done"]);
+    expect(res.steps[0].output).toBe("Not selected for this run.");
+    expect(res.steps[1].output).toMatch(/matched/);
+  });
+  it("accepts the selective step list through the generated runtime tool", async () => {
+    const executeTool = skillExecutionTools([skill() as never]).find((tool) => tool.name === "execute_skill_1")!;
+    const agent = { ...blankAgent(), id: "auto-4", projectId: "p", name: "Auto specialist", tools: ["list_agents", "scan_injection"], permissions: { readOnly: false, approvalRequired: false, restricted: [] } };
+    const result = await executeTool.run({ steps: '["scan"]', values: "{}" }, { ...ctx, agent });
+    expect(result).toContain("list (list_agents): skipped");
+    expect(result).toContain("Not selected for this run.");
+    expect(result).toContain("scan (scan_injection): done");
+  });
+  it("rejects unknown skill step names before executing any step", async () => {
+    const executeTool = skillExecutionTools([skill() as never]).find((tool) => tool.name === "execute_skill_1")!;
+    const agent = { ...blankAgent(), id: "auto-3", projectId: "p", name: "Auto specialist", tools: ["list_agents", "scan_injection"], permissions: { readOnly: false, approvalRequired: false, restricted: [] } };
+    await expect(executeTool.run({ steps: '["missing"]' }, { ...ctx, agent })).rejects.toThrow(/Unknown skill step/);
+  });
   it("charges skill steps against the generated agent's shared tool budget", async () => {
     const executeTool = skillExecutionTools([skill() as never], undefined, { remaining: 1, perTool: new Map() }).find((tool) => tool.name === "execute_skill_1")!;
     const agent = { ...blankAgent(), id: "auto-2", projectId: "p", name: "Auto specialist", tools: ["list_agents", "scan_injection"], permissions: { readOnly: false, approvalRequired: false, restricted: [] } };

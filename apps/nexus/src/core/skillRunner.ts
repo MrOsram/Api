@@ -38,6 +38,8 @@ export interface RunSkillOpts {
   projectId: string;
   /** Values the caller supplies for the step hints, keyed by step name. */
   values?: Record<string, Record<string, unknown>>;
+  /** Optional exact step names; omitted means all declared steps. */
+  stepNames?: string[];
   /** Stop before running anything: used by the UI to preview the plan. */
   dryRun?: boolean;
   signal?: AbortSignal;
@@ -55,6 +57,9 @@ export async function runSkill(o: RunSkillOpts): Promise<SkillRunResult> {
   const tools = allTools();
   const steps: StepResult[] = [];
   const references: string[] = [];
+  const selectedStepNames = o.stepNames ? new Set(o.stepNames) : undefined;
+  const unknownSteps = selectedStepNames && [...selectedStepNames].filter((name) => !meta.execution.some((step) => step.name === name));
+  if (unknownSteps?.length) throw new Error(`Unknown skill step${unknownSteps.length === 1 ? "" : "s"}: ${unknownSteps.join(", ")}`);
 
   // Level 3 happens lazily: any reference the step hints mention is loaded now.
   for (const ref of meta.references) {
@@ -68,12 +73,19 @@ export async function runSkill(o: RunSkillOpts): Promise<SkillRunResult> {
     return { skill: o.skill.name, steps: [], ok: false, references, };
   }
 
-  for (const [index, step] of meta.execution.entries()) {
-    if (index >= 12) {
-      const r: StepResult = { name: step.name, tool: step.tool, status: "skipped", error: "Skill execution is capped at 12 steps per run.", ms: 0 };
+  let processedSteps = 0;
+  for (const step of meta.execution) {
+    if (selectedStepNames && !selectedStepNames.has(step.name)) {
+      const r: StepResult = { name: step.name, tool: step.tool, status: "skipped", output: "Not selected for this run.", ms: 0 };
+      steps.push(r); o.onStep?.(r);
+      continue;
+    }
+    if (processedSteps >= 12) {
+      const r: StepResult = { name: step.name, tool: step.tool, status: "skipped", error: "Skill execution is capped at 12 selected steps per run.", ms: 0 };
       steps.push(r); o.onStep?.(r);
       break;
     }
+    processedSteps++;
     if (o.signal?.aborted) {
       const r: StepResult = { name: step.name, tool: step.tool, status: "skipped", error: "Run cancelled.", ms: 0 };
       steps.push(r); o.onStep?.(r);
