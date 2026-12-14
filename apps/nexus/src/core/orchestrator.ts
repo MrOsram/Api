@@ -67,6 +67,10 @@ export async function executeRun(input: Run, o: ExecOpts): Promise<Run> {
     if (p.phase === "main") {
       for (const e of incoming(t.agentId)) {
         const s = srcTask(e, t.id);
+        if (e.tolerateFailure && s && s.status !== "completed") {
+          inputs.push({ from: e.from, fromName: nameOf(e.from), taskId: s.id, summary: `Specialist task ${s.status}: ${s.error ?? "no result was produced"}`, result: s.error ? `Failure detail: ${s.error}` : undefined, mode: "summary" });
+          continue;
+        }
         if (!s?.result || s.status !== "completed" || !conditionMet(e, s.result)) continue;
         inputs.push({ from: e.from, fromName: nameOf(e.from), taskId: s.id, summary: s.result.summary, result: e.type === "artifact" ? undefined : s.result.result, artifacts: s.result.artifacts, decisions: s.result.decisions, mode: e.type === "artifact" ? "artifacts" : e.type === "review" ? "full" : "summary" });
         if (e.type === "delegation" || SUPERVISE_TYPES.has(e.type)) if (s.result.nextActions.length) objective = `${run.objective}\n\nYour delegated sub-task(s): ${s.result.nextActions.join("; ")}`;
@@ -110,10 +114,12 @@ export async function executeRun(input: Run, o: ExecOpts): Promise<Run> {
     for (const t of Object.values(run.tasks)) {
       if (t.status !== "queued") continue;
       const ds = t.deps.map((d) => run.tasks[d]).filter(Boolean);
-      if (ds.some((d) => d.status === "failed" || d.status === "cancelled" || d.status === "skipped")) { set(t.id, { status: "skipped", error: "Upstream task did not complete", endedAt: Date.now() }); continue; }
-      if (!ds.every((d) => d.status === "completed")) continue;
       const inc = t.phase === "main" ? incoming(t.agentId) : [];
-      if (inc.length && !inc.some((e) => { const s = srcTask(e, t.id); return s?.status === "completed" && conditionMet(e, s.result); })) { set(t.id, { status: "skipped", error: "No active incoming branch", endedAt: Date.now() }); ev("info", `${nameOf(t.agentId)} skipped (condition not met)`, t); continue; }
+      const tolerateFailedInputs = inc.length > 0 && inc.every((e) => e.tolerateFailure === true);
+      if (!tolerateFailedInputs && ds.some((d) => d.status === "failed" || d.status === "cancelled" || d.status === "skipped")) { set(t.id, { status: "skipped", error: "Upstream task did not complete", endedAt: Date.now() }); continue; }
+      const dependencyReady = (d: TaskState) => d.status === "completed" || (tolerateFailedInputs && TERMINAL.has(d.status));
+      if (!ds.every(dependencyReady)) continue;
+      if (inc.length && !tolerateFailedInputs && !inc.some((e) => { const s = srcTask(e, t.id); return s?.status === "completed" && conditionMet(e, s.result); })) { set(t.id, { status: "skipped", error: "No active incoming branch", endedAt: Date.now() }); ev("info", `${nameOf(t.agentId)} skipped (condition not met)`, t); continue; }
       ready.push(t);
     }
     ready.sort((a, b) => (o.agents[b.agentId]?.limits.priority ?? 0) - (o.agents[a.agentId]?.limits.priority ?? 0));
