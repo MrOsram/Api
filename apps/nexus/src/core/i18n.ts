@@ -18,6 +18,9 @@ const fa: Record<string, string> = {
  Research: "پژوهش",
 
   Repository: "مخزن",
+  "No repository": "بدون مخزن",
+  "Choose the repository for this project": "مخزن این پروژه را انتخاب کنید",
+  "Manage repositories": "مدیریت مخزن‌ها",
  Media: "رسانه",
  "Skills & Tools": "مهارت‌ها و ابزارها",
  Usage: "مصرف",

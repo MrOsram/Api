@@ -18,11 +18,10 @@ const TEXT_EXT = /\.(txt|md|json|csv|tsx?|jsx?|py|rb|go|rs|java|kt|c|cc|cpp|h|cs
 export async function readFile(f: File): Promise<Attachment> {
   const base = { id: uid(), name: f.name, mime: f.type, size: f.size };
   if (f.type.startsWith("image/")) {
-    if (f.size > 8_000_000) throw new Error("Image larger than 8 MB");
     const dataUrl = await new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => rej(r.error); r.readAsDataURL(f); });
     return { ...base, kind: "image", dataUrl };
   }
-  if ((f.type.startsWith("text/") || TEXT_EXT.test(f.name) || f.type === "application/json") && f.size < 2_000_000) return { ...base, kind: "text", text: await f.text() };
+  if (f.type.startsWith("text/") || TEXT_EXT.test(f.name) || f.type === "application/json") return { ...base, kind: "text", text: await f.text() };
   return { ...base, kind: "other" };
 }
 

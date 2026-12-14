@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Conversation, Message } from "../core/types";
 import { patchSettings, toast, useStore } from "../state/store";
-import { createConversation, updateConversation } from "../state/actions";
+import { createConversation, updateConversation, updateProject } from "../state/actions";
 import { editAndResend, sendMessage } from "../state/chat";
 import { Markdown } from "../ui/Markdown";
 import { Composer } from "../ui/Composer";
-import { Badge, Btn, Dots, Icon, IconBtn, Spinner, Textarea, useLocale, useT, useTP } from "../ui/kit";
+import { Badge, Btn, Dots, Icon, IconBtn, Select, Spinner, Textarea, useLocale, useT, useTP } from "../ui/kit";
 import { digits, activeLangOf, seededName } from "../core/i18n";
 import { fmtNum, fmtUsd } from "../core/tokens";
 import { cn } from "../utils/cn";
@@ -171,7 +171,9 @@ export function ChatView() {
   const providers = useStore((s) => s.providers);
   const projectId = useStore((s) => s.settings.activeProjectId);
   const projects = useStore((s) => s.projects);
+  const repos = useStore((s) => s.repos);
   const project = projects[projectId];
+  const projectRepos = Object.values(repos).filter((repo) => repo.projectId === projectId || repo.id === project?.repoId);
   const conv = convId ? conversations[convId] : undefined;
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -239,6 +241,17 @@ export function ChatView() {
       <div className="flex items-center gap-2 border-b border-line px-4 py-2 sm:px-6">
         <input aria-label={t("Conversation title")} value={conv.title} onChange={(e) => updateConversation(conv.id, { title: e.target.value })} className="-mx-2 min-w-0 flex-1 truncate rounded-lg bg-transparent px-2 py-1 text-sm font-medium outline-none transition hover:bg-panel2/70 focus:bg-panel2" />
         {conv.summary && <Badge tone="info" className="shrink-0" >{t("summary active")}</Badge>}
+        <div className="flex min-w-0 items-center gap-1.5">
+          <Icon n="git" className="size-4 shrink-0 text-muted" />
+          <Select aria-label={t("Repository")} title={t("Choose the repository for this project")}
+            value={project?.repoId ?? ""}
+            onChange={(e) => updateProject(projectId, { repoId: e.target.value || undefined })}
+            className="h-8 max-w-[min(42vw,14rem)] truncate rounded-lg bg-panel2 px-2 text-xs">
+            <option value="">{t("No repository")}</option>
+            {projectRepos.map((repo) => <option key={repo.id} value={repo.id}>{repo.owner}/{repo.name}</option>)}
+          </Select>
+          <IconBtn n="folder" label={t("Manage repositories")} className="size-8 shrink-0" onClick={() => patchSettings({ view: "repo" })} />
+        </div>
       </div>
       <div className="relative min-h-0 flex-1">
       <div ref={scroller} className="h-full overflow-y-auto py-3" onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120; if (stick.current) setShowLatest(false); }}>
