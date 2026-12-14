@@ -64,7 +64,7 @@ Node: HTTP server → AccountStore و jobs.json رمز‌شده روی دیسک�
 - Chromium: هر ۱۶ view در 1440px و 390px باز شد؛ عرض سند در تمام viewها برابر viewport بود و `pageerror` ثبت نشد. سه صفحهٔ فارسی RTL موبایل نیز عرض 390px داشتند و سرریز افقی نداشتند.
 - محدودیت‌ها: Chromium sweep پیش از sync نهایی با ۱۰ commit جدید main اجرا شد و بعد از آن تکرار نشد. در همان sweep درخواست فونت خارجی fail شد و دو درخواست `/health` در حالت Vite-only 404 شدند؛ در هر دو مورد fallback اپ کار کرد. Docker، اجرای media binaries، API واقعی provider، D1/Queue زنده و deploy واقعی در این ممیزی اجرا نشدند. آزمون cross-device واقعی به backend زنده انجام نشد.
 - lint script/config در repository تعریف نشده است؛ lint مستقل اجرا نشد. Typecheck از build اجرا شد.
-- Build موفق شد، اما Rollup دو هشدار دربارهٔ annotationهای `@__PURE__` داخل فایل‌های Zod چاپ کرد؛ تست‌های React نیز هشدارهای قبلی `act()` داشتند. هیچ‌کدام موجب شکست build یا suite نشد.
+- Build موفق شد، اما Rollup دو هشدار دربارهٔ annotationهای `@__PURE__` داخل فایل‌های Zod چاپ کرد؛ تست‌های React نیز هشدارهای قبلی `act()` داشتند. هیچ‌کدام موجب شکست build یا suite نشدند.
 
 ## ۱۵ بُعد بررسی‌شده
 
@@ -99,3 +99,42 @@ Node: HTTP server → AccountStore و jobs.json رمز‌شده روی دیسک�
 ## ارزیابی نهایی
 
 پس از اصلاح، ذخیره‌سازی محتوای workspace/job رمز‌شده شده، حذف دادهٔ terminal به درخواست مالک ممکن است، مقصدهای Cloudflare محدود به hostnameهای تاییدشده‌اند، دانلود yt-dlp opt-in شده و اجرای چند Node process روی یک volume قفل می‌شود. برای Production همچنان retention خودکار نیاز به سیاست/مجوز دارد؛ جداسازی کلید Node از volume، egress proxy برای DNS خصمانه، storage توزیع‌شده، observability، backup/restore drill و اعتبارسنجی روی زیرساخت واقعی نیز باقی‌اند. هیچ نتیجه‌ای دربارهٔ دسترس‌پذیری واقعی Cloudflare یا سرویس‌های بیرونی از روی تست‌های محلی ادعا نمی‌شود.
+
+---
+
+## تکمیل ممیزی شاخهٔ جاری پس از به‌روزرسانی main
+
+**شاخهٔ جاری:** `arena/36b028e4-api`; ممیزی این بخش بر HEAD `f4fe623` و merge آن با main تا ۱۴ دسامبر ۲۰۲۶ انجام شد. این addendum نتایج قدیمی بالا را در جایی که نسخه/تعداد تست متفاوت است، به‌روزرسانی می‌کند.
+
+### یافتهٔ قطعی جدید: خطای typecheck مسدودکنندهٔ deploy (P1 برای CI)
+
+در run شمارهٔ `49299587941` روی `f4fe623`، workflow `Deploy Aroman to Cloudflare Worker` قبل از اجرای تست‌ها و deploy در مرحلهٔ `Typecheck frontend` شکست خورد. اجرای محلی همان فرمان CI (`npx tsc -p tsconfig.json --noEmit`) چهار خطای TS2741 در `apps/nexus/src/core/__tests__/tools.test.ts` نشان داد: چهار fixture که با `blankAgent()` ساخته شده بودند، `createdAt` لازم از نوع `Agent` را نداشتند. علت ریشه‌ای این بود که `blankAgent()` نوع template بدون فیلدهای شناسه/زمان ایجاد برمی‌گرداند، اما fixture آن را مستقیماً به Agent کامل گسترش می‌داد.
+
+**اصلاح کوچک:** در چهار fixture تست، `createdAt: 0` اضافه شد؛ منطق محصول یا دادهٔ کاربر عوض نشد. پس از اصلاح، همان `tsc --noEmit` محلی موفق شد. CI روی commit اصلاح‌شده هنوز اجرا نشده بود هنگام ثبت این گزارش؛ نتیجهٔ نهایی پس از merge باید در GitHub Actions تأیید شود. در نتیجه، خطای قبل از اصلاح واقعاً با شواهد بازتولید شده است؛ ادعای deploy موفق برای نسخهٔ تازه مطرح نمی‌شود.
+
+### بررسی Chat، responsive و گزارش «Jam Play»
+
+- مرور کد Chat/Composer/App/CSS و تست responsive انجام شد. تغییرات main در Composer برای موبایل، دکمهٔ ارسال/توقف را کنار کنترل‌ها قرار می‌دهد و انتخاب Mode/Reasoning را در عرض کم انعطاف‌پذیر می‌کند.
+- تست responsive پروژه `src/__tests__/phone.test.tsx` در suite محلی اجرا شد و موفق بود؛ این تست شبیه‌سازی DOM است، نه مشاهدهٔ Chromium واقعی.
+- اسکرین‌شات پیوست فقط صفحهٔ Chat خالی روی دامنهٔ `workers.dev`، وضعیت بدون repository و UI قابل‌مشاهده را اثبات می‌کند؛ از آن نمی‌توان علت یا سلامت API، deployment SHA یا حذف/باقی‌ماندن برنامهٔ دیگری را نتیجه گرفت.
+- جست‌وجوی case-insensitive در سورس قابل‌مشاهده برای `jam play` و `jamplay` هیچ match نداشت. نتیجه فقط دربارهٔ همین checkout است، نه cache مرورگر، artifact منتشرشده، حساب Cloudflare، deploymentهای قدیمی یا دامنه‌ای دیگر. حذف deployment، purge cache یا دست‌کاری production انجام نشد. برای ردیابی قطعی نسخهٔ «Jam Play» لازم است URL دقیق یا نام Worker/سرویس موردنظر مشخص باشد.
+- Chromium و Playwright در محیط این اجرا موجود نبودند؛ بنابراین مرور تصویری/تعامل زنده با Chromium در این مرحله انجام نشد. مرور قبلی ثبت‌شده در بالا مربوط به commit قدیمی‌تر بود و به‌عنوان نتیجهٔ این شاخه/نسخهٔ جدید شمرده نمی‌شود.
+
+### اعتبارسنجی تازهٔ محلی
+
+| بررسی | نتیجه |
+|---|---|
+| `npx tsc -p tsconfig.json --noEmit` (پس از اصلاح) | موفق |
+| `npm test -- --run` در `apps/nexus` | **۲۳ فایل، ۲۴۳ تست موفق**؛ suite شامل responsive test است. هشدارهای React `act()` و `overlapping act()` در stderr دیده شدند ولی exit code موفق بود. |
+| `npm run test:backend` | **۶ تست موفق، صفر ناموفق**. |
+| `npm run build` در ریشه | موفق؛ static site ساخته شد. Rollup دو warning دربارهٔ annotationهای PURE در dependency Zod چاپ کرد. |
+| `npm run i18n:check --prefix apps/nexus` | موفق؛ ۹۷۰ کلید مورد استفاده، دیکشنری ۱۲۰۴ کلید، پوشش فارسی کامل. |
+| `npm audit --prefix apps/nexus --audit-level=moderate` | موفق؛ صفر آسیب‌پذیری. |
+| `git diff --check` | موفق. |
+| جست‌وجوی `jam ?play|jamplay` در سورس | بدون match. |
+
+Build و تست‌ها محلی‌اند و provider واقعی، حساب/دیتابیس Cloudflare، secrets، D1/Queue زنده، deployment، axe/screen reader یا Chromium در این اجرای تازه بررسی نشدند. workflow اصلی چون فقط روی push به `main` یا دستی اجرا می‌شود، برای شاخهٔ feature با اجرای محلی جایگزین نمی‌شود.
+
+### وضعیت و اقدام ادغامی
+
+تغییر تازه محدود به چهار fixture تست و همین گزارش ممیزی است. پس از اصلاح، typecheck و تمام suiteهای محلی بالا موفق بودند. تغییرات باید از طریق PR شاخهٔ جاری merge شوند؛ سپس deployment workflow و نتیجهٔ typecheck در GitHub Actions بازبینی شود. هیچ تغییر production یا پاک‌سازی داده/استقرار انجام نشده است.
