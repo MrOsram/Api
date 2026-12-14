@@ -206,6 +206,14 @@ export interface Connection {
   tokenKind: "classic" | "fine-grained" | "oauth" | "unknown";
   access: ConnectionAccess;
   scopes: string[];
+  /**
+   * The credential mode the user chose. `fine` = fine-grained token with the
+   * preset permissions; `classic` = a classic PAT whose scopes could not be
+   * proven read-only at connect time (kept explicitly, never assumed).
+   */
+  mode?: "fine" | "classic";
+  /** Preset whose permissions the token was created with, when known. */
+  preset?: ConnectionAccess;
   rateLimit?: { limit: number; remaining: number; resetAt: number };
   /** Can the connected account see this repository? undefined = not known yet. */
   canRead?: boolean;

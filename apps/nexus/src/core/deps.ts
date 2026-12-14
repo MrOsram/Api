@@ -6,6 +6,8 @@ export interface EngineDeps {
   conns(): ProviderConn[];
   /** A credential by name; `projectId` scopes per-project connections (GitHub). */
   secret(name: string, projectId?: string): string | undefined;
+  /** What the project's GitHub connection may do. Drives the write gate in githubClient. */
+  connectionAccess(projectId: string): { access: "read" | "write"; account?: string };
   usageRecords(): UsageRecord[];
   recordUsage(r: UsageRecord): void;
   settings(): Settings;

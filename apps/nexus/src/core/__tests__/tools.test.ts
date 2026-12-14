@@ -19,7 +19,7 @@ const deps = (over: Partial<EngineDeps> = {}): EngineDeps => ({
   toolConfig: () => ({ enabled: true, requireApproval: false, maxCallsPerRun: 20 }),
   customTools: () => [], confirm: async () => true, skills: () => [], agents: () => [], project: () => undefined,
   repo: () => undefined, saveMemory: () => {}, logTool: () => {}, toolLogs: () => [], saveMedia: () => {},
-  updateAgent: () => {}, setMemory: () => {}, ...over,
+  updateAgent: () => {}, setMemory: () => {}, connectionAccess: () => ({ access: "read" }), ...over,
 });
 
 const byId = (id: string) => libraryToolDefs().find((t) => t.id === id)!;

@@ -7,6 +7,7 @@ import { setDeps } from "../core/deps";
 import { requestApproval } from "../core/permissions";
 import { tp, translate } from "../core/i18n";
 import { connId, findConnection, secretName } from "../core/connections";
+import { setAccessResolver } from "../core/githubClient";
 import { probeGithubToken } from "../core/githubAccount";
 import { getRepo } from "../core/github";
 
@@ -163,7 +164,15 @@ export const resolveSecret = (name: string, projectId?: string): string | undefi
   return state.secrets[name];
 };
 
-export interface ConnectResult { account: string; displayName?: string; tokenKind: Connection["tokenKind"]; access: ConnectionAccess; scopes: string[]; warn?: string }
+export interface ConnectResult { account: string; displayName?: string; tokenKind: Connection["tokenKind"]; access: ConnectionAccess; scopes: string[]; warn?: string; installed: string[] }
+
+export interface ConnectOptions {
+  /** The preset the user asked for. `write` can be narrowed by what the token proves. */
+  access: ConnectionAccess;
+  /** `fine` (preset URL) or `classic` (scope URL / manual paste). */
+  mode?: "fine" | "classic";
+  signal?: AbortSignal;
+}
 
 /**
  * Verify a pasted credential against the live API *before* storing it, then
@@ -171,16 +180,20 @@ export interface ConnectResult { account: string; displayName?: string; tokenKin
  * fails here with GitHub's own reason instead of failing much later inside a
  * tool call where the cause is harder to see.
  */
-export async function connectGithub(projectId: string, token: string, access: ConnectionAccess, signal?: AbortSignal): Promise<ConnectResult> {
-  const probe = await probeGithubToken(token, signal);
+export async function connectGithub(projectId: string, token: string, accessOrOpts: ConnectionAccess | ConnectOptions, signal?: AbortSignal): Promise<ConnectResult> {
+  const opts: ConnectOptions = typeof accessOrOpts === "string" ? { access: accessOrOpts } : accessOrOpts;
+  const sig = opts.signal ?? signal;
+  const probe = await probeGithubToken(token, sig);
   const id = connId("github", projectId);
   const prev = state.connections[id];
+  const access = opts.access;
+  const mode = opts.mode ?? (probe.kind === "classic" ? "classic" : "fine");
   let access_: ConnectionAccess = access;
   let warn: string | undefined;
   if (access === "write" && probe.kind === "classic" && !probe.writeByScopes) {
     // classic tokens report scopes honestly; a read-only classic token is saved as read-only rather than promised as writable
     access_ = "read";
-    warn = "This classic token has no write scope (needs “repo”), so it was saved as read-only.";
+    warn = "This classic token has no scope that allows writing (needs “repo”), so it was saved as read-only. Create a new token on the grant page, or paste one that includes “repo”.";
   }
   setSecret(secretName("github", projectId), token.trim());
   const now = Date.now();
@@ -188,15 +201,99 @@ export async function connectGithub(projectId: string, token: string, access: Co
     id, service: "github", projectId,
     account: probe.login, displayName: probe.name, avatar: probe.avatar,
     tokenKind: probe.kind, access: access_, scopes: probe.scopes, rateLimit: probe.rateLimit,
+    mode, preset: access,
     canRead: prev?.canRead, canWrite: prev?.canWrite,
     connectedAt: prev?.connectedAt ?? now, lastVerifiedAt: now,
   };
   update("connections", id, rec);
+  // a narrowed grant is a *removal*: the record says read, so the tools must go too
+  if (access_ === "read") uninstallGithubWriteTools(projectId);
+  const installed = installGithubTools(projectId, access_);
   // the common case is a project that already has a repository: prove access
   // immediately instead of making the user press “Check access”
   const repo = state.projects[projectId]?.repoId ? state.repos[state.projects[projectId].repoId!] : undefined;
   if (repo) void checkRepoAccess(projectId, repo.owner, repo.name).catch(() => { /* shown in Connections */ });
-  return { account: probe.login, displayName: probe.name, tokenKind: probe.kind, access: access_, scopes: probe.scopes, warn };
+  return { account: probe.login, displayName: probe.name, tokenKind: probe.kind, access: access_, scopes: probe.scopes, warn, installed };
+}
+
+/**
+ * Put the granted tools on the project's agents.
+ *
+ * A tool that is never installed cannot be called — the runtime only offers an
+ * agent the tools in `agent.tools`. Connecting is therefore what makes the write
+ * surface reachable, and disconnecting (or narrowing to read-only) removes it
+ * again, so the record and the capability cannot drift apart.
+ */
+export function installGithubTools(projectId: string, access: ConnectionAccess): string[] {
+  const write = [
+    "repo_create_branch", "repo_commit_file", "repo_write_file", "repo_delete_file", "repo_open_pr", "pr_merge", "pr_review",
+    "issue_create", "issue_comment", "issue_close", "action_dispatch", "release_create", "tag_create", "gist_create",
+  ];
+  const read = ["repo_read_file", "repo_list", "repo_search_code", "repo_commits", "repo_compare", "pr_list", "action_status", "repo_read_with_sha"];
+  const want = access === "write" ? [...read, ...write] : read;
+  const installed: string[] = [];
+  setState((st) => {
+    const agents = { ...st.agents };
+    for (const a of Object.values(agents)) {
+      if (a.projectId !== projectId) continue;
+      const allowed = want.filter((t) => !a.permissions.restricted.includes(t)); // a user restriction always wins
+      const tools = [...new Set([...a.tools, ...allowed])].sort();
+      if (tools.length !== a.tools.length) { agents[a.id] = { ...a, tools }; installed.push(a.id); }
+    }
+    return { agents };
+  });
+  return installed;
+}
+
+/**
+ * Agents that hold a GitHub write tool but whose own permissions would deny it.
+ * Installing a tool must never imply a grant: the agent's capability table is
+ * still the authority, so instead of quietly widening `repo.write` the UI names
+ * these agents and asks. That keeps one rule intact — capability only changes by
+ * an explicit user decision.
+ */
+export function githubWriteBlockers(projectId: string): { id: string; name: string; reason: "readOnly" | "denied" | "restricted" }[] {
+  const write = ["repo_create_branch", "repo_commit_file", "repo_write_file", "branch_delete", "repo_open_pr", "pr_merge", "pr_review", "issue_create", "issue_comment", "issue_close", "action_dispatch", "release_create", "tag_create", "gist_create"];
+  const out: { id: string; name: string; reason: "readOnly" | "denied" | "restricted" }[] = [];
+  for (const a of Object.values(state.agents)) {
+    if (a.projectId !== projectId || !a.tools.some((t) => write.includes(t))) continue;
+    if (a.permissions.restricted.some((t) => write.includes(t))) out.push({ id: a.id, name: a.name, reason: "restricted" });
+    else if (a.permissions.readOnly) out.push({ id: a.id, name: a.name, reason: "readOnly" });
+    else if (a.permissions.caps?.["repo.write"] === "deny") out.push({ id: a.id, name: a.name, reason: "denied" });
+  }
+  return out;
+}
+
+/**
+ * The one explicit click that makes an agent able to write — with approval.
+ * `repo.write` becomes `ask`, never `auto`: GitHub writes stay confirmable even
+ * after the user grants them, which is the property the rest of the app promises.
+ */
+export function allowGithubWrites(agentId: string): void {
+  const a = state.agents[agentId];
+  if (!a) return;
+  update("agents", agentId, {
+    ...a,
+    permissions: {
+      ...a.permissions,
+      readOnly: false,
+      caps: { ...a.permissions.caps, "repo.write": "ask" },
+      restricted: a.permissions.restricted.filter((t) => t !== "repo.write"),
+    },
+  });
+}
+
+/** Remove every GitHub write tool from a project's agents (used when narrowing to read-only). */
+export function uninstallGithubWriteTools(projectId: string): void {
+  const write = ["repo_create_branch", "branch_delete", "repo_commit_file", "repo_write_file", "repo_open_pr", "pr_merge", "pr_review", "issue_create", "issue_comment", "issue_close", "action_dispatch", "release_create", "tag_create", "gist_create"];
+  setState((st) => {
+    const agents = { ...st.agents };
+    for (const a of Object.values(agents)) if (a.projectId === projectId) {
+      const tools = a.tools.filter((t) => !write.includes(t));
+      if (tools.length !== a.tools.length) agents[a.id] = { ...a, tools };
+    }
+    return { agents };
+  });
 }
 
 /** Re-check a stored token: refreshes rate limit, scopes and the account name. */
@@ -242,6 +339,7 @@ export async function checkRepoAccess(projectId: string, owner: string, name: st
 }
 
 export async function disconnectGithub(projectId: string) {
+  uninstallGithubWriteTools(projectId);
   const hadScoped = !!state.secrets[secretName("github", projectId)];
   remove("connections", connId("github", projectId));
   setSecret(secretName("github", projectId), undefined);
@@ -322,6 +420,12 @@ export async function boot() {
 export function bindEngine() {
   setDeps({
     models: () => Object.values(state.models), conns: () => Object.values(state.providers), secret: (n, projectId) => resolveSecret(n, projectId),
+    connectionAccess: (projectId) => {
+      const c = state.connections[connId("github", projectId)];
+      // a project without its own connection inherits only the legacy key, which
+      // is read-only until the user connects an account and chooses otherwise
+      return c ? { access: c.access, account: c.account } : { access: "read" };
+    },
     usageRecords: () => Object.values(state.usage), settings: () => state.settings,
     recordUsage: (r) => {
       setState((s) => {
@@ -354,5 +458,10 @@ export function bindEngine() {
       localStorage.setItem(`nexus.scheduled.${job.id}`, JSON.stringify(job));
       localStorage.setItem("nexus.scheduled.count", String(at + 1));
     },
+  });
+  // one gate for every GitHub write: it reads the same connection record the UI shows
+  setAccessResolver((projectId) => {
+    const c = state.connections[connId("github", projectId)];
+    return c ? { access: c.access, account: c.account } : { access: "read" };
   });
 }

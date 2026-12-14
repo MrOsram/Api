@@ -213,28 +213,119 @@ export const LIBRARY_TOOLS: LibraryTool[] = [
     description: "Create a branch from an existing ref.",
     params: { from: "existing branch", name: "new branch name" },
     availability: "native", requiresKey: "github", note: "Writes to GitHub. Asks for approval first.",
-    needs: "GitHub token with push access",
+    needs: "GitHub connection with write access",
   }),
   T({
-    id: "repo_write_file", name: "repo_write_file", group: "code", readOnly: false, sensitive: true, caps: ["repo.write", "external_api"],
-    description: "Create or update one file on a branch with a commit message.",
-    params: { path: "file path", content: "new content", message: "commit message", branch: "branch" },
+    id: "branch_delete", name: "branch_delete", group: "code", readOnly: false, sensitive: true, caps: ["repo.write", "external_api"],
+    description: "Delete a branch, never the default one.",
+    params: { name: "branch name" },
+    availability: "native", requiresKey: "github", note: "Irreversible, so it asks first; the default branch is refused.",
+    needs: "GitHub connection with write access",
+  }),
+  T({
+    id: "repo_commit_file", name: "repo_commit_file", group: "code", readOnly: false, sensitive: true, caps: ["repo.write", "external_api"],
+    description: "Create, update or delete one file with a commit on a branch.",
+    params: { path: "file path", content: "new content", message: "commit message", branch: "branch", delete: "true to delete" },
     availability: "native", requiresKey: "github", note: "Commits through the GitHub API. Irreversible, so it asks first.",
-    needs: "GitHub token with push access",
+    needs: "GitHub connection with write access",
+  }),
+  T({
+    id: "repo_delete_file", name: "repo_delete_file", group: "code", readOnly: false, sensitive: true, caps: ["repo.write", "external_api"],
+    description: "Delete one file with a commit.",
+    params: { path: "file path", message: "commit message", branch: "branch" },
+    availability: "native", requiresKey: "github", note: "Deletes with a commit. Irreversible; asks first.",
+    needs: "GitHub connection with write access",
+  }),
+  T({
+    id: "repo_read_with_sha", name: "repo_read_with_sha", group: "code", readOnly: true, sensitive: false, caps: ["repo.read", "external_api"],
+    description: "Read a file together with its blob SHA so a later edit is exact.",
+    params: { path: "file path", ref: "branch or commit" },
+    availability: "native", requiresKey: "github", note: "Reads content and the blob SHA.",
+    needs: "GitHub connection",
   }),
   T({
     id: "repo_open_pr", name: "repo_open_pr", group: "code", readOnly: false, sensitive: true, caps: ["repo.write", "external_api"],
     description: "Open a pull request from a branch.",
     params: { title: "PR title", head: "source branch", base: "target branch", body: "description" },
     availability: "native", requiresKey: "github", note: "Publishes to GitHub under your account. Asks first.",
-    needs: "GitHub token with push access",
+    needs: "GitHub connection with write access",
+  }),
+  T({
+    id: "pr_list", name: "pr_list", group: "code", readOnly: true, sensitive: false, caps: ["repo.read", "external_api"],
+    description: "List pull requests with branch, author and merge state.",
+    params: { state: "open, closed or all", limit: "max results" },
+    availability: "native", requiresKey: "github", note: "Reads pull requests.",
+    needs: "GitHub connection",
+  }),
+  T({
+    id: "pr_merge", name: "pr_merge", group: "code", readOnly: false, sensitive: true, caps: ["repo.write", "external_api"],
+    description: "Merge a pull request (squash by default).",
+    params: { number: "PR number", method: "merge, squash or rebase", message: "commit message" },
+    availability: "native", requiresKey: "github", note: "Changes the default branch. Irreversible; asks first.",
+    needs: "GitHub connection with write access",
+  }),
+  T({
+    id: "pr_review", name: "pr_review", group: "code", readOnly: false, sensitive: true, caps: ["repo.write", "external_api"],
+    description: "Submit an approve, request-changes or comment review.",
+    params: { number: "PR number", event: "APPROVE, REQUEST_CHANGES or COMMENT", body: "review text" },
+    availability: "native", requiresKey: "github", note: "Speaks as you on the pull request. Asks first.",
+    needs: "GitHub connection with write access",
+  }),
+  T({
+    id: "issue_create", name: "issue_create", group: "code", readOnly: false, sensitive: true, caps: ["repo.write", "external_api"],
+    description: "Open an issue with labels and an assignee.",
+    params: { title: "title", body: "body", labels: "comma separated", assignee: "login" },
+    availability: "native", requiresKey: "github", note: "Opens an issue under your account. Asks first.",
+    needs: "GitHub connection with issues write",
+  }),
+  T({
+    id: "issue_comment", name: "issue_comment", group: "code", readOnly: false, sensitive: true, caps: ["repo.write", "external_api"],
+    description: "Comment on an issue or pull request.",
+    params: { number: "issue or PR number", body: "comment text" },
+    availability: "native", requiresKey: "github", note: "Writes as you. Asks first.",
+    needs: "GitHub connection with issues write",
+  }),
+  T({
+    id: "issue_close", name: "issue_close", group: "code", readOnly: false, sensitive: true, caps: ["repo.write", "external_api"],
+    description: "Close an issue with an optional comment.",
+    params: { number: "issue number", comment: "closing comment", reason: "completed or not_planned" },
+    availability: "native", requiresKey: "github", note: "Closes with a state reason. Asks first.",
+    needs: "GitHub connection with issues write",
+  }),
+  T({
+    id: "action_status", name: "action_status", group: "code", readOnly: true, sensitive: false, caps: ["repo.read", "external_api"],
+    description: "Recent workflow runs and the statuses of a commit.",
+    params: { limit: "max runs", ref: "commit or branch" },
+    availability: "native", requiresKey: "github", note: "Reads Actions and commit statuses.",
+    needs: "GitHub connection with Actions read",
+  }),
+  T({
+    id: "action_dispatch", name: "action_dispatch", group: "code", readOnly: false, sensitive: true, caps: ["repo.write", "external_api"],
+    description: "Trigger a workflow_dispatch run with JSON inputs.",
+    params: { workflow: "workflow file or id", ref: "branch", inputs: "JSON inputs" },
+    availability: "native", requiresKey: "github", note: "Starts a CI run. Asks first.",
+    needs: "GitHub connection with Actions write",
+  }),
+  T({
+    id: "release_create", name: "release_create", group: "code", readOnly: false, sensitive: true, caps: ["repo.write", "external_api"],
+    description: "Publish a release on a tag, creating the tag when missing.",
+    params: { tag: "tag name", name: "title", body: "notes", draft: "true/false", prerelease: "true/false" },
+    availability: "native", requiresKey: "github", note: "Publishes publicly. Asks first.",
+    needs: "GitHub connection with write access",
+  }),
+  T({
+    id: "tag_create", name: "tag_create", group: "code", readOnly: false, sensitive: true, caps: ["repo.write", "external_api"],
+    description: "Create an annotated tag on a commit or branch.",
+    params: { tag: "tag name", message: "tag message", ref: "branch or commit" },
+    availability: "native", requiresKey: "github", note: "Writes a tag. Asks first.",
+    needs: "GitHub connection with write access",
   }),
   T({
     id: "gist_create", name: "gist_create", group: "code", readOnly: false, sensitive: true, caps: ["external_api", "repo.write"],
     description: "Create a secret GitHub gist from one or more files.",
-    params: { filename: "file name", content: "file content", description: "what it is" },
-    availability: "native", requiresKey: "github", note: "Secret gists are unlisted, not private. Asks first.",
-    needs: "GitHub token with gist scope",
+    params: { files: "JSON object of {filename: content}", filename: "file name", content: "file content", description: "what it is" },
+    availability: "native", requiresKey: "github", note: "Secret gists are unlisted, not private. Asks first; needs the “Gists” account permission.",
+    needs: "GitHub connection with gists write",
   }),
   T({
     id: "editor_insert", name: "editor_insert", group: "code", readOnly: false, sensitive: false, caps: ["file.write"],
@@ -400,6 +491,36 @@ export const LIBRARY_TOOLS: LibraryTool[] = [
 ];
 
 export const libraryById = (id: string) => LIBRARY_TOOLS.find((t) => t.id === id);
+
+/**
+ * Implemented tools that are not catalogued row by row.
+ *
+ * The registry used to look up availability only in `LIBRARY_TOOLS`, so a real
+ * implementation missing from that list would have been labelled `unavailable`
+ * — the honest registry lying in the pessimistic direction. Any tool that has an
+ * implementation now resolves to "native, key required" here.
+ */
+export const IMPLEMENTED_ELSEWHERE: Record<string, { availability: ToolAvailability; note: string; requiresKey?: string }> = {
+  repo_create_branch: { availability: "native", note: "Creates a branch through the GitHub API. Asks for approval; refused on a read-only connection.", requiresKey: "github" },
+  branch_delete: { availability: "native", note: "Deletes a non-default branch. Irreversible, so it asks first.", requiresKey: "github" },
+  /** Legacy id from PR #12, kept as an alias so saved agent configs keep working. */
+  repo_write_file: { availability: "native", note: "Legacy name for repo_commit_file; calls are forwarded.", requiresKey: "github" },
+  repo_commit_file: { availability: "native", note: "Creates, updates or deletes a file with a commit. Irreversible, so it asks first.", requiresKey: "github" },
+  repo_delete_file: { availability: "native", note: "Deletes a file with a commit. Irreversible; asks first.", requiresKey: "github" },
+  repo_read_with_sha: { availability: "native", note: "Reads a file with its blob SHA so a follow-up commit can be exact.", requiresKey: "github" },
+  repo_open_pr: { availability: "native", note: "Opens a pull request under your account. Asks first.", requiresKey: "github" },
+  pr_list: { availability: "native", note: "Lists pull requests and their merge state.", requiresKey: "github" },
+  pr_merge: { availability: "native", note: "Merges a pull request into the default branch. Irreversible; asks first.", requiresKey: "github" },
+  pr_review: { availability: "native", note: "Submits an approve / request-changes review.", requiresKey: "github" },
+  issue_create: { availability: "native", note: "Opens an issue.", requiresKey: "github" },
+  issue_comment: { availability: "native", note: "Comments on an issue or pull request.", requiresKey: "github" },
+  issue_close: { availability: "native", note: "Closes an issue with an optional reason.", requiresKey: "github" },
+  action_status: { availability: "native", note: "Reads workflow runs and commit statuses.", requiresKey: "github" },
+  action_dispatch: { availability: "native", note: "Triggers a workflow_dispatch run. Asks first.", requiresKey: "github" },
+  release_create: { availability: "native", note: "Publishes a release and its tag. Asks first.", requiresKey: "github" },
+  tag_create: { availability: "native", note: "Creates an annotated tag. Asks first.", requiresKey: "github" },
+  gist_create: { availability: "native", note: "Creates a secret (unlisted) gist. Needs the account permission “Gists: read and write”.", requiresKey: "github" },
+};
 
 /** Honest count per group, used by the catalog view. */
 export function libraryCounts(): Record<ToolGroup, { total: number; native: number; provider: number; limited: number }> {
