@@ -357,7 +357,7 @@ export function ConnectionsView() {
 
   return (
     <Page title={t("Connections")} sub={t("Verified accounts agents can use — per project, stored in this browser")}>
-      <div className="mx-auto max-w-5xl space-y-4 p-4 sm:p-7">
+      <div className="mx-auto max-w-5xl space-y-4 page-gutter">
         <Hero connected={github} />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs text-muted"><Icon n="folder" className="size-3.5" />{t("Project")}: <span className="font-medium text-fg">{project?.name ?? ""}</span></div>

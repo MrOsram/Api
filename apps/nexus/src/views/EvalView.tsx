@@ -45,7 +45,7 @@ export function EvalView() {
 
   return (
     <Page title={t("Evaluation")} sub={t("Measured locally, from real calls — no telemetry")}>
-      <div className="mx-auto max-w-4xl space-y-4 p-4 sm:p-7">
+      <div className="mx-auto max-w-4xl space-y-4 page-gutter">
         <Card className="space-y-2">
           <div className="flex flex-wrap items-center gap-1.5"><span className="text-sm font-semibold">{t("Tool health")}</span><Badge>{metrics.length} {t("tools used")}</Badge><Btn s="sm" onClick={exportCsv}>{t("Copy as CSV")}</Btn></div>
           {metrics.length === 0 ? <Empty icon="chart" title={t("No calls recorded yet")} hint={t("Run an agent that uses a tool; its calls, durations and failures appear here.")} /> : (

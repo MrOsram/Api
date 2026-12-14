@@ -33,7 +33,7 @@ export function UsageView() {
   const maxD = Math.max(1, ...days.map((d) => d.t));
   return (
     <Page title={t("Usage")} sub={t("Actual figures come from provider usage reports; estimates are labelled")}>
-      <div className="mx-auto max-w-5xl space-y-4 p-4 sm:p-7">
+      <div className="mx-auto max-w-5xl space-y-4 page-gutter">
         {recs.length === 0 ? <Empty icon="chart" title={t("No usage recorded yet")} hint={t("Every model call is logged locally with input, output, cached tokens and cost.")} /> : (
           <>
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">

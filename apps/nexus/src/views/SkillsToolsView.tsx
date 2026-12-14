@@ -141,7 +141,7 @@ export function SkillsToolsView() {
   };
   return (
     <Page title={t("Skills & Tools")} sub={t("Extend agents with reusable instructions and governed tools")} actions={<Tabs value={tab} onChange={setTab} items={[{ id: "skills", label: t("Skills"), icon: "spark" }, { id: "tools", label: t("Tools"), icon: "tool" }, { id: "logs", label: t("Execution log"), icon: "code" }]} />}>
-      <div className="mx-auto max-w-4xl space-y-4 p-4 sm:p-7">
+      <div className="mx-auto max-w-4xl space-y-4 page-gutter">
         {tab === "skills" && (
           <>
             <Card className="flex items-start gap-2 text-xs text-muted"><span>🧩</span><p>{t("Skills add knowledge and executable steps. Import a SKILL.md file or a whole folder — references/ and scripts/ come with it — then assign it to an agent or a project.")}</p></Card>

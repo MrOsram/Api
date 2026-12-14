@@ -131,3 +131,17 @@ html[lang="fa"] .prose-msg pre,
 html[lang="fa"] .font-mono { unicode-bidi: isolate; }
 html[lang="fa"] .prose-msg table { font-size: 0.9em; }
 html[lang="fa"] h1, html[lang="fa"] h2, html[lang="fa"] h3 { letter-spacing: 0; }
+
+/* Consistent page rhythm across tools, settings and reports. Keep the same
+   edge inset at every breakpoint, with a restrained increase on wide screens. */
+.page-gutter { padding: 1rem; }
+@media (min-width: 640px) { .page-gutter { padding: clamp(1.5rem, 2.4vw, 2rem); } }
+@media (min-width: 1280px) { .page-gutter { padding: 2rem; } }
+
+/* Stable, predictable scroll regions: nested panels should not propagate
+   wheel/touch scroll into the workspace when they reach their boundaries. */
+main, aside { min-width: 0; min-height: 0; }
+.overflow-y-auto, .overflow-auto { overscroll-behavior: contain; }
+@media (prefers-reduced-motion: reduce) {
+  .shimmer, .dot { animation: none !important; }
+}

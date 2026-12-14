@@ -62,7 +62,7 @@ export function ResearchView() {
   const list = Object.values(reports).sort((a, b) => b.ts - a.ts);
   return (
     <Page title={t("Research")} sub={`${t("Search provider:")} ${search.provider === "tavily" ? "Tavily" : t("Wikipedia (limited)")}`} actions={<Tabs value={tab} onChange={setTab} items={[{ id: "research", label: t("Research"), icon: "search" }, { id: "browser", label: t("Browser"), icon: "globe" }, { id: "saved", label: `${t("Reports")} (${list.length})`, icon: "file" }]} />}>
-      <div className="mx-auto max-w-4xl space-y-4 p-4 sm:p-7">
+      <div className="mx-auto max-w-4xl space-y-4 page-gutter">
         {tab === "research" && (
           <>
             <div className="grid gap-2 sm:grid-cols-3">{MODES.map(([id, l, d]) => <button key={id} onClick={() => setMode(id)} className={"rounded-xl border p-3 text-start transition hover:bg-panel2 " + (mode === id ? "border-accent bg-accent/10" : "border-line")}><div className="text-sm font-medium">{l}</div><div className="text-xs text-muted">{d}</div></button>)}</div>
