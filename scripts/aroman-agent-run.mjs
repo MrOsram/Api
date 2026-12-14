@@ -38,7 +38,7 @@ const requestBody = {
   response_format: { type: "json_object" },
   messages: [
     { role: "system", content: system },
-    { role: "user", content: task },
+    { role: "user", content: `${task}\n\nOutput format: json. Return one valid json object with a single html string containing the complete document.` },
   ],
 };
 const callModel = (tokenField) => fetch("https://miarouter.online/v1/chat/completions", {
