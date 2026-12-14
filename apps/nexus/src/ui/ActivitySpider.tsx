@@ -143,6 +143,7 @@ export function ActivitySpider() {
   const mode = modeKey as Mode;
   const approvalWait = useStore((s) => Object.values(s.runs).some((run) => Object.values(run.tasks).some((task) => task.status === "waiting_approval")));
   const reducedBySetting = useStore((s) => s.settings.reducedMotion);
+  const activeView = useStore((s) => s.settings.view);
   const modeRef = useRef<Mode>(mode);
   const agentRef = useRef(preferredAgent || "");
   const reducedBySettingRef = useRef(reducedBySetting);
@@ -153,7 +154,7 @@ export function ActivitySpider() {
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || mode === "disabled") return;
+    if (!canvas || mode === "disabled" || mode === "idle" || activeView !== "graph" || (mode === "waiting" && !approvalWait)) return;
     // JSDOM and older embedded browsers can lack a 2D context; the UI remains usable.
     if (typeof CanvasRenderingContext2D === "undefined") return;
     const ctx = canvas.getContext("2d", { alpha: true });
@@ -249,11 +250,11 @@ export function ActivitySpider() {
     chooseTarget(performance.now());
     if (modeRef.current === "waiting" || reduceMotion) { frame(performance.now()); } else resume();
     return () => { cancelAnimationFrame(raf); clearTimeout(timer); wakeRef.current = () => {}; observer?.disconnect(); window.removeEventListener("resize", resize); document.removeEventListener("visibilitychange", onVisibility); document.removeEventListener("pointerdown", onPointerDown); motionPreference?.removeEventListener("change", onMotionPreference); };
-  }, [mode === "disabled"]);
+  }, [mode === "disabled" || mode === "idle" || activeView !== "graph" || (mode === "waiting" && !approvalWait)]);
 
   useEffect(() => { if (mode !== "waiting" && mode !== "disabled") wakeRef.current(); }, [mode]);
 
-  if (mode === "disabled") return null;
+  if (mode === "disabled" || mode === "idle" || activeView !== "graph" || (mode === "waiting" && !approvalWait)) return null;
   const aria = mode === "active" ? "Spider tracking active agent work" : mode === "thinking" ? "Spider tracking agent planning" : mode === "waiting" && approvalWait ? "Spider paused while an agent needs approval" : mode === "alert" ? "Spider alert: agent verification needs attention" : "Aroman activity spider";
   return <canvas ref={canvasRef} className="activity-spider" aria-label={t(aria)} role="img" />;
 }
