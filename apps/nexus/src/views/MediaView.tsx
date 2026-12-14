@@ -45,7 +45,7 @@ export function MediaView() {
             </Card>
             {err && <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300 break-words">{err}</div>}
             <div className="grid gap-3 sm:grid-cols-2">{out.map((u, i) => <div key={i} className="group relative overflow-hidden rounded-xl border border-line"><img src={u} alt={prompt} className="w-full" /><div className="absolute end-2 top-2 hidden gap-1 group-hover:flex"><Btn s="sm" icon="download" onClick={() => dl(u, `image-${i + 1}.png`)}>{t("Download")}</Btn><Btn s="sm" onClick={() => setRef(u)}>{t("Use as reference")}</Btn></div></div>)}</div>
-            <p className="text-xs text-muted">Aspect presets: {Object.entries(ASPECT).map(([a, s]) => `${a} = ${s}`).join(" · ")}. Generated images are saved to the Library automatically.</p>
+            <p className="text-xs text-muted">{t("Aspect presets:")} {Object.entries(ASPECT).map(([a, s]) => `${a} = ${s}`).join(" · ")}. {t("Generated images are saved to the Library automatically.")}</p>
           </>
         )}
         {tab === "video" && (

@@ -24,7 +24,7 @@ export function RoutingView() {
   const [tab, setTab] = useState<"policy" | "tester" | "rules">("policy");
   const [probe, setProbe] = useState("");
   const policy = POLICIES[settings.routingPolicy ?? "balanced"] ?? POLICIES.balanced;
-  const weights: Weights = { ...policy.weights, ...(settings.selectionWeights as Partial<Weights> | undefined), ...DEFAULT_WEIGHTS, ...(settings.selectionWeights as Partial<Weights> | undefined) };
+  const weights: Weights = { ...DEFAULT_WEIGHTS, ...policy.weights, ...(settings.selectionWeights as Partial<Weights> | undefined) };
   const tools = useMemo(() => { try { return allTools(); } catch { return []; } }, [customTools]); // eslint-disable-line react-hooks/exhaustive-deps
   const stats = useMemo(() => { try { return toolStats(); } catch { return {}; } }, []);
   const plan = useMemo(() => probe.trim() ? selectTools(probe, tools, { weights, stats, maxTools: 3 }) : null, [probe, tools, weights, stats]);

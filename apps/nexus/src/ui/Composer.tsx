@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Attachment, Conversation, Effort, ModeId } from "../core/types";
-import { getState, uid, useStore } from "../state/store";
+import { uid, useStore } from "../state/store";
 import { updateConversation } from "../state/actions";
 
 import { isBusy, sendMessage, stopGeneration } from "../state/chat";
 import { MODES } from "../core/modes";
-import { Badge, Icon, IconBtn, Select, useT } from "./kit";
+import { Badge, Btn, Icon, IconBtn, Modal, Select, useT } from "./kit";
 import { ModelPicker } from "./ModelPicker";
 import { cn } from "../utils/cn";
 
@@ -27,7 +27,7 @@ export async function readFile(f: File): Promise<Attachment> {
 
 export function Composer({ conv }: { conv: Conversation }) {
   const t = useT();
-  const [text, setText] = useState(""), [atts, setAtts] = useState<Attachment[]>([]), [drag, setDrag] = useState(false), [err, setErr] = useState("");
+  const [text, setText] = useState(""), [atts, setAtts] = useState<Attachment[]>([]), [drag, setDrag] = useState(false), [err, setErr] = useState(""), [clear, setClear] = useState(false);
   const ta = useRef<HTMLTextAreaElement>(null);
   const busy = useStore((s) => !!s.busy[conv.id]);
   const agents = useStore((s) => s.agents), models = useStore((s) => s.models);
@@ -60,7 +60,7 @@ export function Composer({ conv }: { conv: Conversation }) {
         >
           {(slashMenu.length > 0 || mentionMenu.length > 0) && (
             <div className="fade-up absolute bottom-full start-0 z-30 mb-2 w-72 max-w-full rounded-xl border border-line bg-panel p-1 shadow-2xl">
-              {slashMenu.map(([c, d]) => <button key={c} className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-sm hover:bg-panel2" onClick={() => { setText(c + " "); ta.current?.focus(); }}><code className="text-accent">{c}</code><span className="text-xs text-muted">{d}</span></button>)}
+              {slashMenu.map(([c, d]) => <button key={c} className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-sm hover:bg-panel2" onClick={() => { setText(c + " "); ta.current?.focus(); }}><code className="text-accent">{c}</code><span className="text-xs text-muted">{t(d)}</span></button>)}
               {mentionMenu.map((a) => <button key={a.id} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm hover:bg-panel2" onClick={() => { setText(text.replace(/@[\w\- ]*$/, "@" + a.name + " ")); ta.current?.focus(); }}><span>{a.avatar}</span>{a.name}<span className="ms-auto text-xs text-muted">{a.role}</span></button>)}
             </div>
           )}
@@ -105,8 +105,9 @@ export function Composer({ conv }: { conv: Conversation }) {
         </div>
         <div className="mt-1.5 flex items-center justify-between px-1 text-[11px] text-muted">
           <span>{err ? <span className="text-red-400">{err}</span> : t("Enter to send · Shift+Enter for newline · / commands · @ agents")}</span>
-          <IconBtn n="trash" label={t("Clear conversation")} className="size-6" onClick={() => { if (getState().conversations[conv.id].messages.length && confirm("Clear this conversation?")) updateConversation(conv.id, { messages: [], summary: undefined }); }} />
+          <IconBtn n="trash" label={t("Clear conversation")} className="size-6" onClick={() => setClear(true)} />
         </div>
+        {clear && <Modal open onClose={() => setClear(false)} title={t("Clear conversation")} footer={[<Btn key="cancel" v="ghost" onClick={() => setClear(false)}>{t("Cancel")}</Btn>, <Btn key="clear" v="danger" onClick={() => { updateConversation(conv.id, { messages: [], summary: undefined }); setClear(false); }}>{t("Clear conversation")}</Btn>]}><p>{t("Clear this conversation?")}</p></Modal>}
       </div>
     </div>
   );

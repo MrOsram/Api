@@ -3,7 +3,7 @@ import type { EdgeType, Graph, GraphEdge, Run } from "../core/types";
 import { toast, uid, useStore } from "../state/store";
 import { cancelRun, createAgent, duplicateAgent, graphOf, removeNodes, saveGraph, startRun } from "../state/actions";
 import { buildPlan, edgeColor, edgeLabel, reachable, topoLayers, validateGraph } from "../core/graph";
-import { Badge, Btn, Empty, Field, Icon, IconBtn, Input, Select, Tabs, Textarea, useT } from "../ui/kit";
+import { Badge, Btn, Empty, Field, Icon, IconBtn, Input, Select, Tabs, Textarea, useT, useTP } from "../ui/kit";
 import { RunTimeline } from "../ui/RightPanel";
 import { Markdown } from "../ui/Markdown";
 import { cn } from "../utils/cn";
@@ -14,6 +14,7 @@ const STATUS_RING: Record<string, string> = { completed: "#22c55e", failed: "#ef
 
 export function GraphView() {
   const t = useT();
+  const tp = useTP();
   const pid = useStore((s) => s.settings.activeProjectId);
   const storeGraph = useStore((s) => s.graphs[pid]);
   const agentsAll = useStore((s) => s.agents), runs = useStore((s) => s.runs), busy = useStore((s) => s.busy);
@@ -228,7 +229,7 @@ export function GraphView() {
   const palette = (
     <div className="flex h-full min-h-0 flex-col">
       <div className="space-y-2 border-b border-line p-3">
-        <div className="text-xs font-semibold uppercase tracking-wide text-muted">Agents not on canvas ({offGraph.length})</div>
+        <div className="text-xs font-semibold uppercase tracking-wide text-muted">{tp("Agents not on canvas ({count})", { count: offGraph.length })}</div>
         {offGraph.length > 0 && <Btn s="sm" className="w-full" icon="plus" onClick={() => addNodes(offGraph.map((a) => a.id))}>{t("Add all to canvas")}</Btn>}
       </div>
       <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
@@ -269,7 +270,7 @@ export function GraphView() {
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2 max-sm:gap-1.5 max-sm:px-2">
         <div className="lg:hidden"><Tabs value={pane} onChange={setPane} items={[{ id: "canvas", label: t("Canvas") }, { id: "agents", label: t("Agents") }, { id: "run", label: t("Run") }]} /></div>
-        <Select aria-label={t("New connection type")} value={edgeType} onChange={(e) => setEdgeType(e.target.value as EdgeType)} className="h-8 w-full text-xs sm:w-44">{TYPES.map((x) => <option key={x} value={x}>↳ {edgeLabel[x]}</option>)}</Select>
+        <Select aria-label={t("New connection type")} value={edgeType} onChange={(e) => setEdgeType(e.target.value as EdgeType)} className="h-8 w-full text-xs sm:w-44">{TYPES.map((x) => <option key={x} value={x}>↳ {t(edgeLabel[x])}</option>)}</Select>
         <span className="size-2.5 rounded-full" style={{ background: edgeColor[edgeType] }} />
         <IconBtn n="undo" label={t("Undo (Ctrl+Z)")} onClick={doUndo} disabled={!undo.current.length} /><IconBtn n="redo" label={t("Redo")} onClick={doRedo} disabled={!redo.current.length} />
         <IconBtn n="group" label={t("Group selected")} onClick={group} disabled={sel.size < 2} /><IconBtn n="copy" label={t("Duplicate selected")} onClick={duplicate} disabled={!sel.size} />
@@ -277,7 +278,7 @@ export function GraphView() {
         <Btn s="sm" v="ghost" onClick={autoLayout}>{t("Auto-layout")}</Btn><Btn s="sm" v="ghost" onClick={fit}>{t("Fit")}</Btn>
         <div className="ms-auto flex w-full flex-wrap items-center gap-2 sm:w-auto"><Input placeholder={t("Find node…")} value={q} onChange={(e) => setQ(e.target.value)} className="h-8 min-w-0 flex-1 basis-32 text-xs sm:w-36 sm:flex-none sm:basis-auto" aria-label={t("Find node")} />
           <Select value={role} onChange={(e) => setRole(e.target.value)} aria-label={t("Filter by role")} className="h-8 w-28 shrink-0 text-xs sm:w-32"><option value="">{t("All roles")}</option>{roles.map((r) => <option key={r}>{r}</option>)}</Select>
-          <Badge>{nodeIds.length} nodes · {graph.edges.length} links</Badge></div>
+          <Badge>{tp("{nodes} nodes · {links} links", { nodes: nodeIds.length, links: graph.edges.length })}</Badge></div>
       </div>
       <div className="flex min-h-0 flex-1">
         <aside className={cn("w-60 shrink-0 border-e border-line", pane === "agents" ? "block w-full lg:w-60" : "hidden lg:block")}>{palette}</aside>
@@ -301,7 +302,7 @@ export function GraphView() {
                     <g key={e.id} opacity={dim ? 0.15 : 1}>
                       <path d={edgePath(a, b)} fill="none" stroke={edgeColor[e.type]} strokeWidth={sel1 ? 3 : 1.7} strokeDasharray={e.type === "feedback" || e.type === "conditional" ? "6 4" : e.type === "parallel" ? "2 3" : undefined} markerEnd={`url(#ar-${e.type})`} />
                       <path d={edgePath(a, b)} fill="none" stroke="transparent" strokeWidth={14} className="pointer-events-auto cursor-pointer" onPointerDown={(ev) => { ev.stopPropagation(); setSelEdge(e.id); setSel(new Set()); }} />
-                      {view.k > 0.55 && <text x={mx} y={my - 5} fontSize={10} textAnchor="middle" fill={edgeColor[e.type]} className="select-none">{edgeLabel[e.type]}{e.condition ? `: ${e.condition}` : ""}</text>}
+                      {view.k > 0.55 && <text x={mx} y={my - 5} fontSize={10} textAnchor="middle" fill={edgeColor[e.type]} className="select-none">{t(edgeLabel[e.type])}{e.condition ? `: ${e.condition}` : ""}</text>}
                     </g>
                   );
                 })}

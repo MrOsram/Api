@@ -6,7 +6,7 @@ import { PRESETS, presetById } from "../core/providers/catalog";
 import { describeError, validateEndpoint } from "../core/providers/adapters";
 import { maskKey } from "../core/crypto";
 import { fmtNum, fmtUsd } from "../core/tokens";
-import { Badge, Btn, Card, Empty, Field, Icon, Input, Modal, Page, Select, Spinner, Textarea, Toggle, useT } from "../ui/kit";
+import { Badge, Btn, Card, Empty, Field, Icon, Input, Modal, Page, Select, Spinner, Textarea, Toggle, useT, useTP } from "../ui/kit";
 import { CapBadges } from "../ui/ModelPicker";
 import { cn } from "../utils/cn";
 
@@ -14,9 +14,10 @@ const CAPS: [keyof ModelCaps, string][] = [["streaming", "Streaming"], ["tools",
 
 function PolicyModal({ conn, onClose }: { conn: ProviderConn; onClose: () => void }) {
   const t = useT();
+  const tp = useTP();
   const [ok, setOk] = useState(false);
   return (
-    <Modal open onClose={onClose} title={`Data policy — ${conn.name}`} footer={<><Btn v="ghost" onClick={onClose}>{t("Not now")}</Btn><Btn v="primary" disabled={!ok} onClick={() => { updateProvider(conn.id, { policyAck: true }); onClose(); }}>{t("Acknowledge & enable")}</Btn></>}>
+    <Modal open onClose={onClose} title={tp("Data policy — {name}", { name: conn.name })} footer={<><Btn v="ghost" onClick={onClose}>{t("Not now")}</Btn><Btn v="primary" disabled={!ok} onClick={() => { updateProvider(conn.id, { policyAck: true }); onClose(); }}>{t("Acknowledge & enable")}</Btn></>}>
       <div className="space-y-3 text-sm">
         <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-amber-200"><span>⚠️</span><p>{conn.policyNotice}</p></div>
         <label className="flex items-start gap-2"><input type="checkbox" className="mt-1 accent-[var(--accent)]" checked={ok} onChange={(e) => setOk(e.target.checked)} /><span>{t("I understand that requests and responses sent to this provider are retained by it, and I will not send private or confidential data.")}</span></label>
@@ -27,10 +28,11 @@ function PolicyModal({ conn, onClose }: { conn: ProviderConn; onClose: () => voi
 
 function ModelEditor({ m, onClose }: { m: ModelInfo; onClose: () => void }) {
   const t = useT();
+  const tp = useTP();
   const [d, setD] = useState<ModelInfo>({ ...m, caps: { ...m.caps } });
   const num = (v: string) => (v === "" ? undefined : Number(v));
   return (
-    <Modal open onClose={onClose} wide title={`Model — ${m.id}`} footer={<><Btn v="ghost" onClick={onClose}>{t("Cancel")}</Btn><Btn v="primary" onClick={() => { updateModel(m.key, { ...d, source: m.source === "live" ? "live" : "custom" }); onClose(); }}>{t("Save")}</Btn></>}>
+    <Modal open onClose={onClose} wide title={tp("Model — {name}", { name: m.id })} footer={<><Btn v="ghost" onClick={onClose}>{t("Cancel")}</Btn><Btn v="primary" onClick={() => { updateModel(m.key, { ...d, source: m.source === "live" ? "live" : "custom" }); onClose(); }}>{t("Save")}</Btn></>}>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label={t("Display name")}><Input value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} /></Field>
         <Field label={t("Kind")}><Select value={d.kind} onChange={(e) => setD({ ...d, kind: e.target.value as ModelInfo["kind"] })}>{["chat", "image", "video", "stt", "tts", "embedding"].map((k) => <option key={k}>{k}</option>)}</Select></Field>
@@ -57,9 +59,10 @@ function ModelEditor({ m, onClose }: { m: ModelInfo; onClose: () => void }) {
 
 function ProviderCard({ p }: { p: ProviderConn }) {
   const t = useT();
+  const tp = useTP();
   const models = useStore((s) => s.models), secret = useStore((s) => s.secrets["provider:" + p.id]), usage = useStore((s) => s.usage);
   const [open, setOpen] = useState(false), [key, setKey] = useState(""), [busy, setBusy] = useState(""), [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
-  const [edit, setEdit] = useState<ModelInfo | null>(null), [policy, setPolicy] = useState(false), [q, setQ] = useState(""), [newId, setNewId] = useState(""), [tm, setTm] = useState("");
+  const [edit, setEdit] = useState<ModelInfo | null>(null), [policy, setPolicy] = useState(false), [q, setQ] = useState(""), [newId, setNewId] = useState(""), [tm, setTm] = useState(""), [del, setDel] = useState<ProviderConn | null>(null);
   const [hdr, setHdr] = useState(JSON.stringify(p.headers, null, 1));
   const list = useMemo(() => Object.values(models).filter((m) => m.providerId === p.id && (!q || m.id.toLowerCase().includes(q.toLowerCase()) || m.name.toLowerCase().includes(q.toLowerCase()))).sort((a, b) => a.kind.localeCompare(b.kind) || (b.tier ?? 0) - (a.tier ?? 0)), [models, p.id, q]);
   const all = useMemo(() => Object.values(models).filter((m) => m.providerId === p.id), [models, p.id]);
@@ -101,7 +104,7 @@ function ProviderCard({ p }: { p: ProviderConn }) {
         <Btn s="sm" icon="refresh" disabled={!!busy} onClick={() => run("fetch", () => testProvider(p.id))}>{t("Fetch models")}</Btn>
         <Select aria-label={t("Model to test")} value={tm || p.defaultModel || chatModels[0]?.key || ""} onChange={(e) => setTm(e.target.value)} className="h-7 w-44 text-xs">{chatModels.map((m) => <option key={m.key} value={m.key}>{m.id}</option>)}</Select>
         <Btn s="sm" icon="play" disabled={!!busy || needPolicy || !chatModels.length} onClick={() => run("model", async () => { const r = await testModel(tm || p.defaultModel || chatModels[0].key); return `Model replied “${r.text}” in ${r.ms} ms · ${r.tokens} tokens${r.reported ? ` · served by ${r.reported}` : ""}`; })}>{busy === "model" ? <Spinner /> : null}Test model (sends 1 tiny request)</Btn>
-        <Btn s="sm" v="danger" icon="trash" className="ms-auto" onClick={() => { if (confirm(`Remove ${p.name} and its models?`)) void removeProvider(p.id).then(() => toast("Provider removed", "ok")).catch((e) => toast((e as Error).message, "error")); }}>{t("Delete")}</Btn>
+        <Btn s="sm" v="danger" icon="trash" className="ms-auto" onClick={() => setDel(p)}>{t("Delete")}</Btn>
       </div>
       {msg && <div role="status" className={cn("rounded-lg border px-3 py-2 text-xs break-words", msg.ok ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300" : "border-red-500/30 bg-red-500/10 text-red-300")}>{msg.t}</div>}
       {open && (
@@ -121,8 +124,8 @@ function ProviderCard({ p }: { p: ProviderConn }) {
             <Field label={t("Max concurrent requests")}><Input type="number" min={1} value={p.maxConcurrency} onChange={(e) => set({ maxConcurrency: Math.max(1, Number(e.target.value)) })} /></Field>
             <Field label={t("Budget (USD, blocks when exceeded)")}><Input type="number" step="any" value={p.budgetUsd ?? ""} placeholder={t("No limit")} onChange={(e) => set({ budgetUsd: e.target.value ? Number(e.target.value) : undefined })} /></Field>
             <Field label={t("Max-tokens parameter")}><Select value={p.maxTokensParam} onChange={(e) => set({ maxTokensParam: e.target.value as ProviderConn["maxTokensParam"] })}><option value="max_tokens">max_tokens</option><option value="max_completion_tokens">max_completion_tokens</option></Select></Field>
-            <Field label={t("Default model")}><Select value={p.defaultModel ?? ""} onChange={(e) => set({ defaultModel: e.target.value || undefined })}><option value="">—</option>{chatModels.map((m) => <option key={m.key} value={m.key}>{m.id}</option>)}</Select></Field>
-            <Field label={t("Fallback model (used only if capable)")}><Select value={p.fallbackModel ?? ""} onChange={(e) => set({ fallbackModel: e.target.value || undefined })}><option value="">—</option>{Object.values(models).filter((m) => m.kind === "chat").map((m) => <option key={m.key} value={m.key}>{m.id}</option>)}</Select></Field>
+            <Field label={t("Default model")}><Select value={p.defaultModel ?? ""} onChange={(e) => set({ defaultModel: e.target.value || undefined })}><option value="">{t("—")}</option>{chatModels.map((m) => <option key={m.key} value={m.key}>{m.id}</option>)}</Select></Field>
+            <Field label={t("Fallback model (used only if capable)")}><Select value={p.fallbackModel ?? ""} onChange={(e) => set({ fallbackModel: e.target.value || undefined })}><option value="">{t("—")}</option>{Object.values(models).filter((m) => m.kind === "chat").map((m) => <option key={m.key} value={m.key}>{m.id}</option>)}</Select></Field>
           </div>
           <Field label={t("Custom headers (JSON)")}><Textarea dir="ltr" rows={3} value={hdr} onChange={(e) => { setHdr(e.target.value); try { const j = JSON.parse(e.target.value); if (j && typeof j === "object") set({ headers: j }); } catch { /* wait */ } }} className="font-mono text-xs" /></Field>
           <div className="flex flex-wrap gap-x-6 gap-y-3"><label className="flex min-w-0 items-center gap-2 text-sm"><Toggle on={p.streamUsage} label={t("stream usage")} onChange={(v) => set({ streamUsage: v })} />{t("Request usage in streams")}</label>
@@ -139,16 +142,17 @@ function ProviderCard({ p }: { p: ProviderConn }) {
             <div key={m.key} className="flex flex-wrap items-center gap-2 px-3 py-2 text-xs">
               <div className="min-w-0 flex-1"><div className="flex items-center gap-1.5"><span className="truncate text-[13px] font-medium">{m.name}</span><Badge>{m.kind}</Badge>{m.source !== "seed" && <Badge tone={m.source === "live" ? "ok" : "accent"}>{m.source}</Badge>}</div>
                 <div className="flex flex-wrap items-center gap-1 pt-0.5"><code className="text-muted" dir="ltr">{m.id}</code><CapBadges m={m} /></div></div>
-              <div className="text-end text-[11px] text-muted"><div>{m.contextWindow ? fmtNum(m.contextWindow) + " ctx" : "ctx ?"} · {m.maxOutput ? fmtNum(m.maxOutput) + " out" : "out ?"}</div><div>{m.priceIn !== undefined ? `$${m.priceIn} / $${m.priceOut ?? "?"} per 1M` : "price unknown"}</div></div>
+              <div className="text-end text-[11px] text-muted"><div>{m.contextWindow ? fmtNum(m.contextWindow) + " " + t("ctx") : t("ctx ?")} · {m.maxOutput ? fmtNum(m.maxOutput) + " " + t("out") : t("out ?")}</div><div>{m.priceIn !== undefined ? tp("{in} / {out} per 1M", { in: `$${m.priceIn}`, out: m.priceOut != null ? `$${m.priceOut}` : "?" }) : t("price unknown")}</div></div>
               <Btn s="sm" v="ghost" icon="edit" onClick={() => setEdit(m)}>{t("Edit")}</Btn>
               <button aria-label={t("Remove model")} className="text-muted hover:text-red-400" onClick={() => import("../state/store").then(({ remove }) => remove("models", m.key))}>✕</button>
             </div>
           ))}
         </div>
-        {list.length > 200 && <div className="text-xs text-muted">Showing 200 of {list.length}. Use the filter.</div>}
+        {list.length > 200 && <div className="text-xs text-muted">{tp("Showing 200 of {count}. Use the filter.", { count: list.length })}</div>}
       </div>
       {edit && <ModelEditor m={edit} onClose={() => setEdit(null)} />}
       {policy && <PolicyModal conn={p} onClose={() => setPolicy(false)} />}
+      {del && <Modal open onClose={() => setDel(null)} title={t("Remove provider")} footer={[<Btn key="cancel" v="ghost" onClick={() => setDel(null)}>{t("Cancel")}</Btn>, <Btn key="remove" v="danger" onClick={() => { void removeProvider(del.id).then(() => toast("Provider removed", "ok")).catch((e) => toast((e as Error).message, "error")); setDel(null); }}>{t("Remove")}</Btn>]}><p>{tp("Remove {name} and its models?", { name: del.name })}</p></Modal>}
     </Card>
   );
 }

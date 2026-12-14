@@ -6,7 +6,7 @@ import { createAgent, createFromTemplate, deleteAgent, duplicateAgent, updateAge
 import { TEMPLATES } from "../core/templates";
 import { allTools } from "../core/tools";
 import { effective, PERMISSION_PRESETS as PRESETS } from "../core/permissions";
-import { Badge, Btn, Empty, Field, Icon, IconBtn, Input, Modal, Page, Select, Tabs, Textarea, Toggle, useT } from "../ui/kit";
+import { Badge, Btn, Empty, Field,  Input, Modal, Page, Select, Tabs, Textarea, Toggle, useT, useTP } from "../ui/kit";
 import { ModelPicker } from "../ui/ModelPicker";
 import { newChatFor } from "../state/chat";
 import { cn } from "../utils/cn";
@@ -31,6 +31,8 @@ const COLORS = ["#8b5cf6", "#38bdf8", "#22c55e", "#f59e0b", "#f472b6", "#14b8a6"
 
 function Editor({ a }: { a: Agent }) {
   const t = useT();
+  const tp = useTP();
+  const [del, setDel] = useState<Agent | null>(null);
   const [tab, setTab] = useState<"id" | "ai" | "ins" | "tools" | "mem" | "lim" | "perm">("id");
   const skills = useStore((s) => s.skills);
   const tools = useMemo(() => allTools(), [useStore((s) => s.customTools)]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -42,9 +44,9 @@ function Editor({ a }: { a: Agent }) {
     <div className="space-y-4 p-4 sm:p-6">
       <div className="flex flex-wrap items-center gap-3">
         <span className="grid size-12 place-items-center rounded-2xl text-2xl" style={{ background: a.color + "30", border: `1px solid ${a.color}66` }}>{a.avatar}</span>
-        <div className="min-w-0 flex-1"><div className="truncate text-lg font-semibold">{a.name}</div><div className="truncate text-xs text-muted">{a.role || "No role set"} · {a.category}</div></div>
+        <div className="min-w-0 flex-1"><div className="truncate text-lg font-semibold">{a.name}</div><div className="truncate text-xs text-muted">{a.role || t("No role set")} · {a.category}</div></div>
         <Btn s="sm" icon="chat" onClick={() => newChatFor(a.id)}>{t("Chat")}</Btn><Btn s="sm" icon="group" onClick={() => duplicateAgent(a.id)}>{t("Duplicate")}</Btn>
-        <Btn s="sm" v="danger" icon="trash" onClick={() => confirm(`Delete ${a.name}?`) && deleteAgent(a.id)}>{t("Delete")}</Btn>
+        <Btn s="sm" v="danger" icon="trash" onClick={() => setDel(a)}>{t("Delete")}</Btn>
       </div>
       <Tabs value={tab} onChange={setTab} items={[{ id: "id", label: t("Identity") }, { id: "ai", label: t("Intelligence") }, { id: "ins", label: t("Instructions") }, { id: "tools", label: `${t("Tools")} & ${t("Skills")}` }, { id: "mem", label: `${t("Memory")} & Run` }, { id: "lim", label: t("Limits") }, { id: "perm", label: t("Permissions") }]} />
       {tab === "id" && (
@@ -123,12 +125,14 @@ function Editor({ a }: { a: Agent }) {
           <Field label={t("Restricted tools (never allowed for this agent)")}><div className="flex flex-wrap gap-1.5">{allTools().map((tl) => <button key={tl.id} onClick={() => set({ permissions: { ...a.permissions, restricted: a.permissions.restricted.includes(tl.id) ? a.permissions.restricted.filter((x) => x !== tl.id) : [...a.permissions.restricted, tl.id] } })} className={cn("rounded-lg border px-2 py-1 text-xs", a.permissions.restricted.includes(tl.id) ? "border-red-500/50 bg-red-500/10 text-red-300" : "border-line text-muted")}>{tl.name}</button>)}</div></Field>
         </div>
       )}
+      {del && <Modal open onClose={() => setDel(null)} title={t("Delete")} footer={[<Btn key="cancel" v="ghost" onClick={() => setDel(null)}>{t("Cancel")}</Btn>, <Btn key="delete" v="danger" onClick={() => { deleteAgent(del.id); setDel(null); }}>{t("Delete")}</Btn>]}><p>{tp("Delete {name}?", { name: del.name })}</p></Modal>}
     </div>
   );
 }
 
 export function AgentsView() {
   const t = useT();
+  const tp = useTP();
   const pid = useStore((s) => s.settings.activeProjectId), agents = useStore((s) => s.agents);
   const [sel, setSel] = useState<string>(""), [q, setQ] = useState(""), [cat, setCat] = useState(""), [tpl, setTpl] = useState(false);
   const list = useMemo(() => Object.values(agents).filter((a) => a.projectId === pid), [agents, pid]);
@@ -164,9 +168,8 @@ export function AgentsView() {
           ))}
         </div>
         <div className="mt-4 flex justify-between text-xs text-muted"><span>{t("Templates are copied; edit everything afterwards.")}</span>
-          <Btn s="sm" icon="plus" onClick={() => { for (let i = 0; i < TEMPLATES.length; i++) createFromTemplate(pid, i); setTpl(false); patchSettings({ view: "graph" }); }}>Add all {TEMPLATES.length} & open graph</Btn></div>
+          <Btn s="sm" icon="plus" onClick={() => { for (let i = 0; i < TEMPLATES.length; i++) createFromTemplate(pid, i); setTpl(false); patchSettings({ view: "graph" }); }}>{tp("Add all {count} & open graph", { count: TEMPLATES.length })}</Btn></div>
       </Modal>
-      <span className="hidden"><Icon n="bot" /><IconBtn n="x" label="" /></span>
     </Page>
   );
 }

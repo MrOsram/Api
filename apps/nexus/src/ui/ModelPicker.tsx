@@ -14,7 +14,7 @@ export function CapBadges({ m }: { m: ModelInfo }) {
     <>
       {c.reasoning && <Badge tone="accent">{t("reasoning")}</Badge>}
       {c.imageInput && <Badge tone="info">{t("vision")}</Badge>}
-      {(c.audioIn || c.videoIn) && <Badge tone="info">{[c.audioIn && "audio", c.videoIn && "video"].filter(Boolean).join("+")} in</Badge>}
+      {(c.audioIn || c.videoIn) && <Badge tone="info">{[c.audioIn && "audio", c.videoIn && "video"].filter(Boolean).join("+")} {t("in")}</Badge>}
       {c.tools && <Badge>{t("tools")}</Badge>}
       {c.structured && <Badge>{t("json")}</Badge>}
     </>
@@ -58,7 +58,7 @@ export function ModelPicker({ value, auto, onChange, kind = "chat", allowAuto = 
     const est = Math.min(window.innerHeight * 0.6, 520);
     const upDir = up !== undefined ? up : (below < est && above > below);
     const avail = (upDir ? above : below) - marginTop - 8;
-    const maxHeight = Math.max(160, avail);
+    const maxHeight = Math.min(160, avail);
     const vert: CSSProperties = upDir
       ? { bottom: window.innerHeight - rect.top + marginTop, maxHeight }
       : { top: rect.bottom + marginTop, maxHeight };
