@@ -1,0 +1,44 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { PersonalAccountCard } from "../ui/PersonalAccountCard";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root | undefined;
+let host: HTMLDivElement | undefined;
+afterEach(async () => {
+  if (root) await act(async () => root!.unmount());
+  root = undefined;
+  host?.remove();
+  host = undefined;
+  vi.unstubAllGlobals();
+  localStorage.removeItem("aroman.backend.url");
+  sessionStorage.removeItem("aroman.account.token");
+});
+
+describe("Cloudflare same-origin setup", () => {
+  it("discovers the colocated Worker API and remembers its origin", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true, service: "aroman-cloudflare-backend" }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    localStorage.removeItem("aroman.backend.url");
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+
+    await act(async () => {
+      root!.render(createElement(PersonalAccountCard));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const backendInput = host.querySelector<HTMLInputElement>('input[dir="ltr"]');
+    expect(fetchMock).toHaveBeenCalledWith(`${window.location.origin}/health`, { headers: { accept: "application/json" } });
+    expect(backendInput?.value).toBe(window.location.origin);
+    expect(localStorage.getItem("aroman.backend.url")).toBe(window.location.origin);
+  });
+});

@@ -24,6 +24,24 @@ async function callApi<T>(base: string, token: string | undefined, route: string
 export function PersonalAccountCard() {
   const t = useT();
   const [base, setBase] = useState(() => { try { return localStorage.getItem(URL_KEY) || ""; } catch { return ""; } });
+  useEffect(() => {
+    // A combined Cloudflare Worker serves both this UI and /health. Discover it
+    // automatically so a freshly deployed site works without a second URL
+    // setup step, including when the Worker uses a custom domain. Static hosts
+    // (for example GitHub Pages) return something other than this health shape
+    // and keep the explicit backend URL field available.
+    if (base || typeof window === "undefined") return;
+    let active = true;
+    fetch(`${window.location.origin}/health`, { headers: { accept: "application/json" } })
+      .then(async (response) => response.ok ? response.json() as Promise<{ service?: string }> : null)
+      .then((health) => {
+        if (!active || health?.service !== "aroman-cloudflare-backend") return;
+        setBase(window.location.origin);
+        try { localStorage.setItem(URL_KEY, window.location.origin); } catch { /* best effort */ }
+      })
+      .catch(() => { /* no colocated backend; user can enter its URL */ });
+    return () => { active = false; };
+  }, [base]);
   const [token, setToken] = useState(() => { try { return sessionStorage.getItem(TOKEN_KEY) || ""; } catch { return ""; } });
   const [account, setAccount] = useState<Account | null>(null);
   const [email, setEmail] = useState("");
@@ -43,7 +61,7 @@ export function PersonalAccountCard() {
       setAccount(null); setToken("");
       try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* best effort */ }
     });
-  }, []); // restore the explicit account session once on mount
+  }, [base]); // restore after the backend URL is loaded or auto-discovered
 
   const rememberBase = (value: string) => {
     const normalized = value.trim().replace(/\/+$/, "");

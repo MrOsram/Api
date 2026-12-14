@@ -29,7 +29,7 @@ The token stays in GitHub Actions Secrets; never put it in a source file or the 
 
 Merge this workflow and configuration to `main` (or use **Actions → Deploy Aroman to Cloudflare Worker → Run workflow**). In GitHub, open **Actions** and watch **Deploy Aroman to Cloudflare Worker**. When it finishes successfully, it will update `https://aroman.altiora-ir.workers.dev` to serve both the frontend and API.
 
-Open the site and go to **Settings → Personal account & workspace**. Set **Backend URL** to exactly `https://aroman.altiora-ir.workers.dev`, create an account, then test saving and loading the workspace. The matching CORS origin is already set in the project configuration.
+Open the site and go to **Settings → Personal account & workspace**. When served from this combined Worker, the app detects the colocated `/health` endpoint and fills in its own origin as the backend URL automatically (including on a custom domain). If the frontend is hosted separately, set **Backend URL** to the Worker URL and add that frontend's exact origin to `CORS_ORIGINS` in `wrangler.toml`. Then create an account and test saving and loading the workspace. The Worker always allows its own same-origin requests; `CORS_ORIGINS` controls only additional cross-origin frontend origins.
 
 If the Action fails, open that run in GitHub **Actions** and read the first red step. The most common causes are a missing GitHub variable/secret, a wrong D1 ID, or a missing queue. No terminal is needed to correct those values; edit them in GitHub or Cloudflare dashboard and re-run the workflow.
 

@@ -39,19 +39,25 @@ async function readJson(request, maxBytes = 1024 * 1024) {
   } catch { throw new HttpError(400, "Invalid JSON object."); }
 }
 
+function isAllowedOrigin(request, env, origin) {
+  if (!origin) return true;
+  // The combined Worker must always accept its own origin, including a custom
+  // domain not known when the static CORS allowlist was authored.
+  if (origin === new URL(request.url).origin) return true;
+  const allowed = String(env.CORS_ORIGINS || "").split(",").map((x) => x.trim()).filter(Boolean);
+  return !allowed.length || allowed.includes(origin);
+}
+
 function responseHeaders(request, env) {
   const origin = request.headers.get("origin");
-  const allowed = String(env.CORS_ORIGINS || "").split(",").map((x) => x.trim()).filter(Boolean);
   const headers = { "access-control-allow-headers": "authorization,content-type", "access-control-allow-methods": "GET,POST,PUT,DELETE,OPTIONS", vary: "Origin" };
-  if (origin && (!allowed.length || allowed.includes(origin))) headers["access-control-allow-origin"] = origin;
+  if (origin && isAllowedOrigin(request, env, origin)) headers["access-control-allow-origin"] = origin;
   return headers;
 }
 
 function checkOrigin(request, env) {
   const origin = request.headers.get("origin");
-  if (!origin) return;
-  const allowed = String(env.CORS_ORIGINS || "").split(",").map((x) => x.trim()).filter(Boolean);
-  if (allowed.length && !allowed.includes(origin)) throw new HttpError(403, "This website is not allowed to use the backend.");
+  if (!isAllowedOrigin(request, env, origin)) throw new HttpError(403, "This website is not allowed to use the backend.");
 }
 function withHeaders(response, headers) {
   for (const [key, value] of Object.entries(headers)) response.headers.set(key, value);
@@ -329,6 +335,9 @@ export default {
         if (!env.JOBS_QUEUE && request.method === "POST") throw new HttpError(503, "Background queue is not configured.");
         return withHeaders(await jobsRoute(request, env, url, account, operator), headers);
       }
+      // Never let the SPA fallback turn a misspelled API request into index.html.
+      if (url.pathname === "/v1" || url.pathname.startsWith("/v1/")) return json({ error: "Not found." }, 404, headers);
+      if (url.pathname === "/health") return json({ error: "Not found." }, 404, headers);
       if (env.ASSETS && (request.method === "GET" || request.method === "HEAD")) return env.ASSETS.fetch(request);
       return json({ error: "Not found." }, 404, headers);
     } catch (error) {
