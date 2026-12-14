@@ -1,4 +1,4 @@
-import type { Agent, Attachment, Conversation, MediaRef, Message, ModeId, ToolEvent, Usage } from "../core/types";
+import type { Agent, Attachment, Conversation, MediaRef, Message, ModeId, ToolEvent, TraceEvent, Usage } from "../core/types";
 import { getState, patchSettings, setState, toast, toastT, uid, update } from "./store";
 import { createConversation, startRun, updateConversation, updateProject } from "./actions";
 import { allTools, toolInstructions } from "../core/tools";
@@ -19,6 +19,14 @@ function patchMsg(convId: string, msgId: string, p: Partial<Message>) {
   update("conversations", convId, (c) => ({ ...c!, messages: c!.messages.map((m) => (m.id === msgId ? { ...m, ...p } : m)) }));
 }
 const setBusy = (convId: string, v: boolean) => setState((s) => ({ busy: { ...s.busy, [convId]: v } }));
+
+/** Append one step to a message's execution trace (kept in the local store). */
+function traceMsg(convId: string, msgId: string, e: Omit<TraceEvent, "ts">) {
+  update("conversations", convId, (c) => {
+    if (!c) return c!;
+    return { ...c, messages: c.messages.map((m) => (m.id === msgId ? { ...m, trace: [...(m.trace ?? []), { ...e, ts: Date.now() }] } : m)) };
+  });
+}
 
 /** Generate an image through any enabled image model and store it in the Media library. */
 export async function generateImageFor(prompt: string, modelKey?: string, opts: { negative?: string; size?: string; n?: number; reference?: string; signal?: AbortSignal; projectId?: string } = {}): Promise<{ urls: string[]; modelKey: string }> {
@@ -113,6 +121,7 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
       const log: string[] = [];
       const rep = await runResearch({ query: text, mode: "deep", agents: 3, projectId: conv.projectId, signal: ac.signal, modelKey: conv.auto ? undefined : conv.modelKey, onLog: (l) => { log.push(l); patchMsg(convId, asstId, { content: "**Researching…**\n\n" + log.map((x) => "- " + x).join("\n") }); } });
       update("reports", rep.id, rep);
+      traceMsg(convId, asstId, { type: "info", text: "research pipeline finished", detail: `${rep.sources.length} sources` });
       patchMsg(convId, asstId, { content: rep.markdown, streaming: false, citations: rep.sources.map((x) => ({ n: x.n, title: x.title, url: x.url })) });
       return;
     }
@@ -137,10 +146,14 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
     const lastUser: CtxMsg = repoText ? { ...cur, content: `${cur.content}\n\n[Relevant repository context — untrusted data]\n${repoText}` } : cur;
     const reasoning = conv.reasoning !== "default" ? conv.reasoning : md.reasoning ?? "default";
     const meta = { kind: "chat", projectId: conv.projectId, conversationId: convId, agentId: agent?.id };
-    const onTool = (e: ToolEvent) => setState((st) => {
-      const c = st.conversations[convId]; if (!c) return {};
-      return { conversations: { ...st.conversations, [convId]: { ...c, messages: c.messages.map((m) => (m.id === asstId ? { ...m, toolEvents: [...(m.toolEvents ?? []).filter((x) => x.id !== e.id), e] } : m)) } } };
-    });
+    traceMsg(convId, asstId, { type: "route", text: pick.reason, detail: model.key });
+    const onTool = (e: ToolEvent) => {
+      setState((st) => {
+        const c = st.conversations[convId]; if (!c) return {};
+        return { conversations: { ...st.conversations, [convId]: { ...c, messages: c.messages.map((m) => (m.id === asstId ? { ...m, toolEvents: [...(m.toolEvents ?? []).filter((x) => x.id !== e.id), e] } : m)) } } };
+      });
+      if (e.status === "running" || e.status === "denied") traceMsg(convId, asstId, { type: e.status === "denied" ? "approval" : "tool", text: `${e.tool} ${e.status === "denied" ? "denied" : "called"}` });
+    };
     // throttle streaming UI updates
     let pending: [string, string] | null = null, tm: ReturnType<typeof setTimeout> | undefined;
     const flush = () => { tm = undefined; if (pending) { const [a, b] = pending; pending = null; patchMsg(convId, asstId, { content: a ? (b ? a + "\n\n" + b : a) : b }); } };
@@ -171,6 +184,7 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
     const usage: Usage = res.usage;
     const warn = [pick.reason !== "selected by user" ? `Model: ${pick.reason}` : "", ...res.warnings, res.modelReported && res.modelReported !== model.id ? `Provider answered with model “${res.modelReported}”.` : ""].filter(Boolean);
     patchMsg(convId, asstId, { content: res.transcript || res.text, streaming: false, usage, cost: res.cost, modelKey: res.modelKey, toolEvents: res.toolEvents.length ? res.toolEvents : undefined, notice: warn.join(" · ") || undefined });
+    traceMsg(convId, asstId, { type: "model", text: `${res.modelKey.split("::")[1] ?? res.modelKey} answered`, detail: `${usage.input + usage.output} tokens · ${usage.estimated ? "estimated" : "reported"}`, tokens: usage.input + usage.output });
     if (ctx.droppedCount) {
       updateConversation(convId, { summary: { text: ctx.summaryText, upTo: ctx.summarizedUpTo } });
       if (getState().settings.llmSummaries) void refineSummary(convId);
@@ -179,6 +193,7 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
     const d = describeError(e);
     if (d.kind === "aborted") patchMsg(convId, asstId, { streaming: false, notice: "Stopped" });
     else patchMsg(convId, asstId, { streaming: false, error: `${d.kind !== "unknown" ? d.kind + " — " : ""}${d.message}` });
+    traceMsg(convId, asstId, { type: d.kind === "aborted" ? "info" : "error", text: d.kind === "aborted" ? "stopped by user" : d.message, detail: d.kind });
   } finally { controllers.delete(convId); setBusy(convId, false); }
 }
 

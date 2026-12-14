@@ -79,6 +79,8 @@ export interface Message {
   id: string; role: "user" | "assistant" | "system"; content: string; ts: number;
   attachments?: Attachment[]; modelKey?: string; agentId?: string; usage?: Usage; cost?: number; toolEvents?: ToolEvent[];
   citations?: Citation[]; error?: string; streaming?: boolean; media?: MediaRef[]; mode?: string; runId?: string; notice?: string;
+  /** Persisted execution trace: routing, model, tool, error and info steps. */
+  trace?: TraceEvent[];
 }
 
 export type ModeId = "ask" | "think" | "plan" | "agent" | "research" | "code" | "creative" | "custom";
@@ -121,7 +123,11 @@ export interface TaskState {
   id: string; agentId: string; phase: "main" | "synth"; deps: string[]; status: TaskStatus; result?: AgentResult; error?: string;
   startedAt?: number; endedAt?: number; attempts: number; loop: number; feedback?: string; modelKey?: string;
 }
-export interface TraceEvent { ts: number; taskId?: string; agentId?: string; type: "status" | "tool" | "model" | "info" | "error" | "approval"; text: string }
+export interface TraceEvent {
+  ts: number; taskId?: string; agentId?: string;
+  type: "status" | "tool" | "model" | "route" | "info" | "error" | "approval";
+  text: string; detail?: string; tokens?: number;
+}
 export interface Run {
   id: string; projectId: string; title: string; objective: string; status: "running" | "completed" | "failed" | "cancelled" | "partial";
   tasks: Record<string, TaskState>; events: TraceEvent[]; startedAt: number; endedAt?: number; finalText?: string; conversationId?: string;

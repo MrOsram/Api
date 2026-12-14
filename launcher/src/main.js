@@ -3,56 +3,46 @@
 
 const STRINGS = {
   en: {
-    eyebrow: "TWO BUILDS · ONE REPO",
-    title: "Choose your workspace",
-    lede: "Both are complete, offline-capable multi-agent AI consoles. Keys, chats and graphs stay in your browser. Pick a model to open it — you can always come back here.",
-    open: "Open",
-    hint: "Tip: on a phone, add this page to your home screen — both workspaces are full-screen and touch-ready.",
+    eyebrow: "ONE WORKSPACE · NO BACKEND",
+    title: "Nexus",
+    lede: "A complete, offline-capable multi-agent AI console. Keys, chats, graphs and instruments stay in your browser.",
+    open: "Open Nexus",
+    hint: "Tip: on a phone, add this page to your home screen — Nexus is full-screen and touch-ready.",
     foot: "Bring your own API keys · nothing leaves your device",
     "nexus.sub": "Multi-agent AI workspace",
     "nexus.best": "Best for: writing, coding and research with a model picker on every chat.",
-    "astra.best": "Best for: orchestrating agents on a canvas while watching cost and tokens live.",
-    "cmp.1k": "If you want…",
-    "cmp.1v": "…to pick a model per conversation and never think about a canvas",
-    "cmp.2k": "If you want…",
-    "cmp.2v": "…to wire agents together and watch tokens and cost in real time",
-    "cmp.3k": "Both",
+    "cmp.1k": "Models",
+    "cmp.1v": "20+ providers, a picker on every chat, automatic routing when you want it",
+    "cmp.2k": "Instruments",
+    "cmp.2v": "Live tokens, cost, context pressure and provider health in one strip",
+    "cmp.3k": "Privacy",
     "cmp.3v": "Keys, chats and graphs stay in this browser. Nothing is uploaded.",
     "nexus.f1": "Model picker per chat, agent and run · 20+ providers",
     "nexus.f2": "Agent Studio, graph orchestrator with approval gates",
     "nexus.f3": "Token budgeting, research pipelines, media generation",
-    "nexus.f4": "AES-GCM key vault · English + Persian (RTL)",
-    "astra.sub": "Multi-agent control console",
-    "astra.f1": "Instrument strip: live tokens, cost and provider health",
-    "astra.f2": "Graph canvas, wire nodes, run logs and validation",
-    "astra.f3": "Vellum / ink-board themes, compact density",
-    "astra.f4": "English + Persian (RTL) · keyboard-first console",
+    "nexus.f4": "Instrument strip, execution traces, honest tool registry",
+    "nexus.f5": "AES-GCM key vault · English + Persian (RTL)",
   },
   fa: {
-    eyebrow: "دو نسخه · یک مخزن",
-    title: "فضای کارت را انتخاب کن",
-    lede: "هر دو، کنسول‌های کامل و آفلاین‌پذیرِ چندعاملهٔ هوش مصنوعی هستند. کلیدها، گفتگوها و گراف‌ها در مرورگر خودت می‌مانند. یکی را انتخاب کن تا باز شود — هر وقت بخواهی می‌توانی به این صفحه برگردی.",
-    open: "باز کن",
-    hint: "نکته: روی گوشی این صفحه را به صفحهٔ اصلی اضافه کن — هر دو فضا کاملاً تمام‌صفحه و لمسی هستند.",
+    eyebrow: "یک فضا · بدون بک‌اند",
+    title: "نکسوس",
+    lede: "یک کنسول کامل و آفلاین‌پذیرِ چندعاملهٔ هوش مصنوعی. کلیدها، گفتگوها، گراف‌ها و ابزارهای سنجش در مرورگر خودت می‌مانند.",
+    open: "باز کردن نکسوس",
+    hint: "نکته: روی گوشی این صفحه را به صفحهٔ اصلی اضافه کن — نکسوس کاملاً تمام‌صفحه و لمسی است.",
     foot: "کلید API خودت را بیاور · هیچ داده‌ای از دستگاهت خارج نمی‌شود",
     "nexus.sub": "فضای کار چندعاملهٔ هوش مصنوعی",
     "nexus.best": "مناسب برای: نوشتن، کدنویسی و پژوهش با انتخاب مدل در هر گفتگو.",
-    "astra.best": "مناسب برای: هماهنگ‌کردن عامل‌ها روی بوم، همراه با نمایش زندهٔ هزینه و توکن.",
-    "cmp.1k": "اگر می‌خواهی…",
-    "cmp.1v": "…برای هر گفتگو مدل انتخاب کنی و کاری با بوم نداشته باشی",
-    "cmp.2k": "اگر می‌خواهی…",
-    "cmp.2v": "…عامل‌ها را به هم وصل کنی و توکن و هزینه را زنده ببینی",
-    "cmp.3k": "هر دو",
+    "cmp.1k": "مدل‌ها",
+    "cmp.1v": "بیش از ۲۰ سرویس‌دهنده، انتخاب مدل در هر گفتگو و مسیریابی خودکار وقتی بخواهی",
+    "cmp.2k": "ابزارهای سنجش",
+    "cmp.2v": "توکن، هزینه، فشار بافت و سلامت سرویس‌دهنده‌ها به‌صورت زنده در یک نوار",
+    "cmp.3k": "حریم خصوصی",
     "cmp.3v": "کلیدها، گفتگوها و گراف‌ها در همین مرورگر می‌مانند. چیزی آپلود نمی‌شود.",
     "nexus.f1": "انتخاب مدل برای هر گفتگو، عامل و اجرا · بیش از ۲۰ سرویس‌دهنده",
     "nexus.f2": "استودیوی عامل‌ها و ارکستراتور گراف با دروازهٔ تأیید",
     "nexus.f3": "بودجهٔ توکن، خط لولهٔ پژوهش و تولید رسانه",
-    "nexus.f4": "گاوصندوق کلید AES-GCM · انگلیسی + فارسی (راست‌به‌چپ)",
-    "astra.sub": "کنسول کنترل چندعامله",
-    "astra.f1": "نوار ابزار: توکن، هزینه و سلامت سرویس‌دهنده به‌صورت زنده",
-    "astra.f2": "بوم گراف، سیم‌کشی گره‌ها، گزارش اجرا و اعتبارسنجی",
-    "astra.f3": "پوسته‌های کاغذی / تخته‌سیاه، چیدمان فشرده",
-    "astra.f4": "انگلیسی + فارسی (راست‌به‌چپ) · کنسول مبتنی بر صفحه‌کلید",
+    "nexus.f4": "نوار سنجش، رد اجرا و فهرست صادقانهٔ ابزارها",
+    "nexus.f5": "گاوصندوق کلید AES-GCM · انگلیسی + فارسی (راست‌به‌چپ)",
   },
 };
 
@@ -82,9 +72,8 @@ function apply(lang) {
     el.textContent = value;
   });
 
-  // CTA labels: "Open Nexus" / "Open Astra" keep their product name.
+  // The CTA keeps the product name; only the verb is translated.
   document.querySelectorAll('a.cta[href$="/nexus/"]').forEach((a) => setCta(a, dict.open, "Nexus"));
-  document.querySelectorAll('a.cta[href$="/astra/"]').forEach((a) => setCta(a, dict.open, "Astra"));
 
   const badge = document.querySelector("[data-lang-current]");
   if (badge) badge.textContent = lang === "fa" ? "فا" : "EN";
