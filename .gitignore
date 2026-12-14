@@ -1,4 +1,7 @@
 node_modules/
+.env
+apps/nexus/backend/.env
+apps/nexus/backend/data/
 dist/
 site/
 .DS_Store
