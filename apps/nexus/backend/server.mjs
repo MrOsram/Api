@@ -32,6 +32,8 @@ let writing = Promise.resolve();
 const RUNS_STORE = path.join(DATA_DIR, 'runs.json');
 let runs = [];
 let runsWriting = Promise.resolve();
+const RUN_QUEUE = [];
+let runWorkerActive = false;
 
 async function loadRuns() {
   try { runs = JSON.parse(await readFile(RUNS_STORE, 'utf8')); }
@@ -51,24 +53,181 @@ function persistRuns() {
   return runsWriting;
 }
 
+// Provider endpoints for server-side API calls
+const SERVER_PROVIDERS = {
+  miarouter: { apiUrl: 'https://miarouter.online/v1/chat/completions', protocol: 'openai-chat', modelStyle: 'dash' },
+  coarena: { apiUrl: 'https://coarena.ai/api/v1/chat/completions', protocol: 'openai-chat', modelStyle: 'dash' },
+  'coarena-anthropic': { apiUrl: 'https://coarena.ai/api/v1/messages', protocol: 'anthropic-messages', modelStyle: 'dash' },
+};
+
+// Simple agent execution on server
+async function serverCallModel(providerId, apiKey, model, messages, maxOutput = 2048) {
+  const preset = SERVER_PROVIDERS[providerId];
+  if (!preset) throw new Error(`Unknown provider: ${providerId}`);
+  
+  let endpoint;
+  try { endpoint = await resolveProviderEndpoint(preset.apiUrl, { allowLocal: ALLOW_LOCAL_PROVIDER_URLS }); }
+  catch (error) { throw new Error(error.message); }
+  
+  const headers = { 'content-type': 'application/json' };
+  headers.authorization = `Bearer ${apiKey}`;
+  
+  const payload = {
+    model,
+    messages,
+    max_tokens: maxOutput,
+  };
+  
+  const response = await requestProvider(endpoint, { headers, body: JSON.stringify(payload), timeoutMs: 120_000, maxBytes: 1_500_000 });
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(providerErrorMessage(response));
+  }
+  
+  const result = JSON.parse(response.text);
+  return {
+    text: result.choices?.[0]?.message?.content || '',
+    usage: {
+      input: result.usage?.prompt_tokens || 0,
+      output: result.usage?.completion_tokens || 0,
+    },
+  };
+}
+
+async function executeTask(task, agents, projectId, providerKeys) {
+  const agent = agents[task.agentId];
+  if (!agent) throw new Error(`Agent not found: ${task.agentId}`);
+  
+  // Get provider info from agent
+  const providerId = agent.providerId || 'miarouter';
+  const apiKey = providerKeys[providerId];
+  if (!apiKey) throw new Error(`No API key for provider: ${providerId}`);
+  
+  // Build system prompt for the agent
+  const systemPrompt = `You are ${agent.name}, a ${agent.role || 'helpful assistant'}.\n\n${agent.description || ''}\n\n${task.objective || ''}\n\n${task.instructions || ''}\n\n${task.constraints ? 'Constraints: ' + task.constraints : ''}\n\nOutput format: ${task.outputFormat || 'Provide a clear, concise response.'}`;
+  
+  // Call the model
+  const result = await serverCallModel(
+    providerId,
+    apiKey,
+    agent.model || 'gpt-4o',
+    [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: task.objective || task.description || 'Execute this task.' },
+    ],
+    4096
+  );
+  
+  return {
+    taskId: task.id,
+    agentId: task.agentId,
+    result: result.text,
+    summary: result.text.slice(0, 500),
+    decision: 'approved',
+    usage: result.usage,
+    completedAt: new Date().toISOString(),
+  };
+}
+
 async function executeRun(runningRun) {
-  // Server-side execution of an agent run
-  // This is a simplified version - full implementation would need the orchestrator
   runningRun.status = 'running';
   runningRun.startedAt = new Date().toISOString();
+  runningRun.events = runningRun.events || [];
+  runningRun.tasks = runningRun.tasks || {};
+  
   try {
     await persistRuns();
-    // For now, mark as completed with a placeholder
-    // In a full implementation, this would execute the orchestrator
-    runningRun.status = 'completed';
+    
+    // Get provider keys for this run from server config or environment
+    const providerKeys = {
+      miarouter: serverConfig.miarouterApiKey || process.env.MIAROUTER_API_KEY || '',
+      coarena: serverConfig.coarenaApiKey || process.env.COARENA_API_KEY || '',
+    };
+    
+    if (!providerKeys.miarouter && !providerKeys.coarena) {
+      throw new Error('No provider API keys configured on server. Use POST /v1/server/config to set miarouterApiKey or coarenaApiKey, or set environment variables.');
+    }
+    
+    const agent = runningRun.agents?.default || {
+      id: 'agent-1',
+      name: 'Server Agent',
+      role: 'autonomous agent',
+      description: 'Executes tasks on the server',
+      model: 'gpt-4o',
+      providerId: 'miarouter',
+      tools: [],
+    };
+    
+    const tasks = Object.values(runningRun.tasks).filter(t => t.status === 'queued');
+    const results = [];
+    
+    for (const task of tasks) {
+      runningRun.tasks[task.id] = { ...runningRun.tasks[task.id], status: 'running' };
+      runningRun.events.push({ ts: Date.now(), type: 'task_start', text: `Starting task: ${task.id}`, taskId: task.id });
+      await persistRuns();
+      
+      try {
+        const result = await executeTask(task, { [task.agentId]: agent }, runningRun.projectId, providerKeys);
+        runningRun.tasks[task.id] = { 
+          ...runningRun.tasks[task.id], 
+          status: 'completed', 
+          result: result 
+        };
+        runningRun.events.push({ ts: Date.now(), type: 'task_complete', text: `Task completed: ${task.id}`, taskId: task.id });
+        results.push(result);
+      } catch (err) {
+        runningRun.tasks[task.id] = { 
+          ...runningRun.tasks[task.id], 
+          status: 'failed', 
+          error: err.message 
+        };
+        runningRun.events.push({ ts: Date.now(), type: 'task_failed', text: `Task failed: ${task.id} - ${err.message}`, taskId: task.id });
+      }
+      
+      await persistRuns();
+    }
+    
+    // Generate final result
+    const finalText = results.map(r => r.summary).join('\n\n');
+    runningRun.status = tasks.length > 0 && results.length === tasks.length ? 'completed' : 'partial';
     runningRun.completedAt = new Date().toISOString();
-    runningRun.result = { ok: true, message: 'Server-side execution placeholder' };
+    runningRun.result = {
+      ok: results.length > 0,
+      summary: finalText,
+      taskResults: results,
+    };
+    
   } catch (err) {
     runningRun.status = 'failed';
-    runningRun.error = String(err.message || err).slice(0, 1000);
+    runningRun.error = err.message;
     runningRun.completedAt = new Date().toISOString();
+    runningRun.events.push({ ts: Date.now(), type: 'run_failed', text: err.message });
   }
+  
   try { await persistRuns(); } catch (err) { console.error('Unable to persist completed run:', err); }
+}
+
+// Background worker to process run queue
+async function processRunQueue() {
+  if (runWorkerActive) return;
+  runWorkerActive = true;
+  
+  try {
+    while (RUN_QUEUE.length > 0) {
+      const runId = RUN_QUEUE.shift();
+      const run = runs.find(r => r.id === runId);
+      if (run && run.status === 'queued') {
+        await executeRun(run);
+      }
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  } finally {
+    runWorkerActive = false;
+  }
+}
+
+function queueRun(runId) {
+  RUN_QUEUE.push(runId);
+  processRunQueue();
 }
 
 if (!TOKEN || TOKEN.length < 24) {
@@ -102,6 +261,7 @@ const accounts = await new AccountStore(DATA_DIR).init();
 try { jobs = JSON.parse(await readFile(STORE, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
 if (!Array.isArray(jobs)) throw new Error('Invalid job store: expected an array.');
 await loadRuns();
+await loadServerConfig();
 let migrateJobStore = false;
 for (const job of jobs) {
   if (job.status === 'running') { job.status = 'queued'; job.runAt = Date.now(); migrateJobStore = true; }
@@ -379,27 +539,56 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/v1/runs' && req.method === 'POST') {
       const input = await body(req);
       if (!userAccount) return reply(401, { error: 'Sign in to submit agent runs.' });
-      if (typeof input.projectId !== 'string' || typeof input.objective !== 'string' || !Array.isArray(input.tasks) || !Array.isArray(input.edges)) {
-        return reply(400, { error: 'Expected projectId, objective, tasks, and edges.' });
+      if (typeof input.projectId !== 'string' || typeof input.objective !== 'string') {
+        return reply(400, { error: 'Expected projectId and objective.' });
       }
+      
+      // Build tasks from the objective (simple single-task run for now)
+      // In a full implementation, this would accept a full graph
+      const tasks = [{
+        id: 'task-1',
+        agentId: 'agent-1',
+        objective: input.objective,
+        description: input.description || '',
+        instructions: input.instructions || '',
+        constraints: input.constraints || '',
+        outputFormat: input.outputFormat || 'Provide a clear, concise response.',
+        status: 'queued',
+        attempts: 0,
+      }];
+      
       const run = {
         id: randomUUID(),
         ownerId: userAccount.id,
         projectId: input.projectId,
         objective: input.objective,
-        tasks: input.tasks,
-        edges: input.edges,
+        description: input.description || '',
+        instructions: input.instructions || '',
+        constraints: input.constraints || '',
+        outputFormat: input.outputFormat || 'Provide a clear, concise response.',
+        tasks: { 'task-1': tasks[0] },
+        edges: [],
+        agents: { 'agent-1': input.agent || {
+          id: 'agent-1',
+          name: input.agentName || 'Server Agent',
+          role: input.agentRole || 'autonomous agent',
+          description: input.agentDescription || 'Executes tasks on the server',
+          model: input.agentModel || 'gpt-4o',
+          providerId: input.agentProviderId || 'miarouter',
+          tools: [],
+        }},
         status: 'queued',
         createdAt: new Date().toISOString(),
         startedAt: undefined,
         completedAt: undefined,
         result: undefined,
         error: undefined,
+        events: [],
       };
       runs.push(run);
       await persistRuns();
-      // Start execution asynchronously
-      setTimeout(() => executeRun(run), 0);
+      // Queue for server-side execution
+      queueRun(run.id);
       return reply(202, { id: run.id, status: run.status });
     }
     const runMatch = url.pathname.match(/^\\/v1\\/runs\\/([0-9a-f-]+)$/i);
@@ -430,6 +619,66 @@ const server = http.createServer(async (req, res) => {
     return reply( 404, { error: 'Not found.' });
   } catch (error) { return reply( error.status || 500, { error: error.status ? error.message : 'Internal server error.' }); }
 });
+
+// ---------- server configuration ----------
+const SERVER_CONFIG_FILE = path.join(DATA_DIR, 'server-config.json');
+let serverConfig = {};
+let serverConfigWriting = Promise.resolve();
+
+async function loadServerConfig() {
+  try { serverConfig = JSON.parse(await readFile(SERVER_CONFIG_FILE, 'utf8')); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+}
+
+function persistServerConfig() {
+  serverConfigWriting = serverConfigWriting.catch(() => {}).then(async () => {
+    const writeSecure = async (file, value) => {
+      const temp = `${file}.${process.pid}.tmp`;
+      await writeFile(temp, JSON.stringify(value), { mode: 0o600 });
+      await rename(temp, file);
+    };
+    await writeSecure(SERVER_CONFIG_FILE, serverConfig);
+  });
+  return serverConfigWriting;
+}
+
+// Server config endpoints
+const configMatch = requestUrl.pathname.match(/^\\/v1\\/server\\/config$/);
+if (configMatch) {
+  if (serviceAccess) {
+    if (req.method === 'POST') {
+      const input = await body(req);
+      if (typeof input !== 'object' || input === null) return reply(400, { error: 'Expected a JSON object.' });
+      serverConfig = { ...serverConfig, ...input };
+      await persistServerConfig();
+      return reply(200, { ok: true, config: serverConfig });
+    }
+    if (req.method === 'GET') return reply(200, { config: serverConfig });
+    if (req.method === 'DELETE') {
+      const input = await body(req);
+      if (input && typeof input === 'object') {
+        for (const key of Object.keys(input)) {
+          delete serverConfig[key];
+        }
+        await persistServerConfig();
+      }
+      return reply(200, { ok: true, config: serverConfig });
+    }
+  }
+  return reply(403, { error: 'Service access required.' });
+}
+
+// Health check with server status
+if (requestUrl.pathname === '/health' && req.method === 'GET') {
+  return reply(200, { 
+    ok: true, 
+    service: 'aroman-job-backend',
+    runsQueue: RUN_QUEUE.length,
+    activeRuns: runs.filter(r => r.status === 'running').length,
+    completedRuns: runs.filter(r => r.status === 'completed').length,
+  });
+}
+
 let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return;
