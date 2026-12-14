@@ -84,9 +84,10 @@ describe("app smoke + mocked end-to-end", () => {
     const rectSpy = vi.spyOn(anchor, "getBoundingClientRect").mockReturnValue(rect);
 
     await act(async () => { trigger!.click(); });
-    let dialog = el.querySelector<HTMLElement>('[role="dialog"][aria-label="Select model"]');
+    // The popover is portaled to <body>, so it is not a descendant of the app root.
+    let dialog = document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Select model"]');
     expect(dialog).toBeTruthy();
-    expect(dialog?.className).toContain("end-0"); // LTR aligns to the right edge near the viewport boundary.
+    expect(dialog?.dataset.align).toBe("end"); // LTR aligns to the right edge near the viewport boundary.
     expect(dialog?.querySelector('input[aria-label="Search models…"]')).toBeTruthy();
     expect(dialog?.querySelector('[role="group"][aria-label="OpenAI"]')).toBeTruthy();
     expect(dialog?.querySelector('[role="option"][aria-selected="true"]')).toBeTruthy();
@@ -94,11 +95,11 @@ describe("app smoke + mocked end-to-end", () => {
 
     document.documentElement.dir = "rtl";
     await act(async () => { trigger!.click(); });
-    dialog = el.querySelector<HTMLElement>('[role="dialog"][aria-label="Select model"]');
+    dialog = document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Select model"]');
     expect(dialog).toBeTruthy();
-    expect(dialog!.className).toContain("start-0"); // RTL start is physically right; the menu opens leftward and stays in view.
+    expect(dialog!.dataset.align).toBe("start"); // RTL start is physically right; the menu opens leftward and stays in view.
     await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
-    expect(el.querySelector('[role="dialog"][aria-label="Select model"]')).toBeNull();
+    expect(document.body.querySelector('[role="dialog"][aria-label="Select model"]')).toBeNull();
 
     rectSpy.mockRestore();
     document.documentElement.dir = "ltr";
