@@ -185,7 +185,7 @@ function Workspace() {
         <div className="fixed inset-0 z-40"><button type="button" aria-label={t("Close")} className="absolute inset-0 cursor-default bg-black/50 backdrop-blur-[2px]" onClick={() => setDrawer(null)} /><aside data-mobile-drawer tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("Context panel")} className="fade-up absolute inset-y-0 end-0 w-[88vw] max-w-sm border-s border-line shadow-2xl"><RightPanel /></aside></div>
       )}
       <CommandPalette open={palette} onClose={() => setPalette(false)} />
-      <ActivitySpider />
+      {st.view === "graph" && <ActivitySpider />}
       <ApprovalHost /><VaultGate /><Toast />
     </div>
   );
