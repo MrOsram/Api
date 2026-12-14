@@ -94,7 +94,7 @@ clicking it flushes the queue immediately.
 ## Test
 
 ```bash
-npm --prefix apps/nexus run test        # 236 tests across unit, implementation, mocked e2e, phone, UX and resilience suites
+npm --prefix apps/nexus run test        # 239 tests across unit, implementation, mocked e2e, phone, UX and resilience suites
 npm --prefix apps/nexus run i18n:check  # fails if any UI string lacks Persian copy
 ```
 

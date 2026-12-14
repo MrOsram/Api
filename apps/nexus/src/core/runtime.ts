@@ -265,9 +265,21 @@ export function skillExecutionTools(skills: Skill[], onEvent?: AgentRunOpts["onE
     });
     if (meta.execution.length) defs.push({
       id: `auto-skill-execute-${index + 1}`, name: `execute_skill_${index + 1}`, category: "agents", sensitive: meta.risk !== "low", readOnly: false,
-      description: `Execute the declared steps of active skill “${skill.name}” through the normal tool-permission and approval gates. Use relevant steps only. Provide values as a JSON string mapping step names to argument objects; omitted values are inferred from the step hints.`,
-      params: { values: "optional JSON string mapping each step name to its tool argument object" },
+      description: `Execute steps of active skill “${skill.name}” through the normal tool-permission and approval gates. Supply an optional JSON array of exact step names to run only relevant steps; otherwise all declared steps run. Provide values as a JSON object mapping step names to argument objects; omitted values are inferred from the step hints.`,
+      params: {
+        steps: "optional JSON array of exact step names; omit to run every declared step",
+        values: "optional JSON object mapping each step name to its tool argument object",
+      },
       async run(args, ctx) {
+        let stepNames: string[] | undefined;
+        if (typeof args.steps === "string" && args.steps.trim()) {
+          const parsed: unknown = JSON.parse(args.steps);
+          if (!Array.isArray(parsed) || parsed.some((name) => typeof name !== "string")) throw new ApiError("bad_request", "Skill steps must be a JSON array of step names.");
+          if (new Set(parsed).size !== parsed.length) throw new ApiError("bad_request", "Skill step names must not contain duplicates.");
+          const unknown = parsed.filter((name) => !meta.execution.some((step) => step.name === name));
+          if (unknown.length) throw new ApiError("bad_request", `Unknown skill step${unknown.length === 1 ? "" : "s"}: ${unknown.join(", ")}`);
+          stepNames = parsed;
+        }
         let values: Record<string, Record<string, unknown>> = {};
         if (typeof args.values === "string" && args.values.trim()) {
           const parsed: unknown = JSON.parse(args.values);
@@ -275,7 +287,7 @@ export function skillExecutionTools(skills: Skill[], onEvent?: AgentRunOpts["onE
           values = parsed as Record<string, Record<string, unknown>>;
         }
         const result = await runSkill({
-          skill, agent: ctx.agent, projectId: ctx.projectId, values, signal: ctx.signal, toolBudget,
+          skill, agent: ctx.agent, projectId: ctx.projectId, values, stepNames, signal: ctx.signal, toolBudget,
           toolContext: { askAgent: ctx.askAgent, makeImage: ctx.makeImage, makeVideo: ctx.makeVideo, transcribe: ctx.transcribe, speak: ctx.speak, attachments: ctx.attachments },
           onReference: (name) => onEvent?.("skill", `loaded ${skill.name} reference ${name}`),
           onStep: (step) => onEvent?.(step.status === "error" || step.status === "denied" ? "error" : "tool", `${skill.name} / ${step.name}: ${step.status}${step.error ? ` — ${step.error}` : ""}`),
