@@ -1,0 +1,31 @@
+services:
+  aroman-video-tools:
+    build:
+      context: ../..
+      dockerfile: apps/nexus/backend/Dockerfile.video
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${PORT:-8787}:8787"
+    environment:
+      AROMAN_BACKEND_TOKEN: ${AROMAN_BACKEND_TOKEN:?Set a long random AROMAN_BACKEND_TOKEN}
+      AROMAN_ALLOWED_ORIGINS: ${AROMAN_ALLOWED_ORIGINS:-}
+      DATA_DIR: /data
+      MEDIA_DIR: /data/media
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
+    volumes:
+      - aroman-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=1g
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-8g}
+          cpus: '${CPU_LIMIT:-4.0}'
+volumes:
+  aroman-data:
