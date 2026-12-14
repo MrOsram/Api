@@ -27,7 +27,7 @@ export function RoutingView() {
   const weights: Weights = { ...policy.weights, ...(settings.selectionWeights as Partial<Weights> | undefined), ...DEFAULT_WEIGHTS, ...(settings.selectionWeights as Partial<Weights> | undefined) };
   const tools = useMemo(() => { try { return allTools(); } catch { return []; } }, [customTools]); // eslint-disable-line react-hooks/exhaustive-deps
   const stats = useMemo(() => { try { return toolStats(); } catch { return {}; } }, []);
-  const plan = useMemo(() => probe.trim() ? selectTools(probe, tools, { weights, stats, maxTools: 4 }) : null, [probe, tools, weights, stats]);
+  const plan = useMemo(() => probe.trim() ? selectTools(probe, tools, { weights, stats, maxTools: 3 }) : null, [probe, tools, weights, stats]);
   const analysis = useMemo(() => probe.trim() ? classify(probe) : null, [probe]);
   const ctx: RuleContext | null = analysis ? {
     text: probe, classes: analysis.classes, modelKnowsIt: analysis.classes.includes("conversation") || analysis.classes.includes("knowledge"),
@@ -75,8 +75,8 @@ export function RoutingView() {
               <div className="flex flex-wrap items-end gap-3 pt-1">
                 <label className="flex items-center gap-2 text-xs">
                   <span className="text-muted">{t("Tool schemas per request")}</span>
-                  <input type="number" min={1} max={24} value={settings.maxToolsPerRequest ?? 4}
-                    onChange={(e) => patchSettings({ maxToolsPerRequest: Math.max(1, Math.min(24, Number(e.target.value) || 4)) })}
+                  <input type="number" min={1} max={24} value={settings.maxToolsPerRequest ?? 3}
+                    onChange={(e) => patchSettings({ maxToolsPerRequest: Math.max(1, Math.min(24, Number(e.target.value) || 3)) })}
                     className="h-7 w-16 rounded-md border border-line bg-panel2 px-2 text-xs" aria-label={t("Tool schemas per request")} />
                 </label>
                 <Btn s="sm" onClick={() => patchSettings({ selectionWeights: undefined, maxToolsPerRequest: undefined })}>{t("Reset to policy defaults")}</Btn>

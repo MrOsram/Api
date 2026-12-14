@@ -1,0 +1,8 @@
+{$SITE_DOMAIN:localhost} {
+  encode zstd gzip
+
+  @api path /v1/* /health /mcp
+  reverse_proxy @api backend:8787
+
+  reverse_proxy frontend:80
+}

@@ -10,6 +10,7 @@ services:
       DATA_DIR: /data
       AROMAN_BACKEND_TOKEN: ${AROMAN_BACKEND_TOKEN:?Set a random operator token in apps/nexus/backend/.env}
       AROMAN_ALLOWED_ORIGINS: ${AROMAN_ALLOWED_ORIGINS:-}
+      ALLOW_LOCAL_PROVIDER_URLS: ${ALLOW_LOCAL_PROVIDER_URLS:-false}
       MAX_JOBS: ${MAX_JOBS:-1000}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
     ports:

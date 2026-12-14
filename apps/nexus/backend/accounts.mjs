@@ -3,6 +3,7 @@ import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
+const ALLOW_LOCAL_PROVIDER_URLS = process.env.ALLOW_LOCAL_PROVIDER_URLS === 'true' && process.env.NODE_ENV !== 'production';
 const keyHash = (token) => createHash('sha256').update(token).digest('hex');
 const validId = (value) => typeof value === 'string' && /^[a-zA-Z0-9._-]{1,80}$/.test(value);
 
@@ -36,7 +37,7 @@ export class AccountStore {
   }
 
   persist() {
-    this.writing = this.writing.then(async () => {
+    this.writing = this.writing.catch(() => {}).then(async () => {
       const temp = `${this.file}.${process.pid}.tmp`;
       await writeFile(temp, JSON.stringify(this.accounts), { mode: 0o600 });
       await rename(temp, this.file);
@@ -115,8 +116,8 @@ export class AccountStore {
     if (baseUrl) {
       let url;
       try { url = new URL(baseUrl); } catch { throw Object.assign(new Error('Provider endpoint must be an absolute HTTPS URL.'), { status: 400 }); }
-      if (url.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(url.hostname)) throw Object.assign(new Error('Provider endpoint must use HTTPS.'), { status: 400 });
-      if (url.username || url.password) throw Object.assign(new Error('Do not put credentials in the provider URL.'), { status: 400 });
+      const localHttpAllowed = ALLOW_LOCAL_PROVIDER_URLS && ['localhost', '127.0.0.1'].includes(url.hostname) && url.protocol === 'http:';
+      if ((url.protocol !== 'https:' && !localHttpAllowed) || url.username || url.password) throw Object.assign(new Error('Provider endpoint must use HTTPS, without embedded credentials. HTTP localhost is disabled unless explicitly allowed for development.'), { status: 400 });
     }
     const protocol = data.protocol || 'openai-chat';
     if (!['openai-chat', 'openai-responses', 'anthropic-messages'].includes(protocol)) throw Object.assign(new Error('Unsupported provider protocol.'), { status: 400 });

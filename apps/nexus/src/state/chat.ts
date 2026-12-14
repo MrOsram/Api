@@ -1,5 +1,5 @@
 import type { Agent, Attachment, Conversation, MediaRef, Message, ModeId, ToolEvent, TraceEvent, Usage } from "../core/types";
-import { getState, patchSettings, setState, toast, toastT, uid, update } from "./store";
+import { getState, patchSettings, resolveSecret, setState, toast, toastT, uid, update } from "./store";
 import { createAgent, createConversation, startRun, startRunWithGraph, updateConversation, updateProject } from "./actions";
 import { allTools, toolInstructions } from "../core/tools";
 import { allowedAgentTools, fallbackAgentPlan, graphForAgentTeam, isAgentCreationRequest, parseAgentPlan, shouldAutoBuildTeam, type AgentPlan } from "../core/agentFactory";
@@ -7,7 +7,10 @@ import { converse, callModel, pickModel, runAgent, usableModels, resolveModel, t
 import { buildContext, clipText, dedupeBlocks, type CtxMsg } from "../core/context";
 import { emptyUsage, estimateTokens, planBudget } from "../core/tokens";
 import { modeDef } from "../core/modes";
-import { classify } from "../core/selection";
+import { selectTools, toCandidate } from "../core/selection";
+import { toolStats } from "../core/toolStats";
+import { activate, activationBlock } from "../core/skills";
+import { DEFAULT_POLICY, POLICIES } from "../core/rules";
 import { describeError } from "../core/providers/adapters";
 import { runResearch } from "../core/research";
 import { generateImages } from "../core/media";
@@ -295,23 +298,47 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
       if (r.verification) patchMsg(convId, asstId, { verification: r.verification });
       res = { text: r.result, transcript: r.result, usage: r.usage, cost: r.cost, toolEvents: [], warnings: r.warnings, modelKey: r.modelKey ?? model.key };
     } else {
-      // Chat may use every enabled tool. Nothing is hidden by mode, and repo tools
-      // simply report "no repository attached" if that is the truth.
-      const tools = md.tools ? allTools().filter((t) => (getState().toolConfigs[t.id]?.enabled ?? true)) : [];
+      // Select the smallest task-relevant tool set before constructing the prompt.
+      // Fewer schemas reduce input tokens and keep the model focused; explicit tool
+      // names are still honoured by selectTools, and quality policy can rank stronger
+      // candidates without exposing the entire library on every turn.
+      const availableTools = md.tools ? allTools().filter((t) => (getState().toolConfigs[t.id]?.enabled ?? true)) : [];
+      const currentSettings = getState().settings;
+      const policy = POLICIES[(currentSettings.routingPolicy as keyof typeof POLICIES) ?? DEFAULT_POLICY] ?? POLICIES[DEFAULT_POLICY];
+      const toolPlan = selectTools(lastUser.content, availableTools, {
+        mode,
+        weights: policy.weights,
+        maxTools: currentSettings.maxToolsPerRequest ?? 3,
+        hasAttachment: !!user.attachments?.length,
+        stats: toolStats(),
+        hasTool: (tool) => {
+          const key = toCandidate(tool).requiresKey;
+          if (key && !resolveSecret(key, conv.projectId)) return false;
+          if ((tool.category === "repo" || tool.id.startsWith("repo_")) && !project?.repoId) return false;
+          return true;
+        },
+      });
+      const tools = toolPlan.chosen.map((candidate) => candidate.tool);
+      if (availableTools.length !== tools.length) traceMsg(convId, asstId, { type: "route", text: `Tools: ${tools.length}/${availableTools.length}`, detail: toolPlan.rationale });
+      const projectSkillIds = new Set(project?.skillIds ?? []);
+      const skillPool = Object.values(getState().skills).filter((skill) => skill.scope === "global" || projectSkillIds.has(skill.id));
+      const skillPlan = activate(lastUser.content, skillPool, toolPlan.analysis.classes, 2, tools.map((tool) => tool.id));
+      if (skillPlan.active.length) traceMsg(convId, asstId, { type: "skill", text: `Skills: ${skillPlan.active.map((skill) => skill.name).join(", ")}` });
       const custom = mode === "custom" ? s.settings.customMode : null;
       const sys = [
         "You are a helpful, precise AI assistant inside a multi-agent workspace. Answer in the user's language.",
         project?.instructions ? `## Project instructions\n${project.instructions}` : "",
         project?.memory.length ? `## Project memory\n${project.memory.slice(-10).map((m) => "- " + m).join("\n")}` : "",
         `## Mode: ${custom?.name ?? md.label}\n${custom?.prompt || md.system}`,
+        skillPlan.active.length ? `## Relevant skills (guidance only)\n${skillPlan.active.map(activationBlock).join("\n\n")}` : "",
         tools.length ? toolInstructions(tools) : "",
       ].filter(Boolean).join("\n\n");
       res = await converse({
         modelKey: model.key, system: sys, messages: [...history, lastUser], tools, ctx: { projectId: conv.projectId, agent: null, signal: ac.signal, depth: 0, makeImage: async (p) => { const r = await generateImageFor(p, undefined, { projectId: conv.projectId, signal: ac.signal }); return `Image generated and saved to Media library (${r.urls.length}).`; } },
-        limits: { maxIterations: tools.length ? 6 : 1, maxToolCalls: 8, tokenBudget: 200_000 }, temperature: custom?.temperature ?? md.temperature, maxOutput: Math.min(md.maxOutput, model.maxOutput ?? Infinity), reasoning,
+        limits: { maxIterations: tools.length ? 5 : 1, maxToolCalls: 6, tokenBudget: Math.max(8_000, budget * 1.5) },  temperature: custom?.temperature ?? md.temperature, maxOutput: Math.min(md.maxOutput, model.maxOutput ?? Infinity), reasoning,
         signal: ac.signal, stream, onTool, meta, retries: 2,
         onStatus: () => {},
-        plan: classify(lastUser.content, { mode }),
+        plan: toolPlan.analysis,
       });
     }
     if (tm) clearTimeout(tm);

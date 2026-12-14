@@ -3,12 +3,12 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "Aroman — a local-first, browser-only multi-agent AI workspace.",
+  "description": "Aroman — a full-stack multi-agent AI workspace with a React frontend and Node.js backend.",
   "scripts": {
     "build": "node scripts/build-site.mjs",
     "test": "npm --prefix apps/nexus run test",
     "dev:nexus": "npm --prefix apps/nexus run dev",
     "start:backend": "node apps/nexus/backend/server.mjs",
-    "test:backend": "node --test apps/nexus/backend/server.test.mjs apps/nexus/backend/cloudflare/worker.test.mjs"
+    "test:backend": "node --test apps/nexus/backend/server.test.mjs apps/nexus/backend/cloudflare/worker.test.mjs apps/nexus/backend/provider-network.test.mjs"
   }
 }

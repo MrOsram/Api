@@ -64,10 +64,10 @@ export function Btn({ v = "soft", s = "md", icon, className, children, ...p }: B
     danger: "border border-red-500/25 bg-red-500/10 text-red-400 hover:-translate-y-px hover:bg-red-500/15",
     outline: "border border-line bg-transparent text-fg hover:-translate-y-px hover:border-accent/30 hover:bg-panel2 hover:shadow-sm",
   }[v];
-  return <button type="button" className={cn(base, sizes, vs, className)} {...p}>{icon && <Icon n={icon} className="size-3.5" />}{children}</button>;
+  return <button type="button" className={cn(base, sizes, "max-sm:min-h-9", vs, className)} {...p}>{icon && <Icon n={icon} className="size-3.5" />}{children}</button>;
 }
 export function IconBtn({ n, label, className, active, ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { n: string; label: string; active?: boolean }) {
-  return <button type="button" aria-label={label} title={label} className={cn("grid size-8 place-items-center rounded-lg text-muted transition hover:bg-panel2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:opacity-40 max-sm:size-9", active && "bg-panel2 text-fg", className)} {...p}><Icon n={n} /></button>;
+  return <button type="button" aria-label={label} title={label} className={cn("grid size-8 place-items-center rounded-lg text-muted transition hover:bg-panel2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:opacity-40 max-sm:size-10", active && "bg-panel2 text-fg", className)} {...p}><Icon n={n} /></button>;
 }
 
 const field = "w-full min-w-0 max-w-full rounded-xl border border-line bg-panel/70 px-3 text-sm text-fg shadow-sm shadow-black/[0.02] placeholder:text-muted/65 outline-none transition-all duration-150 hover:border-line/80 focus:border-accent focus:bg-panel focus:ring-4 focus:ring-accent/10";
@@ -96,8 +96,10 @@ export function Field({ label, hint, children, className }: { label: string; hin
 
 export function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
-    <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)} className={cn("relative h-5 w-9 shrink-0 rounded-full border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50", on ? "border-accent/40 bg-accent shadow-sm shadow-accent/30" : "border-line bg-panel2")}>
-      <span className={cn("absolute top-0.5 size-3.5 rounded-full bg-white shadow-md transition-all", on ? "start-[1.125rem]" : "start-0.5")} />
+    <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)} className="grid size-11 shrink-0 place-items-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50">
+      <span className={cn("relative block h-5 w-9 rounded-full border transition", on ? "border-accent/40 bg-accent shadow-sm shadow-accent/30" : "border-line bg-panel2")}>
+        <span className={cn("absolute top-0.5 size-3.5 rounded-full bg-white shadow-md transition-all", on ? "start-[1.125rem]" : "start-0.5")} />
+      </span>
     </button>
   );
 }
@@ -156,7 +158,7 @@ export function Tabs<T extends string>({ value, onChange, items }: { value: T; o
   return (
     <div role="tablist" className="flex min-w-0 flex-wrap gap-1 rounded-xl border border-line bg-panel p-1">
       {items.map((i) => (
-        <button key={i.id} role="tab" aria-selected={value === i.id} onClick={() => onChange(i.id)} className={cn("inline-flex min-w-0 min-h-8 flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1 text-center text-xs font-medium transition sm:flex-none sm:whitespace-nowrap sm:px-3", value === i.id ? "bg-accent text-white shadow-sm shadow-accent/30 ring-1 ring-white/10" : "text-muted hover:text-fg hover:bg-panel2")}>
+        <button key={i.id} role="tab" aria-selected={value === i.id} onClick={() => onChange(i.id)} className={cn("inline-flex min-w-0 min-h-8 max-sm:min-h-9 flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1 text-center text-xs font-medium transition sm:flex-none sm:whitespace-nowrap sm:px-3", value === i.id ? "bg-accent text-white shadow-sm shadow-accent/30 ring-1 ring-white/10" : "text-muted hover:text-fg hover:bg-panel2")}>
           {i.icon && <Icon n={i.icon} className="size-3.5" />}{i.label}
         </button>
       ))}
@@ -179,7 +181,7 @@ export function Empty({ icon, title, hint, action }: { icon: string; title: stri
 export const Page = ({ title, sub, actions, children }: { title: string; sub?: string; actions?: ReactNode; children: ReactNode }) => (
   <div className="flex h-full min-h-0 flex-col">
     <header className="relative z-[1] flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-line/80 bg-panel/70 px-4 py-3.5 shadow-sm shadow-black/[0.03] backdrop-blur-xl sm:px-7">
-      <div className="min-w-0"><h1 className="truncate text-xl font-semibold tracking-tight">{title}</h1>{sub && <p className="mt-0.5 truncate text-xs text-muted">{sub}</p>}</div>
+      <div className="min-w-0"><h1 className="truncate text-xl font-semibold tracking-tight">{title}</h1>{sub && <p className="mt-0.5 text-xs leading-snug text-muted sm:truncate sm:whitespace-nowrap">{sub}</p>}</div>
       <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{actions}</div>
     </header>
     <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>

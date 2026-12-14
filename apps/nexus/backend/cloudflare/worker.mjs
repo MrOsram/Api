@@ -4,7 +4,26 @@ const json = (value, status = 200, headers = {}) => new Response(JSON.stringify(
 });
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+const MAX_PROVIDER_RESPONSE_BYTES = 1_500_000;
 const nowIso = () => new Date().toISOString();
+async function readLimitedText(response, maxBytes = MAX_PROVIDER_RESPONSE_BYTES) {
+  const declared = Number(response.headers.get("content-length") || 0);
+  if (declared > maxBytes) { await response.body?.cancel(); throw new Error("Provider response exceeded the 1.5 MB result limit."); }
+  if (!response.body) return "";
+  const reader = response.body.getReader(), chunks = [];
+  let size = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) { await reader.cancel(); throw new Error("Provider response exceeded the 1.5 MB result limit."); }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return decoder.decode(bytes);
+}
 const randomBytes = (length) => crypto.getRandomValues(new Uint8Array(length));
 const toHex = (bytes) => [...bytes].map((x) => x.toString(16).padStart(2, "0")).join("");
 const toB64 = (bytes) => btoa(String.fromCharCode(...bytes));
@@ -45,7 +64,7 @@ function isAllowedOrigin(request, env, origin) {
   // domain not known when the static CORS allowlist was authored.
   if (origin === new URL(request.url).origin) return true;
   const allowed = String(env.CORS_ORIGINS || "").split(",").map((x) => x.trim()).filter(Boolean);
-  return !allowed.length || allowed.includes(origin);
+  return allowed.includes(origin);
 }
 
 function responseHeaders(request, env) {
@@ -117,6 +136,7 @@ async function rateLimit(request, env) {
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
   const ipHash = await sha256(ip);
   const since = Date.now() - 60_000;
+  await env.DB.prepare("DELETE FROM auth_attempts WHERE ip_hash=? AND created_at<=?").bind(ipHash, since).run();
   const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM auth_attempts WHERE ip_hash=? AND created_at>?").bind(ipHash, since).first();
   if (Number(row?.n || 0) >= 20) throw new HttpError(429, "Too many sign-in attempts. Try again in a minute.");
   await env.DB.prepare("INSERT INTO auth_attempts (ip_hash,created_at) VALUES (?,?)").bind(ipHash, Date.now()).run();
@@ -154,7 +174,14 @@ async function registerOrLogin(request, env, registering) {
 function validateProviderUrl(value, dev = false) {
   let url;
   try { url = new URL(value); } catch { throw new HttpError(400, "Provider endpoint must be an absolute HTTPS URL."); }
-  if (url.username || url.password || (url.protocol !== "https:" && !(dev && ["localhost", "127.0.0.1"].includes(url.hostname)))) throw new HttpError(400, "Provider endpoint must use HTTPS and must not contain credentials.");
+  const hostname = url.hostname.toLowerCase();
+  const localHost = ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
+  const ipLiteral = hostname.startsWith("[") || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname);
+  const localHttp = dev && localHost && url.protocol === "http:";
+  if (url.username || url.password || (url.protocol !== "https:" && !localHttp) || (ipLiteral && !localHttp) || (localHost && !localHttp)) {
+    throw new HttpError(400, "Provider endpoint must use HTTPS on a DNS hostname, without credentials. HTTP localhost is development-only.");
+  }
+  if (hostname.endsWith(".localhost") || hostname.endsWith(".local") || hostname.endsWith(".internal")) throw new HttpError(400, "Local and internal provider hostnames are not allowed.");
   return url;
 }
 
@@ -199,7 +226,7 @@ async function accountRoutes(request, env, url, account) {
       requireInput(typeof input.apiKey === "string" && input.apiKey.trim().length > 0 && input.apiKey.length <= 4096, "Enter an API key yourself; keys are never provisioned automatically.");
       const baseUrl = input.baseUrl || "";
       requireInput(typeof baseUrl === "string" && baseUrl.length <= 2048, "Invalid provider endpoint.");
-      if (baseUrl) validateProviderUrl(baseUrl, true);
+      if (baseUrl) validateProviderUrl(baseUrl, env.ALLOW_LOCAL_PROVIDER_URLS === "true");
       const protocol = input.protocol || "openai-chat";
       requireInput(allowedProtocols.has(protocol), "Unsupported provider protocol.");
       const secret = await encryptSecret(input.apiKey.trim(), env), updatedAt = nowIso(), keyHint = `••••${input.apiKey.trim().slice(-4)}`;
@@ -236,7 +263,7 @@ async function createJob(request, env, account) {
   requireInput((typeof input.apiUrl === "string" || preset) && typeof input.apiKey === "string" && input.apiKey.length > 0 && input.apiKey.length <= 4096 && typeof input.model === "string" && input.model.length > 0 && input.model.length <= 200 && Array.isArray(input.messages) && input.messages.length >= 1 && input.messages.length <= 100, "Expected apiUrl (or supported provider), apiKey, model, and 1–100 messages.");
   const protocol = input.protocol || preset?.protocol || "openai-chat";
   requireInput(allowedProtocols.has(protocol), "Unsupported protocol.");
-  const endpoint = validateProviderUrl(input.apiUrl || preset.apiUrl, true);
+  const endpoint = validateProviderUrl(input.apiUrl || preset.apiUrl, env.ALLOW_LOCAL_PROVIDER_URLS === "true");
   const serializedMessages = JSON.stringify(input.messages);
   requireInput(encoder.encode(serializedMessages).byteLength <= 500_000 && input.messages.every((m) => m && ["system", "user", "assistant", "tool"].includes(m.role) && typeof m.content === "string"), "Messages are invalid or exceed the 500 KB limit.");
   const id = crypto.randomUUID(), secret = await encryptSecret(input.apiKey, env);
@@ -299,9 +326,8 @@ async function runJob(id, env) {
         : { model: input.model, messages: input.messages, max_tokens: input.maxOutput };
     }
     const response = await fetch(input.apiUrl, { method: "POST", headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(120_000), redirect: "error" });
-    const text = await response.text();
-    if (!response.ok) throw new Error(`Provider returned HTTP ${response.status}: ${text.slice(0, 500)}`);
-    if (encoder.encode(text).byteLength > 1_500_000) throw new Error("Provider response exceeded the 1.5 MB result limit.");
+    if (!response.ok) { await response.body?.cancel(); throw new Error(`Provider returned HTTP ${response.status}.`); }
+    const text = await readLimitedText(response);
     const result = JSON.parse(text);
     await env.DB.prepare("UPDATE jobs SET status='completed',result_json=?,completed_at=?,key_iv=NULL,key_ciphertext=NULL,error=NULL WHERE id=?").bind(JSON.stringify(result), nowIso(), id).run();
   } catch (error) {
