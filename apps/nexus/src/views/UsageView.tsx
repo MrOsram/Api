@@ -37,7 +37,7 @@ export function UsageView() {
         {recs.length === 0 ? <Empty icon="chart" title={t("No usage recorded yet")} hint={t("Every model call is logged locally with input, output, cached tokens and cost.")} /> : (
           <>
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              {[["Input tokens", fmtNum(tot.i)], ["Output tokens", fmtNum(tot.o)], ["Cached tokens", fmtNum(tot.c)], ["Total cost", fmtUsd(tot.$)]].map(([k, v]) => <Card key={k}><div className="text-xs text-muted">{k}</div><div className="mt-1 text-2xl font-semibold tracking-tight">{v}</div></Card>)}
+              {[["Input tokens", fmtNum(tot.i)], ["Output tokens", fmtNum(tot.o)], ["Cached tokens", fmtNum(tot.c)], ["Total cost", fmtUsd(tot.$)]].map(([k, v]) => <Card key={k}><div className="text-xs text-muted">{k}</div><div className="mt-1 break-words text-xl font-semibold tracking-tight sm:text-2xl">{v}</div></Card>)}
             </div>
             <div className="grid gap-3 sm:grid-cols-3">
               <Card><div className="text-xs text-muted">{t("Today")}</div><div className="text-lg font-semibold">{fmtNum(today.t)} tokens · {fmtUsd(today.$)}</div></Card>

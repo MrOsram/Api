@@ -84,7 +84,7 @@ function ProviderCard({ p }: { p: ProviderConn }) {
         <Btn s="sm" v="ghost" onClick={() => setOpen(!open)}>{open ? t("Less") : t("Configure")}</Btn>
       </div>
       {p.lastError && p.status === "error" && <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300 break-words">{p.lastError}</div>}
-      {needPolicy && <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"><span className="line-clamp-2">{p.policyNotice}</span><Btn s="sm" onClick={() => setPolicy(true)}>{t("Review")}</Btn></div>}
+      {needPolicy && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"><span className="min-w-0 flex-1 line-clamp-2">{p.policyNotice}</span><Btn s="sm" onClick={() => setPolicy(true)}>{t("Review")}</Btn></div>}
       <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
         <div><Input type="password" autoComplete="off" spellCheck={false} dir="ltr" value={key} placeholder={secret ? `${t("Saved:")} ${maskKey(secret)} ${t("— paste to replace")}` : t("Paste API key")} onChange={(e) => setKey(e.target.value)} aria-label={t("API key")} /></div>
         <div className="flex gap-2">
@@ -122,8 +122,8 @@ function ProviderCard({ p }: { p: ProviderConn }) {
             <Field label={t("Fallback model (used only if capable)")}><Select value={p.fallbackModel ?? ""} onChange={(e) => set({ fallbackModel: e.target.value || undefined })}><option value="">—</option>{Object.values(models).filter((m) => m.kind === "chat").map((m) => <option key={m.key} value={m.key}>{m.id}</option>)}</Select></Field>
           </div>
           <Field label={t("Custom headers (JSON)")}><Textarea dir="ltr" rows={3} value={hdr} onChange={(e) => { setHdr(e.target.value); try { const j = JSON.parse(e.target.value); if (j && typeof j === "object") set({ headers: j }); } catch { /* wait */ } }} className="font-mono text-xs" /></Field>
-          <div className="flex gap-6"><label className="flex items-center gap-2 text-sm"><Toggle on={p.streamUsage} label={t("stream usage")} onChange={(v) => set({ streamUsage: v })} />{t("Request usage in streams")}</label>
-            <label className="flex items-center gap-2 text-sm"><Toggle on={p.idStyle === "dash"} label={t("dash ids")} onChange={(v) => set({ idStyle: v ? "dash" : undefined })} />{t("Convert “.” to “-” in model ids")}</label></div>
+          <div className="flex flex-wrap gap-x-6 gap-y-3"><label className="flex min-w-0 items-center gap-2 text-sm"><Toggle on={p.streamUsage} label={t("stream usage")} onChange={(v) => set({ streamUsage: v })} />{t("Request usage in streams")}</label>
+            <label className="flex min-w-0 items-center gap-2 text-sm"><Toggle on={p.idStyle === "dash"} label={t("dash ids")} onChange={(v) => set({ idStyle: v ? "dash" : undefined })} />{t("Convert “.” to “-” in model ids")}</label></div>
           {presetById(p.presetId)?.note && <p className="text-xs text-muted">{presetById(p.presetId)?.note}</p>}
         </div>
       )}

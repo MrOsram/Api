@@ -70,7 +70,7 @@ export function IconBtn({ n, label, className, active, ...p }: ButtonHTMLAttribu
   return <button type="button" aria-label={label} title={label} className={cn("grid size-8 place-items-center rounded-lg text-muted transition hover:bg-panel2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:opacity-40 max-sm:size-9", active && "bg-panel2 text-fg", className)} {...p}><Icon n={n} /></button>;
 }
 
-const field = "w-full rounded-lg border border-line bg-bg/60 px-3 text-sm text-fg placeholder:text-muted/70 outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/25";
+const field = "w-full min-w-0 max-w-full rounded-lg border border-line bg-bg/60 px-3 text-sm text-fg placeholder:text-muted/70 outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/25";
 export const Input = ({ className, ...p }: InputHTMLAttributes<HTMLInputElement>) => <input className={cn(field, "h-9", className)} {...p} />;
 export const Textarea = ({ className, ...p }: TextareaHTMLAttributes<HTMLTextAreaElement>) => <textarea className={cn(field, "py-2 leading-relaxed", className)} {...p} />;
 export const Select = ({ className, children, ...p }: SelectHTMLAttributes<HTMLSelectElement>) => <select className={cn(field, "h-9 pe-8", className)} {...p}>{children}</select>;
@@ -86,9 +86,9 @@ export function Field({ label, hint, children, className }: { label: string; hin
     })
     : children;
   return (
-    <div className={cn("space-y-1.5", className)}>
-      <label htmlFor={id} id={`${id}-label`} className="block text-xs font-medium text-muted">{label}</label>
-      <div role="group" aria-labelledby={`${id}-label`}>{control}</div>
+    <div className={cn("min-w-0 space-y-1.5", className)}>
+      <label htmlFor={id} id={`${id}-label`} className="block break-words text-xs font-medium text-muted">{label}</label>
+      <div role="group" aria-labelledby={`${id}-label`} className="min-w-0">{control}</div>
       {hint && <p id={`${id}-hint`} className="text-[11px] leading-snug text-muted">{hint}</p>}
     </div>
   );
@@ -140,9 +140,9 @@ export function Modal({ open, onClose, title, children, wide, footer }: { open: 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 backdrop-blur-sm sm:grid sm:place-items-center sm:p-3" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId}
-        className={cn("dialog-in flex max-h-[92dvh] w-full flex-col border border-line bg-panel shadow-[0_24px_64px_-16px_rgba(0,0,0,.55)] max-sm:rounded-t-2xl max-sm:pb-[env(safe-area-inset-bottom)] sm:rounded-2xl", wide ? "sm:max-w-3xl" : "sm:max-w-lg")}>
+        className={cn("dialog-in flex max-h-[92dvh] w-full min-w-0 flex-col border border-line bg-panel shadow-[0_24px_64px_-16px_rgba(0,0,0,.55)] max-sm:rounded-t-2xl max-sm:pb-[env(safe-area-inset-bottom)] sm:rounded-2xl", wide ? "sm:max-w-3xl" : "sm:max-w-lg")}>
         <div className="flex items-center justify-between border-b border-line px-4 py-3 sm:px-5 sm:py-3.5">
-          <h2 id={titleId} className="text-[15px] font-semibold">{title}</h2>
+          <h2 id={titleId} className="min-w-0 flex-1 break-words text-[15px] font-semibold">{title}</h2>
           <IconBtn n="x" label={t("Close")} onClick={onClose} className="max-sm:size-9" />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">{children}</div>
@@ -178,14 +178,14 @@ export function Empty({ icon, title, hint, action }: { icon: string; title: stri
 }
 export const Page = ({ title, sub, actions, children }: { title: string; sub?: string; actions?: ReactNode; children: ReactNode }) => (
   <div className="flex h-full min-h-0 flex-col">
-    <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5 sm:px-7">
+    <header className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-7">
       <div className="min-w-0"><h1 className="truncate text-lg font-semibold tracking-tight">{title}</h1>{sub && <p className="truncate text-xs text-muted">{sub}</p>}</div>
-      <div className="flex flex-wrap items-center gap-2">{actions}</div>
+      <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{actions}</div>
     </header>
     <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
   </div>
 );
-export const Card = ({ className, children }: { className?: string; children: ReactNode }) => <div data-spider-surface="" className={cn("rounded-xl border border-line bg-panel p-4 shadow-sm shadow-black/5", className)}>{children}</div>;
+export const Card = ({ className, children }: { className?: string; children: ReactNode }) => <div data-spider-surface="" className={cn("min-w-0 rounded-xl border border-line bg-panel p-4 shadow-sm shadow-black/5", className)}>{children}</div>;
 export const Spinner = ({ className }: { className?: string }) => <span className={cn("inline-block size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent", className)} />;
 export function Dots() { return <span className="inline-flex gap-1 align-middle"><i className="dot size-1.5 rounded-full bg-accent" /><i className="dot size-1.5 rounded-full bg-accent" /><i className="dot size-1.5 rounded-full bg-accent" /></span>; }
 

@@ -33,7 +33,7 @@ describe("Aroman responsive layout", () => {
     await act(async () => { root.render(createElement(App)); });
     for (let i = 0; i < 80 && !getState().ready; i++) await tick();
 
-    const widths = [320, 375, 414, 768, 1024];
+    const widths = [320, 375, 414, 640, 768, 1023, 1024, 1280, 1920];
     for (const width of widths) {
       Object.defineProperty(window, "innerWidth", { value: width, writable: true, configurable: true });
       await act(async () => {
@@ -41,8 +41,8 @@ describe("Aroman responsive layout", () => {
         window.dispatchEvent(new Event("resize"));
       });
       expect(document.documentElement.dir).toBe(width === 375 ? "rtl" : "ltr");
-      if (width === 768) expect(el.querySelector('button[aria-label="Open menu"]'), "tablet navigation stays in the drawer until the desktop layout fits").toBeTruthy();
-      for (const view of ["chat", "agents", "graph", "skills", "repo", "research", "media", "providers", "usage", "commander", "settings"]) {
+      if (width === 768 || width === 1023) expect(el.querySelector('button[aria-label="Open menu"]'), "tablet navigation stays in the drawer until the desktop layout fits").toBeTruthy();
+      for (const view of ["chat", "agents", "graph", "skills", "tools", "catalog", "routing", "eval", "repo", "connections", "research", "media", "providers", "usage", "commander", "settings"]) {
         await act(async () => { patchSettings({ view }); });
         await tick();
         expect((el.textContent ?? "").length, `${view} at ${width}px`).toBeGreaterThan(20);
@@ -50,7 +50,7 @@ describe("Aroman responsive layout", () => {
       }
     }
     await act(async () => root.unmount());
-  });
+  }, 30000);
 
   it("clips root-level horizontal overflow instead of allowing the page to pan sideways", () => {
     const css = fs.readFileSync(path.resolve(__dirname, "../index.css"), "utf8");
@@ -59,6 +59,7 @@ describe("Aroman responsive layout", () => {
   });
 
   it("has a touch top bar, a working drawer and a reachable composer", async () => {
+    Object.defineProperty(window, "innerWidth", { value: 375, writable: true, configurable: true });
     const el = document.createElement("div");
     el.style.height = "812px";
     document.body.appendChild(el);

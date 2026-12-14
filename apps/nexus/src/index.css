@@ -18,7 +18,7 @@
 :root[data-theme="light"] {
   --bg: #faf9f7; --panel: #ffffff; --panel2: #f2f0ec; --line: #e4e1da; --fg: #1c1b1f; --muted: #6e6b76; color-scheme: light;
 }
-html, body, #root { height: 100%; width: 100%; max-width: 100%; overflow-x: clip; }
+html, body, #root { height: 100%; width: 100%; max-width: 100%; min-width: 0; overflow-x: clip; }
 @supports (height: 100dvh) { html, body, #root { height: 100dvh; } }
 body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; overflow: hidden; }
 img, video, canvas, svg { max-width: 100%; }
@@ -144,6 +144,9 @@ html[lang="fa"] h1, html[lang="fa"] h2, html[lang="fa"] h3 { letter-spacing: 0; 
 /* Stable, predictable scroll regions: nested panels should not propagate
    wheel/touch scroll into the workspace when they reach their boundaries. */
 main, aside { min-width: 0; min-height: 0; }
+/* Grid/flex children otherwise keep their min-content width (often a long
+   model id, URL, or translated label) and can push a whole panel off-screen. */
+:where(.grid, .flex) > * { min-width: 0; }
 .overflow-y-auto, .overflow-auto { overscroll-behavior: contain; }
 @media (prefers-reduced-motion: reduce) {
   .shimmer, .dot { animation: none !important; }

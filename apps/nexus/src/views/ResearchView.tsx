@@ -70,7 +70,7 @@ export function ResearchView() {
               <div className="flex flex-wrap items-end gap-3">
                 {mode !== "quick" && mode !== "web" && <><Field label={t("Research agents (parallel)")}><Select value={agents} onChange={(e) => setAgents(Number(e.target.value))} className="w-28">{[1, 2, 3, 4, 6, 8].map((n) => <option key={n}>{n}</option>)}</Select></Field>
                   <Field label={t("Model")}><div className="flex items-center gap-2"><ModelPicker value={model} auto={auto} onChange={(k, a) => { setModel(k); setAuto(a); }} /></div></Field></>}
-                <div className="ms-auto flex gap-2">{busy ? <Btn v="danger" icon="stop" onClick={() => ctl?.abort()}>{t("Cancel")}</Btn> : <Btn v="primary" icon="search" disabled={!q.trim()} onClick={() => void go()}>{t("Run")}</Btn>}</div></div>
+                <div className="ms-auto flex flex-wrap gap-2">{busy ? <Btn v="danger" icon="stop" onClick={() => ctl?.abort()}>{t("Cancel")}</Btn> : <Btn v="primary" icon="search" disabled={!q.trim()} onClick={() => void go()}>{t("Run")}</Btn>}</div></div>
               {search.provider === "wikipedia" && <p className="text-[11px] text-muted">{t("Only Wikipedia is searched until you add a Tavily key in Settings → Search. Results from a single source cannot be cross-verified.")}</p>}</Card>
             {(busy || log.length > 0) && <Card className="space-y-1 font-mono text-xs text-muted">{log.map((l, i) => <div key={i}>› {l}</div>)}{busy && <div className="flex items-center gap-2 text-accent"><Spinner />{t("working…")}</div>}</Card>}
             {err && <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">{err}</div>}
