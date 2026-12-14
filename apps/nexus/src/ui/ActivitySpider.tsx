@@ -2,13 +2,14 @@ import { useEffect, useRef } from "react";
 import { useStore } from "../state/store";
 import { useT } from "./kit";
 
-type Mode = "idle" | "active" | "waiting" | "alert" | "disabled";
+type Mode = "idle" | "thinking" | "active" | "waiting" | "alert" | "disabled";
 type Point = { x: number; y: number };
 type Leg = { side: -1 | 1; root: Point; index: number };
 const TAU = Math.PI * 2;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const angleMix = (a: number, b: number, t: number) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
+const LEG_LAYOUT: Leg[] = ([-1, 1] as const).flatMap((side) => Array.from({ length: 4 }, (_, index) => ({ side, index, root: { x: 3.3 - index * 2.15, y: side * 2.05 } })));
 
 export function solveLegJoint(hip: Point, foot: Point, l1: number, l2: number, bend: number): Point {
   const dx = foot.x - hip.x, dy = foot.y - hip.y;
@@ -28,47 +29,67 @@ function limb(ctx: CanvasRenderingContext2D, hip: Point, foot: Point, l1: number
   }
   // Tiny grounded contact tick: gives the foot a readable planted/reaching cue.
   const lift = Math.max(0, Math.sin(phase)) * 2.5;
-  if (lift > .25) { ctx.globalAlpha *= .48; ctx.beginPath(); ctx.moveTo(foot.x - 1, foot.y + lift); ctx.lineTo(foot.x + 1, foot.y + lift); ctx.stroke(); ctx.globalAlpha /= .48; }
+  if (lift > .25) { const alpha = ctx.globalAlpha; ctx.globalAlpha = alpha * .48; ctx.beginPath(); ctx.moveTo(foot.x - 1, foot.y + lift); ctx.lineTo(foot.x + 1, foot.y + lift); ctx.stroke(); ctx.globalAlpha = alpha; }
 }
 
 function drawSpider(ctx: CanvasRenderingContext2D, x: number, y: number, heading: number, gait: number, speed: number, mode: Exclude<Mode, "disabled">, time: number) {
   const size = 1;
   ctx.save(); ctx.translate(x, y); ctx.rotate(heading); ctx.scale(size * 1.3, size * 1.3);
-  ctx.translate(0, Math.sin(time * (mode === "active" ? 10 : 3)) * (mode === "active" ? .58 : .32));
-  const pulse = .86 + .14 * Math.sin(time * (mode === "active" ? 9 : 2.2));
+  ctx.translate(0, Math.sin(time * (mode === "active" ? 10 : mode === "thinking" ? 6 : 3)) * (mode === "active" ? .58 : .32));
+  const pulse = .84 + .16 * Math.sin(time * (mode === "active" ? 9 : mode === "thinking" ? 5.5 : 2.2));
   const color = mode === "alert" ? "#ff718f" : "#ff39c8";
   const glow = mode === "alert" ? "rgba(255,85,125,.52)" : "rgba(255,40,203,.43)";
   ctx.globalAlpha = mode === "idle" ? .78 : .96;
   ctx.shadowColor = glow; ctx.shadowBlur = 5.5 * pulse;
   ctx.strokeStyle = color; ctx.fillStyle = "#ffd5f5"; ctx.lineWidth = .78;
-  const legs: Leg[] = [];
-  for (let side of [-1, 1] as const) for (let i = 0; i < 4; i++) legs.push({ side, index: i, root: { x: 3.3 - i * 2.15, y: side * 2.05 } });
-  for (const leg of legs) {
+  for (const leg of LEG_LAYOUT) {
     const phaseOffset = (leg.index % 2 === 0 ? 0 : Math.PI) + (leg.side < 0 ? Math.PI : 0);
-    const phase = gait * TAU * .32 + phaseOffset + leg.index * .11;
-    const stride = 8.2;
+    const gaitRate = speed > 2 ? mode === "active" ? .92 : mode === "thinking" ? .56 : .34 : .07;
+    const phase = gait * TAU * gaitRate + phaseOffset + leg.index * .11;
+    const stride = speed > 2 ? 8.2 : 1.8;
     // Feet advance in alternating pairs; foot lift is small so planted legs do not skate.
     const fx = leg.root.x + (Math.cos(phase) * stride) + (1.8 - leg.index) * 1.8;
-    const lift = Math.max(0, Math.sin(phase)) * (speed > .5 ? 3.6 : 1.6);
+    const lift = Math.max(0, Math.sin(phase)) * (1.2 + clamp(speed / 45, 0, 1) * 2.4);
     const fy = leg.side * (15.5 + (leg.index % 2) * 1.1) - lift;
     const foot = { x: fx, y: fy };
     const mid = { x: mix(leg.root.x, foot.x, .51) + (leg.side * .8), y: leg.side * 9.5 - lift * .38 };
-    // First short coxa plus a two-link IK leg. The extra knee marker separates the segments.
+    // Stagger intensity and line weight per limb so the gait reads as eight
+    // independently articulated structures, not a mirrored icon stamp.
+    ctx.globalAlpha = (mode === "idle" ? .78 : .96) * (.82 + .18 * (.5 + .5 * Math.sin(phase + leg.index * .7)));
+    ctx.strokeStyle = leg.index % 2 ? "#ff51cf" : "#ff8be2"; ctx.lineWidth = .55;
     ctx.beginPath(); ctx.moveTo(leg.root.x, leg.root.y); ctx.lineTo(mid.x, mid.y); ctx.stroke();
+    ctx.lineWidth = .68 + (leg.index % 3) * .035;
     limb(ctx, mid, foot, 13.2, 12.2, leg.index % 2 ? -leg.side : leg.side, phase);
+    // A pin-sized glint on each knee gives the fine joints depth without thickening the limb.
+    ctx.globalAlpha *= .72; ctx.fillStyle = "#fff0fc"; ctx.beginPath(); ctx.arc(mid.x, mid.y, .48, 0, TAU); ctx.fill();
   }
-  ctx.shadowBlur = 3.8 * pulse; ctx.lineWidth = .85; ctx.strokeStyle = "#ff8fe2";
-  // Fine cephalothorax and tapered abdomen: understated, no eyes or mascot styling.
-  ctx.beginPath(); ctx.ellipse(3.2, 0, 4.1, 3.05, 0, 0, TAU); ctx.fillStyle = "#310c30"; ctx.fill(); ctx.stroke();
-  ctx.beginPath(); ctx.ellipse(-4.1, 0, 4.2, 2.55, 0, 0, TAU); ctx.fillStyle = "#210b25"; ctx.fill(); ctx.stroke();
-  ctx.fillStyle = "#fff0fc"; ctx.shadowBlur = 5; ctx.beginPath(); ctx.arc(3.6, -.75, .72, 0, TAU); ctx.fill();
+  ctx.shadowBlur = 3.8 * pulse; ctx.lineWidth = .7; ctx.strokeStyle = "#ff8fe2";
+  // Compact plated body with a dark enamel fill and a fine luminous seam.
+  const shell = ctx.createRadialGradient(-1.5, -1.5, .5, 0, 0, 9);
+  shell.addColorStop(0, "#501044"); shell.addColorStop(.52, "#210b25"); shell.addColorStop(1, "#090b12");
+  ctx.beginPath(); ctx.ellipse(-2.5, 0, 6.2, 3.55, 0, 0, TAU); ctx.fillStyle = shell; ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(3.2, 0, 4.25, 3.15, 0, 0, TAU); ctx.fillStyle = "#190a1e"; ctx.fill(); ctx.stroke();
+  // Abdomen segmentation and two pin-fine telemetry marks read as crafted hardware, not a face.
+  ctx.save(); ctx.beginPath(); ctx.ellipse(-2.5, 0, 6.15, 3.5, 0, 0, TAU); ctx.clip();
+  ctx.globalAlpha *= .55; ctx.strokeStyle = "#ff63d3"; ctx.lineWidth = .42;
+  for (const seamX of [-5.2, -2.7, -.2]) { ctx.beginPath(); ctx.moveTo(seamX, -3.4); ctx.quadraticCurveTo(seamX + 1.1, 0, seamX, 3.4); ctx.stroke(); }
+  ctx.restore();
+  ctx.globalAlpha = mode === "idle" ? .82 : .98;
+  ctx.strokeStyle = "#ffb4ec"; ctx.lineWidth = .48; ctx.shadowBlur = 2.5;
+  ctx.beginPath(); ctx.moveTo(1.3, -1.4); ctx.lineTo(5.6, -1.4); ctx.moveTo(1.3, 1.4); ctx.lineTo(5.6, 1.4); ctx.stroke();
+  ctx.fillStyle = "#fff0fc"; ctx.shadowBlur = 4.5; ctx.beginPath(); ctx.arc(3.4, 0, .6, 0, TAU); ctx.fill();
+  // Paired short chelicerae beneath the head form a precise, non-cute silhouette.
+  ctx.strokeStyle = "#ff8fe2"; ctx.lineWidth = .6; ctx.beginPath(); ctx.moveTo(6.1, -1.1); ctx.lineTo(8, -2.1); ctx.moveTo(6.1, 1.1); ctx.lineTo(8, 2.1); ctx.stroke();
   ctx.restore();
 }
 
 function readObstacles() {
-  return [...document.querySelectorAll<HTMLElement>("button, input, textarea, select, [role=dialog], [role=menu], .composer-box")]
-    .filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden"; })
-    .map((el) => { const r = el.getBoundingClientRect(); return { left: r.left - 18, right: r.right + 18, top: r.top - 14, bottom: r.bottom + 14 }; });
+  const result: { left: number; right: number; top: number; bottom: number }[] = [];
+  for (const el of document.querySelectorAll<HTMLElement>("button, input, textarea, select, [role=dialog], [role=menu], .composer-box")) {
+    const r = el.getBoundingClientRect();
+    if (r.width && r.height && getComputedStyle(el).visibility !== "hidden") result.push({ left: r.left - 18, right: r.right + 18, top: r.top - 14, bottom: r.bottom + 14 });
+  }
+  return result;
 }
 
 type Surface = { rect: DOMRect; agentId?: string };
@@ -99,8 +120,10 @@ export function ActivitySpider() {
     const alertTask = latestTasks.find((x) => x.result?.verification?.checks.some((c) => c.status === "fail" || c.status === "warn"));
     const failedRun = latest?.status === "failed" || latestTasks.some((x) => x.status === "failed");
     if (failedRun || alertTask) return `alert:${alertTask?.agentId ?? latestTasks.find((x) => x.status === "failed")?.agentId ?? ""}`;
-    const active = tasks.find((x) => ["running", "tool", "planning"].includes(x.status));
-    return active ? `active:${active.agentId}` : "idle";
+    const active = tasks.find((x) => ["running", "tool"].includes(x.status));
+    if (active) return `active:${active.agentId}`;
+    const thinking = tasks.find((x) => x.status === "planning");
+    return thinking ? `thinking:${thinking.agentId}` : "idle";
   });
   const [modeKey, preferredAgent] = activity.split(":", 2);
   const mode = modeKey as Mode;
@@ -127,7 +150,7 @@ export function ActivitySpider() {
     const resize = () => { width = innerWidth; height = innerHeight; dpr = Math.min(2, devicePixelRatio || 1); canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr); canvas.style.width = `${width}px`; canvas.style.height = `${height}px`; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); };
     resize();
     const chooseTarget = (now: number, agentId = "") => {
-      obstacles = readObstacles(); surfaces = getSurfaceTargets();
+      obstacles = readObstacles(); surfaces = getSurfaceTargets(); lastObstacleRead = now;
       const pad = 42, candidates: Point[] = [];
       // While an agent runs, favor that agent's actual card; otherwise roam along card edges.
       const relevantSurfaces = agentId ? surfaces.filter((surface) => surface.agentId === agentId) : [];
@@ -135,7 +158,7 @@ export function ActivitySpider() {
         const inset = 17;
         candidates.push({ x: r.left + inset, y: r.top + inset }, { x: r.right - inset, y: r.top + inset }, { x: r.right - inset, y: r.bottom - inset }, { x: r.left + inset, y: r.bottom - inset });
       }
-      for (let i = 0; i < 20; i++) candidates.push({ x: pad + Math.random() * Math.max(1, width - 2 * pad), y: pad + Math.random() * Math.max(1, height - 2 * pad) });
+      if (!relevantSurfaces.length) for (let i = 0; i < 20; i++) candidates.push({ x: pad + Math.random() * Math.max(1, width - 2 * pad), y: pad + Math.random() * Math.max(1, height - 2 * pad) });
       const clean = candidates.filter((p) => p.x > pad && p.x < width - pad && p.y > pad && p.y < height - pad && pointIsClear(p, obstacles));
       const useful = clean.filter((p) => Math.hypot(p.x - x, p.y - y) > Math.min(110, Math.min(width, height) * .22));
       const choices = useful.length ? useful : clean;
@@ -158,15 +181,15 @@ export function ActivitySpider() {
       const dt = Math.min(.034, last ? (stamp - last) / 1000 : 1 / 60); last = stamp;
       const now = stamp, currentMode = reduceMotion ? "waiting" : modeRef.current;
       if (currentMode !== lastMode) {
-        if (lastMode === "active" && currentMode !== "active") completionUntil = now + 950;
+        if ((lastMode === "active" || lastMode === "thinking") && currentMode === "idle") completionUntil = now + 950;
         lastMode = currentMode;
-        if (currentMode !== "waiting") chooseTarget(now, currentMode === "active" ? agentRef.current : "");
+        if (currentMode !== "waiting") chooseTarget(now, currentMode === "active" || currentMode === "thinking" ? agentRef.current : "");
       }
-      if (currentMode === "active" && agentRef.current !== lastAgent) { lastAgent = agentRef.current; chooseTarget(now, lastAgent); }
+      if ((currentMode === "active" || currentMode === "thinking") && agentRef.current !== lastAgent) { lastAgent = agentRef.current; chooseTarget(now, lastAgent); }
       if (now - lastObstacleRead > 1600) { obstacles = readObstacles(); surfaces = getSurfaceTargets(); lastObstacleRead = now; }
       const alert = currentMode === "alert";
       const justCompleted = !alert && currentMode === "idle" && now < completionUntil;
-      let speedMax = currentMode === "active" ? 88 : justCompleted ? 25 : 34;
+      let speedMax = currentMode === "active" ? 88 : currentMode === "thinking" ? 24 : justCompleted ? 25 : 34;
       if (alert) speedMax = 12;
       const dx = target.x - x, dy = target.y - y, dist = Math.hypot(dx, dy);
       if (dist < 10 && now > pauseUntil) chooseTarget(now);
@@ -200,6 +223,6 @@ export function ActivitySpider() {
   useEffect(() => { if (mode !== "waiting" && mode !== "disabled") wakeRef.current(); }, [mode]);
 
   if (mode === "disabled") return null;
-  const aria = mode === "active" ? "Spider tracking active agent work" : mode === "waiting" && approvalWait ? "Spider paused while an agent needs approval" : mode === "alert" ? "Spider alert: agent verification needs attention" : "Aroman activity spider";
+  const aria = mode === "active" ? "Spider tracking active agent work" : mode === "thinking" ? "Spider tracking agent planning" : mode === "waiting" && approvalWait ? "Spider paused while an agent needs approval" : mode === "alert" ? "Spider alert: agent verification needs attention" : "Aroman activity spider";
   return <canvas ref={canvasRef} className="activity-spider" aria-label={t(aria)} role="img" />;
 }
