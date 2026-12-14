@@ -52,13 +52,21 @@ describe("selection", () => {
     expect(p.chosen.length).toBeLessThanOrEqual(2);
     expect(p.chosen.every((candidate) => ["web_search", "fetch_url"].includes(candidate.tool.id))).toBe(true);
   });
+  it("infers task fit from each tool's library group and withholds unavailable capabilities", () => {
+    expect(toCandidate(tool("search_exa")).suits).toEqual(expect.arrayContaining(["web", "research"]));
+    expect(toCandidate(tool("repo_read_file", "repo")).suits).toEqual(expect.arrayContaining(["repository", "coding"]));
+    const unavailable = selectTools("research latest papers", [tool("search_exa")], { hasTool: () => false });
+    expect(unavailable.chosen).toHaveLength(0);
+    expect(unavailable.rejected[0].reason).toMatch(/credential or capability/);
+  });
   it("ranks a tool with local cost above a paid third party under a private policy", () => {
     const sc = rank([toCandidate(TOOLS[0]), toCandidate(TOOLS[2])], classify("explain this repo"), { weights: POLICIES.private.weights });
     expect(sc.find((s) => s.candidate.tool.id === "repo_tree")!.score).toBeGreaterThan(sc.find((s) => s.candidate.tool.id === "web_search")!.score);
   });
   it("rejects offline tools when the answer needs fresh data", () => {
     const p = selectTools("what is the latest release today?", [tool("memory_save", "memory")], { hasKey: false });
-    expect(p.rejected.some((r) => /fresh/.test(r.reason) || /provider key/.test(r.reason))).toBe(true);
+    expect(p.chosen).toHaveLength(0);
+    expect(p.rejected.some((r) => r.id === "memory_save")).toBe(true);
   });
   it("builds a compact plan with stages and verification", () => {
     const p = selectTools("search the web and summarise", TOOLS);
@@ -107,6 +115,8 @@ describe("skills", () => {
     expect(LEVEL_COST.discovery).toBeLessThan(LEVEL_COST.activation);
     const act = activate("triage this stack trace", [s], ["repository"]);
     expect(act.active).toHaveLength(1);
+    expect(activate("what is the capital of France?", [s], ["knowledge"]).active).toHaveLength(0);
+    expect(activate("find the cause of this test failure", [s], ["repository", "coding"]).active).toHaveLength(1);
   });
   it("loads references only on request (level 3)", () => {
     const s = parseSkillMd(SKILL_MD, [{ path: "references/deep.md", text: "deep detail" }]);

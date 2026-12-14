@@ -1,5 +1,6 @@
 import type { ModeId } from "./types";
 import type { ToolDef } from "./tools";
+import { libraryById } from "./library";
 
 /**
  * Intelligent tool selection.
@@ -48,6 +49,8 @@ export interface Candidate {
   latency: LatencyTier;
   /** Free-text note shown in the plan so the choice is explainable. */
   note?: string;
+  /** An optional key required by the implementation (checked before exposing the tool). */
+  requiresKey?: string;
 }
 
 export interface ToolStats { calls: number; failures: number }
@@ -94,6 +97,7 @@ const RX = {
   file: /\b(pdf|docx?|spreadsheet|excel|xlsx|csv|pptx?|slides?|zip|ocr|document|فایل|سند|اکسل|پاورپوینت)\b/i,
   project: /\b(plan|milestone|roadmap|schedule|delegate|assign|track progress|برنامه‌ریزی|زمان‌بندی|تخصیص)\b/i,
   multi: /\b(team|agents|orchestrate|workflow|pipeline|parallel|چند ?ایجنت|تیم|گردش کار)\b/i,
+  custom: /\b(custom tool|http request|api endpoint|openapi|swagger|mcp server|custom api)\b|ابزار سفارشی|درخواست http/i,
 };
 
 export function classify(text: string, o: { mode?: ModeId; hasAttachment?: boolean; agents?: number } = {}): TaskAnalysis {
@@ -109,6 +113,7 @@ export function classify(text: string, o: { mode?: ModeId; hasAttachment?: boole
   if (RX.audio.test(t)) classes.push("audio");
   if (RX.file.test(t) || o.hasAttachment) classes.push("file");
   if (RX.multi.test(t)) classes.push("multi-agent");
+  if (RX.custom.test(t)) classes.push("custom");
   if (RX.project.test(t)) classes.push("project");
   if (!classes.length) classes.push(t.length > 240 ? "knowledge" : "conversation");
   if (o.mode === "code") classes.push("coding");
@@ -183,6 +188,8 @@ export interface SelectOpts {
   maxTools?: number;
   /** Tools already enabled on the agent; filtering happened upstream. */
   hasKey?: boolean;
+  /** Per-tool runtime availability check (credentials, attached repo, capability). */
+  hasTool?: (tool: ToolDef) => boolean;
 }
 
 const CATALOG_SUITS: Record<string, TaskClass[]> = {
@@ -197,15 +204,29 @@ const CATALOG_SUITS: Record<string, TaskClass[]> = {
 };
 const CATALOG_COST: Record<string, CostTier> = { web_search: 2, fetch_url: 1, generate_image: 3 };
 const CATALOG_LATENCY: Record<string, LatencyTier> = { web_search: "fast", fetch_url: "fast", generate_image: "slow" };
+const GROUP_SUITS: Record<string, TaskClass[]> = {
+  agents: ["multi-agent", "project"], protocol: ["custom"], browser: ["browser", "web"],
+  search: ["web", "research", "knowledge"], code: ["repository", "coding"],
+  docs: ["file", "knowledge"], memory: ["project", "knowledge"], ui: ["browser"],
+  eval: ["project", "knowledge"], security: ["coding", "repository"], media: ["image", "video", "audio"],
+  workflow: ["project", "multi-agent"],
+};
+const CATEGORY_SUITS: Record<ToolDef["category"], TaskClass[]> = {
+  search: ["web", "research", "knowledge"], browser: ["browser", "web", "research"],
+  repo: ["repository", "coding"], memory: ["project", "knowledge"],
+  agents: ["multi-agent", "project"], media: ["image", "video", "audio"], custom: ["custom"],
+};
 
-/** Wraps a ToolDef with the selection metadata it needs. */
+/** Wrap a real implementation with task-fit, credential, cost and latency metadata. */
 export function toCandidate(tool: ToolDef): Candidate {
-  return {
-    tool,
-    suits: CATALOG_SUITS[tool.id] ?? (tool.category === "custom" ? [] : []),
-    costTier: CATALOG_COST[tool.id] ?? (tool.category === "custom" ? 2 : 0),
-    latency: CATALOG_LATENCY[tool.id] ?? "local",
-  };
+  const lib = libraryById(tool.id);
+  const mediaSuit = tool.id.includes("video") ? ["video"] as TaskClass[]
+    : /audio|speech|transcrib|voice|tts/i.test(tool.id) ? ["audio"] as TaskClass[]
+      : /image|photo|illustrat/i.test(tool.id) ? ["image"] as TaskClass[] : undefined;
+  const suits = CATALOG_SUITS[tool.id] ?? mediaSuit ?? (lib ? GROUP_SUITS[lib.group] : undefined) ?? CATEGORY_SUITS[tool.category];
+  const costTier = CATALOG_COST[tool.id] ?? (lib?.requiresKey ? 2 : tool.category === "custom" || tool.sensitive ? 2 : tool.category === "media" ? 3 : 0);
+  const latency = CATALOG_LATENCY[tool.id] ?? (lib?.availability === "provider" || lib?.availability === "network-limited" ? "slow" : "local");
+  return { tool, suits, costTier, latency, requiresKey: lib?.requiresKey };
 }
 
 /**
@@ -221,8 +242,11 @@ export function selectTools(text: string, available: ToolDef[], o: SelectOpts & 
   const rejected: { id: string; reason: string }[] = [];
   const usable: Candidate[] = [];
   for (const c of candidates) {
-    // freshness: a cached, offline tool cannot answer "what happened today"
-    if (analysis.needsFreshness && c.costTier === 0 && !["repository", "coding"].some((k) => c.suits.includes(k as TaskClass))) {
+    // Hide a tool the current workspace cannot execute (missing key, repo, or host capability).
+    if (o.hasTool && !o.hasTool(c.tool)) { rejected.push({ id: c.tool.id, reason: "required credential or capability is not available" }); continue; }
+    if (c.requiresKey && o.hasKey === false) { rejected.push({ id: c.tool.id, reason: `requires the ${c.requiresKey} key` }); continue; }
+    // freshness: an offline/local tool cannot answer "what happened today"
+    if (analysis.needsFreshness && c.costTier === 0 && (["repository", "coding"] as TaskClass[]).some((k) => c.suits.includes(k))) {
       rejected.push({ id: c.tool.id, reason: "cannot provide fresh information" }); continue;
     }
     const bad = constraints(c, analysis, o.hasKey !== false);
