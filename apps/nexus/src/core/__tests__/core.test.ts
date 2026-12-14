@@ -4,7 +4,7 @@ import { buildContext, extractiveSummary, compactSummary, dedupeBlocks } from ".
 import { buildPlan, loopSegment, validateGraph, topoLayers } from "../graph";
 import { decide } from "../permissions";
 import { routeModel, classifyTask } from "../router";
-import { ApiError, authHeaders, chat, describeError, joinUrl, resolveEffort, retryDelayMs, validateEndpoint, wireId, withRetry } from "../providers/adapters";
+import { ApiError, authHeaders, chat, describeError, joinUrl, listModels, resolveEffort, retryDelayMs, validateEndpoint, wireId, withRetry } from "../providers/adapters";
 import { newConn, presetById, seedModels, mergeLive, PRESETS } from "../providers/catalog";
 import { decryptSecrets, encryptSecrets } from "../crypto";
 import { diffLines, unifiedDiff } from "../diff";
@@ -163,7 +163,8 @@ describe("provider catalog & adapters", () => {
     const m = seedModels("openai", "o").find((x) => x.id === "gpt-6.3-astra")!;
     expect(resolveEffort(m, "default")).toBeUndefined();
     expect(resolveEffort(m, "max")).toBe("max");
-    expect(resolveEffort(m, "none")).toBe("low"); // cannot disable: clamps to the lowest supported effort
+    // "none" means "send no reasoning parameter", not the lowest supported effort
+    expect(resolveEffort(m, "none")).toBeUndefined();
     const unknown: ModelInfo = { ...m, efforts: undefined, caps: {} };
     expect(resolveEffort(unknown, "high")).toBeUndefined();
     expect(resolveEffort({ ...unknown, caps: { reasoning: true } }, "max")).toBe("high");
@@ -552,6 +553,38 @@ describe("provider 5xx resilience (MiaRouter-style gateway outages)", () => {
     expect(retryDelayMs(10)).toBeGreaterThanOrEqual(15_000);
   });
 
+  it("lists models with a key that is loaded, and reports the provider's own words with status and request id", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ data: [{ id: "m1" }] }), { status: 200, headers: { "content-type": "application/json" } })));
+    const conn = newConn("miarouter", "mia", { retries: 0 });
+    const live = await listModels(conn, "k");
+    expect(live).toHaveLength(1);
+    expect(live[0].id).toBe("m1");
+  });
+
+  it("never sends an unauthenticated request for a key-requiring connection", async () => {
+    const fetched = vi.fn();
+    vi.stubGlobal("fetch", fetched);
+    const conn = newConn("miarouter", "mia", { retries: 0 });
+    await expect(listModels(conn, "")).rejects.toMatchObject({ kind: "auth", message: expect.stringMatching(/No API key loaded/) });
+    await expect(listModels(conn, "   ")).rejects.toMatchObject({ kind: "auth" });
+    expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it("keeps the provider's own message for a 401 'not active' wall, with status and request id", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { message: "User account is not active", request_id: "acct_req_123" } }), { status: 401, headers: { "x-request-id": "acct_req_123" } })));
+    const err = await chat({ conn: newConn("miarouter", "mia", { retries: 0 }), apiKey: "k", model: seedModels("miarouter", "mia").find((m) => m.id === "gpt-6.3-astra")!, messages: [{ role: "user", content: "hi" }] }).catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.kind).toBe("auth");
+    const d = describeError(err);
+    expect(d.kind).toBe("auth");
+    expect(d.status).toBe(401);
+    expect(d.requestId).toBe("acct_req_123");
+    // The provider's exact words and status — no fabricated "check your account" story.
+    expect(d.message).toContain("User account is not active");
+    expect(d.message).not.toMatch(/Account not active:/);
+    expect(d.message).not.toMatch(/good standing/);
+  });
+
   it("does not retry 400/401/404 on the same provider", async () => {
     vi.useFakeTimers();
     try {
@@ -566,5 +599,80 @@ describe("provider 5xx resilience (MiaRouter-style gateway outages)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("unexpected provider bodies", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const miaConn = () => newConn("miarouter", "mia", { retries: 0 });
+  const miaModel = () => seedModels("miarouter", "mia").find((m) => m.id === "gpt-6.3-astra")!;
+
+  it("classifies a non-JSON 200 response instead of leaking a bare SyntaxError", async () => {
+    const html = "<!DOCTYPE html><html><body>502 Bad Gateway</body></html>";
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(html, { status: 200, headers: { "content-type": "text/html" } })));
+    const err = await chat({ conn: miaConn(), apiKey: "k", model: miaModel(), messages: [{ role: "user", content: "hi" }] }).catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.kind).toBe("server");
+    expect(err.status).toBe(200);
+    expect(err.message).toContain("non-JSON");
+    expect(err.message).toContain("text/html");
+    // The gateway's body can contain credentials or session tokens; it is not echoed.
+    expect(err.message).not.toContain("<!DOCTYPE");
+    expect(err.message).not.toContain("Bad Gateway");
+  });
+
+  it("surfaces a non-streaming body when a stream was requested", async () => {
+    // An event-stream content-type keeps the streaming parser in play; a gateway
+    // that answers HTML instead of SSE frames is still not an empty completion.
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("<!DOCTYPE html><html></html>", { status: 200, headers: { "content-type": "text/event-stream" } })));
+    const err = await chat({ conn: miaConn(), apiKey: "k", model: miaModel(), messages: [{ role: "user", content: "hi" }], onDelta: () => {} }).catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.kind).toBe("server");
+    expect(err.message).toContain("non-event-stream");
+  });
+
+  it("surfaces a JSON error object that arrives with a 200 status", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { message: "gateway busy" } }), { status: 200, headers: { "content-type": "application/json" } })));
+    const err = await chat({ conn: miaConn(), apiKey: "k", model: miaModel(), messages: [{ role: "user", content: "hi" }], onDelta: () => {} }).catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.kind).toBe("server");
+    expect(err.message).toContain("gateway busy");
+  });
+
+  it("still parses ordinary JSON and ordinary event streams", async () => {
+    const bodies: any[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_u: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string);
+      bodies.push(body);
+      if (body.stream) {
+        const enc = new TextEncoder();
+        return new Response(new ReadableStream({ start(c) { c.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: "streamed" } }] })}\n\n`)); c.close(); } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ model: "m", choices: [{ message: { content: "plain" }, finish_reason: "stop" }], usage: { prompt_tokens: 3, completion_tokens: 1 } }), { status: 200 });
+    }));
+    const plain = await chat({ conn: miaConn(), apiKey: "k", model: miaModel(), messages: [{ role: "user", content: "hi" }] });
+    expect(plain.text).toBe("plain");
+    const streamed: string[] = [];
+    const streaming = await chat({ conn: miaConn(), apiKey: "k", model: miaModel(), messages: [{ role: "user", content: "hi" }], onDelta: (d) => streamed.push(d) });
+    expect(streaming.text).toBe("streamed");
+    expect(streamed).toEqual(["streamed"]);
+  });
+});
+
+describe("reasoning parameters", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("omits the reasoning parameter (and the sampling temperature) when the conversation is set to none", async () => {
+    let body: any;
+    vi.stubGlobal("fetch", vi.fn(async (_u: string, init: RequestInit) => {
+      body = JSON.parse(init.body as string);
+      return new Response(JSON.stringify({ model: "m", choices: [{ message: { content: "ok" }, finish_reason: "stop" }], usage: { prompt_tokens: 3, completion_tokens: 1 } }), { status: 200 });
+    }));
+    const conn = newConn("miarouter", "mia", { retries: 0 });
+    const model = seedModels("miarouter", "mia").find((m) => m.id === "gpt-6.3-astra")!;
+    const r = await chat({ conn, apiKey: "k", model, messages: [{ role: "user", content: "hi" }], reasoning: "none", temperature: 0.7 });
+    expect(r.effort).toBeUndefined();
+    expect(body.reasoning_effort).toBeUndefined();
+    expect(body.temperature).toBeUndefined();
   });
 });

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
 import net from 'node:net';
+import http from 'node:http';
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
 
 const freePort = async () => new Promise((resolve, reject) => {
@@ -22,6 +23,95 @@ const decryptFixture = (record, key) => {
   return Buffer.concat([decipher.update(Buffer.from(record.data, 'base64')), decipher.final()]).toString('utf8');
 };
 
+test('provider chat relay: narrow allowlist, honest passthrough, CORS only for approved origins', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'aroman-backend-relay-'));
+  const port = await freePort(); const token = 'relay-test-token-12345678901234567890';
+  const upstream = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (chunk) => { raw += chunk; });
+    req.on('end', () => {
+      const { url } = req;
+      res.setHeader('content-type', 'application/json');
+      if (url.endsWith('/models')) {
+        res.end(JSON.stringify({ data: [{ id: 'relay-model', context_length: 128_000 }] }));
+        return;
+      }
+      if (url.startsWith('/failures')) {
+        res.statusCode = 401;
+        res.end(JSON.stringify({ error: { message: 'Upstream rejected the key', type: 'authentication_error' } }));
+        return;
+      }
+      res.end(JSON.stringify({ relayed: true, method: req.method, url, body: raw ? JSON.parse(raw) : null, authorization: req.headers.authorization || null, xCustomAuth: req.headers['x-custom-auth'] || null, cacheControl: req.headers['cache-control'] || null }));
+    });
+  });
+  await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+  const upstreamPort = upstream.address().port;
+  const child = spawn(process.execPath, ['apps/nexus/backend/server.mjs'], { cwd: process.cwd(), env: { ...process.env, NODE_ENV: 'test', PORT: String(port), HOST: '127.0.0.1', DATA_DIR: dir, AROMAN_BACKEND_TOKEN: token, AROMAN_ALLOWED_ORIGINS: 'https://app.example.test', ALLOW_LOCAL_PROVIDER_URLS: 'true' }, stdio: 'ignore' });
+  t.after(async () => {
+    if (child.exitCode === null) child.kill('SIGTERM');
+    await Promise.race([once(child, 'exit').catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
+    upstream.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${port}`;
+  let ready = false;
+  for (let i = 0; i < 60; i++) { try { if ((await fetch(`${base}/health`)).ok) { ready = true; break; } } catch {} await new Promise(r => setTimeout(r, 100)); }
+  assert.equal(ready, true, 'server should become ready');
+  const workspace = await (await fetch(`${base}/v1/anonymous/workspace`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).json();
+  const anonymousAuth = { authorization: `Bearer ${workspace.token}`, 'content-type': 'application/json' };
+  const upstreamUrl = `http://127.0.0.1:${upstreamPort}/v1`;
+  const relay = (payload, opts = {}) => fetch(`${base}/v1/provider/chat`, {
+    method: 'POST',
+    headers: { ...(anonymousAuth.authorization ? { authorization: anonymousAuth.authorization } : {}), 'content-type': 'application/json', ...(opts.origin ? { origin: opts.origin } : {}) },
+    body: JSON.stringify(payload),
+  });
+
+  const noSession = await fetch(`${base}/v1/provider/chat`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ method: 'POST', path: '/chat/completions', baseUrl: upstreamUrl, auth: 'bearer', apiKey: 'sk-relay-canary', payload: { model: 'm' } }) });
+  assert.equal(noSession.status, 401);
+
+  const httpOpts = { origin: 'https://untrusted.example.test' };
+  const ok = await relay({ method: 'POST', path: '/chat/completions', baseUrl: upstreamUrl, auth: 'bearer', apiKey: 'sk-relay-canary', payload: { model: 'm', messages: [{ role: 'user', content: 'hello' }] } }, httpOpts);
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers.get('cache-control'), 'no-store');
+  assert.equal(ok.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(ok.headers.get('access-control-allow-origin'), null, 'unapproved origins get no CORS grant');
+  const okBody = await ok.json();
+  assert.equal(okBody.relayed, true);
+  assert.equal(okBody.method, 'POST');
+  assert.equal(okBody.url, '/v1/chat/completions');
+  assert.equal(okBody.authorization, 'Bearer sk-relay-canary');
+  assert.equal(okBody.body.model, 'm');
+
+  const models = await relay({ method: 'GET', path: '/models', baseUrl: upstreamUrl, auth: 'x-api-key', apiKey: 'sk-relay-models-canary' });
+  assert.equal(models.status, 200);
+  assert.deepEqual(await models.json(), { data: [{ id: 'relay-model', context_length: 128_000 }] });
+
+  const customHeader = await relay({ method: 'POST', path: '/chat/completions', baseUrl: upstreamUrl, auth: 'custom-header', authHeader: 'x-custom-auth', apiKey: 'sk-custom-canary', payload: { model: 'm' } });
+  assert.equal(customHeader.status, 200);
+  assert.equal((await customHeader.json()).xCustomAuth, 'sk-custom-canary', 'custom auth scheme forwards the configured header name');
+
+  const upstreamFailure = await relay({ method: 'POST', path: '/chat/completions', baseUrl: `http://127.0.0.1:${upstreamPort}/failures/v1`, auth: 'bearer', apiKey: 'sk-relay-canary', payload: { model: 'm' } });
+  assert.equal(upstreamFailure.status, 401, 'upstream error statuses propagate to the caller');
+  assert.match(JSON.stringify((await upstreamFailure.json()).error), /Upstream rejected the key/, 'the upstream error detail still reaches the caller');
+  assert.equal((await relay({ method: 'POST', path: '/chat/completions', baseUrl: upstreamUrl, auth: 'bearer', apiKey: 'sk-x', payload: { padding: 'x'.repeat(600_000) } })).status, 200, 'large context payloads are relayed, not rejected at 500 KB');
+
+  const badPath = await relay({ method: 'POST', path: '/admin/secrets', baseUrl: upstreamUrl, auth: 'bearer', apiKey: 'sk-x', payload: { model: 'm' } });
+  assert.equal(badPath.status, 400);
+  const badMethod = await relay({ method: 'DELETE', path: '/chat/completions', baseUrl: upstreamUrl, auth: 'bearer', apiKey: 'sk-x', payload: { model: 'm' } });
+  assert.equal(badMethod.status, 400);
+  const getOnPostPath = await relay({ method: 'GET', path: '/chat/completions', baseUrl: upstreamUrl, auth: 'bearer', apiKey: 'sk-x' });
+  assert.equal(getOnPostPath.status, 400);
+  const badHost = await relay({ method: 'POST', path: '/chat/completions', baseUrl: 'https://169.254.169.254/v1', auth: 'bearer', apiKey: 'sk-x', payload: { model: 'm' } });
+  assert.equal(badHost.status, 400, 'private/link-local endpoints are rejected');
+  const noKey = await relay({ method: 'POST', path: '/chat/completions', baseUrl: upstreamUrl, auth: 'bearer', payload: { model: 'm' } });
+  assert.equal(noKey.status, 400, 'missing API key is rejected');
+  const disallowedScheme = await relay({ method: 'POST', path: '/chat/completions', baseUrl: upstreamUrl, auth: 'basic', payload: { model: 'm' } });
+  assert.equal(disallowedScheme.status, 400);
+
+  const allowedCors = await relay({ method: 'POST', path: '/chat/completions', baseUrl: upstreamUrl, auth: 'bearer', apiKey: 'sk-relay-canary', payload: { model: 'm' } }, { origin: 'https://app.example.test' });
+  assert.equal(allowedCors.headers.get('access-control-allow-origin'), 'https://app.example.test', 'approved origins get CORS grant');
+});
+
 test('job backend health, auth, input validation, queue submission and status', async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'aroman-backend-'));
   const legacyJob = { id: 'legacy-job-migration', status: 'queued', attempts: 0, createdAt: new Date().toISOString(), runAt: Date.now() + 60 * 60_000, input: { apiUrl: 'https://api.example.test/v1/chat/completions', apiKey: 'legacy-plaintext-job-secret', model: 'test-model', messages: [{ role: 'user', content: 'legacy test' }] } };
@@ -29,7 +119,11 @@ test('job backend health, auth, input validation, queue submission and status', 
   await writeFile(path.join(dir, 'jobs.json'), JSON.stringify([legacyJob, legacyResultJob]), { mode: 0o600 });
   const port = await freePort(); const token = 'test-token-12345678901234567890';
   const child = spawn(process.execPath, ['apps/nexus/backend/server.mjs'], { cwd: process.cwd(), env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: dir, AROMAN_BACKEND_TOKEN: token, AROMAN_ALLOWED_ORIGINS: 'https://app.example.test', WORKER_CONCURRENCY: '1' }, stdio: 'ignore' });
-  t.after(async () => { child.kill('SIGTERM'); await rm(dir, { recursive: true, force: true }); });
+  t.after(async () => {
+    if (child.exitCode === null) child.kill('SIGTERM');
+    await Promise.race([once(child, 'exit').catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
+    await rm(dir, { recursive: true, force: true });
+  });
   const base = `http://127.0.0.1:${port}`;
   let ready = false;
   for (let i = 0; i < 60; i++) { try { if ((await fetch(`${base}/health`)).ok) { ready = true; break; } } catch {} await new Promise(r => setTimeout(r, 100)); }

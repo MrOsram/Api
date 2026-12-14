@@ -296,8 +296,11 @@ Aroman is phone-first, not phone-tolerated:
 
 ## Notes & limitations
 
-* Providers must allow browser calls (CORS). A blocked provider reports a
-  network/CORS error — there is intentionally no proxy.
+* Providers must allow browser calls (CORS). When a configured backend is set
+  up, a browser-blocked call falls back to the backend's narrow provider relay
+  (`POST /v1/provider/chat` — allow-listed provider paths, HTTPS public hosts,
+  bounded payload) so a blocked provider still answers; without a backend the
+  provider reports the same network/CORS error as before.
 * Seed prices/capabilities come from public docs and may drift; use "Fetch models"
   and edit per model in Providers.
 * Tests use mocked APIs; they do not prove connectivity to a real provider.
