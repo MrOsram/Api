@@ -55,14 +55,14 @@ Node: HTTP server → AccountStore و jobs.json رمز‌شده روی دیسک�
 
 ## نتایج اعتبارسنجی
 
-- `npm test`: **۲۲ فایل تست، ۲۲۳ تست موفق** (پس از همگام‌سازی با شش commit جدید main).
+- `npm test`: **۲۳ فایل تست، ۲۳۲ تست موفق** (پس از همگام‌سازی با شش commit جدید main).
 - `npm run test:backend`: **۶ تست موفق**؛ شامل Node، Worker با MemoryD1، چرخش کلید و کنترل‌های شبکهٔ خروجی.
 - `npm run build`: موفق؛ Vite build و TypeScript `tsc --noEmit` از مسیر build اجرا شدند.
 - `npm audit --prefix apps/nexus --audit-level=moderate`: **۰ آسیب‌پذیری**.
 - `npm --prefix apps/nexus run i18n:check`: پوشش فارسی کامل (۹۶۳ کلید استفاده‌شده از ۱۱۹۳ کلید دیکشنری در نسخهٔ نهایی).
 - `git diff --check` و `node --check` برای ماژول‌های backend: موفق.
 - Chromium: هر ۱۶ view در 1440px و 390px باز شد؛ عرض سند در تمام viewها برابر viewport بود و `pageerror` ثبت نشد. سه صفحهٔ فارسی RTL موبایل نیز عرض 390px داشتند و سرریز افقی نداشتند.
-- محدودیت‌ها: در Chromium درخواست فونت خارجی fail شد و دو درخواست `/health` در حالت Vite-only 404 شدند؛ در هر دو مورد fallback اپ کار کرد. Docker، اجرای media binaries، API واقعی provider، D1/Queue زنده و deploy واقعی در این ممیزی اجرا نشدند. آزمون cross-device واقعی به backend زنده انجام نشد.
+- محدودیت‌ها: Chromium sweep پیش از sync نهایی با ۱۰ commit جدید main اجرا شد و بعد از آن تکرار نشد. در همان sweep درخواست فونت خارجی fail شد و دو درخواست `/health` در حالت Vite-only 404 شدند؛ در هر دو مورد fallback اپ کار کرد. Docker، اجرای media binaries، API واقعی provider، D1/Queue زنده و deploy واقعی در این ممیزی اجرا نشدند. آزمون cross-device واقعی به backend زنده انجام نشد.
 - lint script/config در repository تعریف نشده است؛ lint مستقل اجرا نشد. Typecheck از build اجرا شد.
 - Build موفق شد، اما Rollup دو هشدار دربارهٔ annotationهای `@__PURE__` داخل فایل‌های Zod چاپ کرد؛ تست‌های React نیز هشدارهای قبلی `act()` داشتند. هیچ‌کدام موجب شکست build یا suite نشد.
 
@@ -70,7 +70,7 @@ Node: HTTP server → AccountStore و jobs.json رمز‌شده روی دیسک�
 
 | بُعد | نتیجه و شواهد |
 |---|---|
-| A. Functional / logic | مسیرهای اصلی account، workspace، job و provider validation با backend tests؛ ۲۲۳ تست فرانت‌اند. |
+| A. Functional / logic | مسیرهای اصلی account، workspace، job و provider validation با backend tests؛ ۲۳۲ تست فرانت‌اند. |
 | B. Frontend / UI | Chromium روی ۱۶ view دسکتاپ/موبایل و RTL منتخب؛ بدون overflow افقی یا page exception. |
 | C. Backend / API | auth، CORS، status، input bounds، key isolation، endpoint checks و job persistence پوشش تست دارند. |
 | D. Database / integrity | optimistic version conflict، جداسازی account و رمزگذاری/migration داده در تست‌ها؛ D1 واقعی و migrationهای زنده بررسی نشدند. |
@@ -82,7 +82,7 @@ Node: HTTP server → AccountStore و jobs.json رمز‌شده روی دیسک�
 | J. Build / runtime | root production site build و TypeScript check موفق؛ Docker runtime ساخته نشد. |
 | K. Deployment / infrastructure | workflowهای Pages و Cloudflare موجودند؛ secrets، DNS/TLS، D1 و deploy در حساب زنده بررسی نشدند. |
 | L. UX / accessibility | Chromium responsive و تست‌های keyboard/model picker موجودند؛ axe، screen reader و آزمون دستی کامل دسترس‌پذیری اجرا نشد. |
-| M. Testing / reliability | frontend 223/223 و backend 6/6؛ هشدارهای قبلی React `act()` در test stderr باقی‌اند ولی شکست تست نیستند. |
+| M. Testing / reliability | frontend 232/232 و backend 6/6؛ هشدارهای قبلی React `act()` در test stderr باقی‌اند ولی شکست تست نیستند. |
 | N. Logging / observability | مدیریت خطا و محدودسازی پیام وجود دارد؛ tracing، metrics، audit trail و alert عملیاتی کامل نیستند. |
 | O. Business logic / requirements | حساب/workspace و provider key به‌ازای فرد جدا هستند؛ API key فقط توسط خود کاربر وارد می‌شود و کلیدها در workspace sync نیستند. |
 
