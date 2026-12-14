@@ -228,7 +228,7 @@ was ported rather than dropped:
 
 | Astra feature | Now in Aroman |
 |---|---|
-| Instrument strip: live tokens in/out/cached, cost, context pressure, provider health, keys in RAM, failed calls, clock | `ui/InstrumentStrip.tsx`, a footer under every view (`CTX` reads the active conversation, `PROVIDERS LIVE` counts enabled providers with a key in memory) |
+| Instrument strip: live tokens in/out/cached, cost, context pressure, provider health, keys in RAM, local persistence and cloud sync | `ui/InstrumentStrip.tsx`, a footer under every view; the cloud indicator opens account sync settings and shows conflict/offline states |
 | `LOCAL → SAVED` write indicator | `saving`/`savedAt` in the store, fed by the real IndexedDB flush; click the chip to flush now |
 | Per-message execution trace (route → model → tool → error) with timestamps | `Message.trace`, written by `state/chat.ts` and rendered by the *Execution trace* disclosure on every assistant reply — persisted, so it survives a reload |
 | **Honest tool registry**: every tool declares `native` / `provider` / `network-limited` / `unavailable` | `toolRegistry()` + `UNAVAILABLE_TOOLS` in `core/tools.ts`, shown at the top of **Skills & Tools → Tools** with the reason each impossible tool is impossible |
