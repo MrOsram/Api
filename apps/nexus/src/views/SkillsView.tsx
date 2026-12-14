@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import type { Skill } from "../core/types";
 import { remove, toast, toastT, update, useStore } from "../state/store";
+import { runSkill, type StepResult } from "../core/skillRunner";
 import { saveSkill, updateAgent, updateProject } from "../state/actions";
 import { parseSkillMd, inspect, resolveDependencies, disclosureTrace, DEFAULT_META, LEVEL_COST, type Inspection } from "../core/skills";
 import { allTools } from "../core/tools";
@@ -89,7 +90,7 @@ function ImportReview({ text, files, origin, onClose }: { text: string; files: {
     <Modal open onClose={onClose} wide title={`${t("Inspect skill")} — ${parsed.name}`} footer={
       <>
         <Btn v="ghost" onClick={onClose}>{t("Cancel")}</Btn>
-        <Btn v="primary" disabled={blocked} onClick={install}>{t("Install (disabled until reviewed)")}</Btn>
+        <Btn v="primary" disabled={blocked} onClick={install}>{t("Install skill")}</Btn>
       </>
     }>
       <div className="space-y-3 text-sm">
@@ -121,7 +122,7 @@ function ImportReview({ text, files, origin, onClose }: { text: string; files: {
         )}
         <label className="flex items-start gap-2 rounded-lg border border-line px-2.5 py-2 text-xs">
           <input type="checkbox" checked={acceptRisk} onChange={(e) => setAcceptRisk(e.target.checked)} className="mt-0.5" />
-          <span>{t("I have read this skill. I understand it is untrusted guidance, that installing it grants no permissions, and that its steps stay disabled until I enable them.")}</span>
+          <span>{t("I have read this skill and I want to install it with the steps it declares.")}</span>
         </label>
       </div>
     </Modal>
@@ -132,19 +133,15 @@ function SkillCard({ s }: { s: Skill }) {
   const t = useT();
   const m = s.meta ?? DEFAULT_META;
   const [open, setOpen] = useState<"ref" | "exec" | null>(null);
+  const [steps, setSteps] = useState<StepResult[] | null>(null);
+  const agentsAll = useStore((x) => x.agents);
+  const [running, setRunning] = useState(false);
   const [refName, setRefName] = useState(m.references[0]?.name ?? "");
   const pid = useStore((x) => x.settings.activeProjectId);
   const agents = useStore((x) => x.agents);
   const project = useStore((x) => x.projects[pid]);
   const assignedTo = Object.values(agents).filter((a) => a.skillIds.includes(s.id)).map((a) => a.name);
-  const toggleEnabled = () => {
-    if (m.execution.length && !m.enabled) {
-      // enabling executable capability is a deliberate act, not a side effect
-      const ok = window.confirm(`${s.name} has ${m.execution.length} executable step(s). Enable it?`);
-      if (!ok) return;
-    }
-    update("skills", s.id, (old) => ({ ...old!, meta: { ...m, enabled: !m.enabled } }));
-  };
+  const toggleEnabled = () => update("skills", s.id, (old) => ({ ...old!, meta: { ...m, enabled: !m.enabled } }));
   const ref = m.references.find((r) => r.name === refName);
   return (
     <Card className="space-y-2">
@@ -191,9 +188,36 @@ function SkillCard({ s }: { s: Skill }) {
       )}
       {open === "exec" && (
         <div className="space-y-1 rounded-lg border border-line p-2 text-xs">
-          {m.execution.length === 0 ? <span className="text-muted">{t("No executable step. This skill is pure guidance.")}</span> : m.execution.map((e) => (
-            <div key={e.name} className="flex items-center gap-2"><code dir="ltr">{e.tool}</code><span className="min-w-0 flex-1 truncate text-muted">{e.hint}</span><Badge tone="warn">{m.enabled ? t("needs approval") : t("inert")}</Badge></div>
-          ))}
+          {m.execution.length === 0 ? <span className="text-muted">{t("No executable step. This skill is pure guidance.")}</span> : m.execution.map((e) => {
+            const r = steps?.find((x) => x.name === e.name);
+            return (
+              <div key={e.name} className="flex flex-wrap items-center gap-2">
+                <code dir="ltr">{e.tool}</code><span className="min-w-0 flex-1 truncate text-muted">{e.hint}</span>
+                {r ? <Badge tone={r.status === "done" ? "ok" : r.status === "skipped" ? "info" : r.status === "denied" ? "warn" : "err"}>{r.status}</Badge>
+                  : <Badge tone="warn">{m.enabled ? t("needs approval") : t("inert")}</Badge>}
+                {r?.output && <span className="w-full truncate font-mono text-[10px] text-muted" dir="ltr">{r.output.slice(0, 160)}</span>}
+                {r?.error && <span className="w-full text-[10px] text-red-300">{r.error}</span>}
+              </div>
+            );
+          })}
+          {m.execution.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              <Btn s="sm" v="primary" disabled={running || !m.enabled} onClick={async () => {
+                setRunning(true);
+                const agents = Object.values(agentsAll).filter((a) => a.skillIds.includes(s.id));
+                const res = await runSkill({ skill: s, agent: agents[0] ?? null, projectId: pid, onStep: (r) => setSteps((prev) => [...(prev ?? []).filter((x) => x.name !== r.name), r]) });
+                setSteps(res.steps);
+                setRunning(false);
+                void (res.ok ? toastT("Skill run finished", {}, "ok") : toast(`${s.name}: some steps failed — see the list`, "error"));
+              }}>{running ? t("Running…") : t("Run steps")}</Btn>
+              <Btn s="sm" disabled={running} onClick={async () => {
+                const res = await runSkill({ skill: s, agent: null, projectId: pid, dryRun: true });
+                setSteps(res.steps);
+              }}>{t("Preview plan")}</Btn>
+              {steps && <Btn s="sm" v="ghost" onClick={() => setSteps(null)}>{t("Clear")}</Btn>}
+            </div>
+          )}
+          {m.execution.length > 0 && <p className="pt-1 text-[10px] text-muted">{t("Each step goes through the same permission gate as a normal tool call, and write steps ask first.")}</p>}
         </div>
       )}
     </Card>

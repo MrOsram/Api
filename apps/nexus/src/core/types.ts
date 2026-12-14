@@ -208,6 +208,8 @@ export interface Settings {
   persistSecrets: boolean; reducedMotion: boolean; dailyBudgetUsd?: number;
   /** Routing policy preset; the weight profile lives in core/rules.ts. */
   routingPolicy?: "economy" | "balanced" | "quality" | "private";
+  /** How many tool schemas the model may see per request (default 4). */
+  maxToolsPerRequest?: number;
   /** User-edited ranking weights; overrides the preset when set. */
   selectionWeights?: Partial<Record<"suitability" | "quality" | "reliability" | "cost" | "latency" | "privacy", number>>;
 }

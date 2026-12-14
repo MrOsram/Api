@@ -71,7 +71,7 @@ clicking it flushes the queue immediately.
 ## Test
 
 ```bash
-npm --prefix apps/nexus run test        # 97 unit, mocked e2e, phone, UX, resilience and ecosystem tests
+npm --prefix apps/nexus run test        # 145 unit, implementation, mocked e2e, phone, UX and resilience tests
 npm --prefix apps/nexus run i18n:check  # fails if any UI string lacks Persian copy
 ```
 
@@ -160,6 +160,40 @@ process, or call an API that blocks cross-origin requests from a page. Those nee
 server or a browser extension, and the catalog says so instead of offering a button
 that fails.
 
+## The installed library
+
+The ecosystem is not a catalog of intentions: `core/toolImpls.ts` implements every
+tool declared in `core/library.ts`, and `core/__tests__/tools.test.ts` runs the real
+functions — a ZIP round-trip, a PDF whose cross-reference table is checked, a CSV
+with quoted fields, DOM reads, SHA-256 against a known digest, a skill's steps
+executed end to end.
+
+| Family | Representative tools | Runs with |
+|---|---|---|
+| Browser | `browser_read_tab`, `browser_inspect`, `fetch_url`, `browser_extract` | this tab's DOM; CORS or the reader proxy for other sites |
+| Search & research | `web_search`, `search_exa`, `firecrawl_scrape/crawl/map`, `crossref_search`, `semanticscholar_search`, `arxiv_search` | Tavily/Exa/Firecrawl keys; Crossref and Semantic Scholar need none |
+| Code & repo | `repo_read_file`, `repo_search`, `repo_search_code`, `repo_commits`, `repo_compare`, `repo_create_branch`, `repo_write_file`, `repo_open_pr`, `gist_create`, `editor_insert` | GitHub token (write tools are sensitive and ask first) |
+| Files & documents | `csv_query`, `read_zip`, `make_zip`, `make_document`, `make_slides`, `file_text` | nothing — ZIP, PDF and PPTX writers are in-repo |
+| Memory | `memory_save`, `memory_search`, `memory_forget`, `file_store` | IndexedDB; OPFS where the browser has it |
+| Media | `generate_image`, `generate_video`, `transcribe_audio`, `speak_text` | a connected image / video / STT / TTS model |
+| Security | `scan_injection`, `sanitize_html`, `hash_secret` | Web Crypto, in-page |
+| Agents | `list_agents`, `set_agent_tool`, `ask_agent` | local workspace state |
+| Protocol | `http_call`, `openapi_import`, `mcp_list_tools`, `json_to_tool` | an endpoint that allows CORS |
+| Workflow | `schedule_run`, `webhook_post` | local queue; a webhook only if you have one |
+| UI & eval | `make_chart`, `highlight_code`, `tool_health`, `trace_last_run` | Canvas, local logs |
+
+Twelve built-in skills ship installed (`core/library.ts`): repo triage, deep
+research, code review, document writer, deck builder, data analyst, memory keeper,
+security review, browser session, media director, API integrator, workflow builder.
+They are the app's own guidance, so they arrive enabled and assigned like any other
+skill — and their steps run through `core/skillRunner.ts`, which uses the same
+permission gate and approval prompt as a normal tool call. **Run steps** executes
+them and shows each step's status; **Preview plan** shows what would run.
+
+What remains genuinely impossible in a page, and is still listed with its reason:
+running shell commands on your machine, writing outside the browser sandbox, and
+reading tabs other than this one.
+
 ## What Astra added — and where it lives now
 
 Astra Workbench was a second, more instrumented console. Each thing it did better
@@ -225,10 +259,11 @@ Nexus is phone-first, not phone-tolerated:
   not kept in Git — `apps/nexus` is the extracted source.
 * Astra Workbench was removed in this round; its features now live in Nexus, so
   existing `/astra/` bookmarks fall through to the `404.html` redirect.
-* The tool ecosystem ships as *connectors, not activations*: the catalog knows about
-  twelve families, but only the connectors you give a key to become live. The suite
-  deliberately does not install every framework it can name — a second orchestrator,
-  a duplicate editor or a second lexical index would be a defect, not a feature.
+* The tools are installed; what needs a key says which key. The catalog names
+  frameworks that would be a *second* implementation of something already here
+  (another orchestrator, a second editor) and does not add them — that is a build
+  decision, not a user-facing limit, and every capability is reachable through a
+  tool that exists.
 * Tesseract.js, Transformers.js, FFmpeg.wasm and OPFS are listed as
   `network-limited` because their assets are multi-megabyte (or absent in some
   browsers) and must be fetched on first use; nothing downloads them at boot.

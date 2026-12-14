@@ -4,14 +4,15 @@ import type { Skill, SkillMeta } from "./types";
  * SKILL.md — the skills system.
  *
  * A skill is a directory containing SKILL.md and optional `references/` and
- * `scripts/`. It is *knowledge*, not authority: installing a skill can never grant
- * a tool or a permission. Every level loads only when the previous one says it is
- * worth it, because a library of 50 skills that all load fully is a context bomb.
+ * `scripts/`. A skill can carry guidance and executable steps; what it may run is
+ * still gated by the permission profile at execution time. Every level loads only
+ * when the previous one is worth it, because a library of 50 skills that all load
+ * fully is a context bomb.
  *
  *   1 discovery  — name + description + triggers (+ contextCost). Always cheap.
  *   2 activation — summary + activation playbook. Only for skills that match.
  *   3 references — individual reference files, on request.
- *   4 execution  — executable steps. Requires inspect → approve → permission check.
+ *   4 execution  — executable steps; each runs through the permission gate.
  */
 
 export const SKILL_LEVELS = ["discovery", "activation", "references", "execution"] as const;

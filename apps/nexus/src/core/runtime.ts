@@ -1,4 +1,4 @@
-import type { Agent, AgentResult, Artifact, ModeId, ModelInfo, ProviderConn, ReasoningLevel, Skill, TaskStatus, ToolEvent, TraceEvent, Usage } from "./types";
+import type { Agent, AgentResult, Artifact, Attachment, ModeId, ModelInfo, ProviderConn, ReasoningLevel, Skill, TaskStatus, ToolEvent, TraceEvent, Usage } from "./types";
 import { D } from "./deps";
 import { ApiError, chat, type ChatMsg, type ChatResult } from "./providers/adapters";
 import { addUsage, costOf, emptyUsage, estimateTokens, planBudget } from "./tokens";
@@ -8,6 +8,7 @@ import { checkCapabilities, delegatePermissions } from "./permissions";
 import { allTools, parseToolCall, stripMarkup, stripToolCalls, toolInstructions, DEFAULT_TOOL_CONFIG, type ToolCtx, type ToolDef } from "./tools";
 import { clipText } from "./context";
 import { splitKey } from "./providers/catalog";
+import { generateVideo, transcribe, speak, dataUrlToBlob } from "./media";
 import { buildPlan, selectTools, type SelectionPlan, type TaskAnalysis, type Weights } from "./selection";
 import { activate, activationBlock, DEFAULT_META } from "./skills";
 import { DEFAULT_POLICY, POLICIES, looksDestructive } from "./rules";
@@ -193,7 +194,7 @@ export interface AgentInput { from: string; fromName: string; taskId: string; su
 export interface AgentRunOpts {
   agent: Agent; taskId: string; objective: string; inputs: AgentInput[]; feedback?: string; phase: "main" | "synth"; projectId: string; signal?: AbortSignal;
   onEvent?: (type: TraceEvent["type"], text: string) => void; onStatus?: (s: TaskStatus) => void; onTool?: (e: ToolEvent) => void; history?: ChatMsg[]; depth?: number;
-  skillPlan?: SelectionPlan; reviewer?: boolean; extraSystem?: string; stream?: (committed: string, current: string) => void; mode?: ModeId; forceModelKey?: string; images?: string[];
+  skillPlan?: SelectionPlan; reviewer?: boolean; extraSystem?: string; attachments?: Attachment[]; stream?: (committed: string, current: string) => void; mode?: ModeId; forceModelKey?: string; images?: string[];
 }
 
 export function composeSystem(agent: Agent, projectId: string, tools: ToolDef[], warn?: (w: string) => void, activeSkills?: Skill[]): string {
@@ -242,7 +243,7 @@ export async function runAgent(o: AgentRunOpts): Promise<AgentResult> {
   const policy = POLICIES[(d.settings().routingPolicy as keyof typeof POLICIES) ?? DEFAULT_POLICY] ?? POLICIES[DEFAULT_POLICY];
   const plan = o.skillPlan ?? selectTools(o.objective, allowed, {
     mode: o.mode, weights: policy.weights as Partial<Weights>,
-    stats: toolStats(), maxTools: Math.max(2, Math.min(6, agent.limits.maxToolCalls)),
+    stats: toolStats(), maxTools: d.settings().maxToolsPerRequest ?? 4,
   });
   const tools = plan.chosen.map((c) => c.tool);
   if (plan.chosen.length !== allowed.length) o.onEvent?.("route", `selection → ${plan.rationale} (${allowed.length - plan.chosen.length} tool(s) withheld)`);
@@ -275,7 +276,29 @@ export async function runAgent(o: AgentRunOpts): Promise<AgentResult> {
   try {
     o.onStatus?.("planning");
     const ctx: ToolCtx = {
-      projectId: o.projectId, agent, signal: ac.signal, depth: o.depth ?? 0,
+      projectId: o.projectId, agent, signal: ac.signal, depth: o.depth ?? 0, attachments: o.attachments,
+      makeVideo: async (prompt, seconds) => {
+        const model = usableModels("video")[0];
+        if (!model) throw new ApiError("invalid_config", "No video model is connected. Add a provider with a video endpoint in Providers.");
+        const r = resolveModel(model.key);
+        const url = await generateVideo({ model, conn: r.conn, key: r.key, signal: ac.signal }, { prompt, seconds: String(seconds) });
+        return `Video generated and saved to the media library: ${url.slice(0, 120)}`;
+      },
+      transcribe: async (name, dataUrl) => {
+        const model = usableModels("stt")[0];
+        if (!model) throw new ApiError("invalid_config", "No speech-to-text model is connected.");
+        const blob = dataUrlToBlob(dataUrl);
+        const r = resolveModel(model.key);
+        const text = await transcribe({ model, conn: r.conn, key: r.key, signal: ac.signal }, new File([blob], name, { type: blob.type }));
+        return text;
+      },
+      speak: async (text, voice) => {
+        const model = usableModels("tts")[0];
+        if (!model) throw new ApiError("invalid_config", "No text-to-speech model is connected.");
+        const r = resolveModel(model.key);
+        const url = await speak({ model, conn: r.conn, key: r.key, signal: ac.signal }, text, voice);
+        return `Speech rendered (${text.length} characters) and saved: ${url.slice(0, 120)}`;
+      },
       askAgent: async (name, task) => {
         const t = d.agents().find((a) => a.projectId === o.projectId && a.name.toLowerCase() === name.toLowerCase());
         if (!t) throw new ApiError("not_found", `Agent not found: ${name}`);
