@@ -47,6 +47,11 @@ describe("selection", () => {
     expect(p.chosen.map((c) => c.tool.id)).toEqual(expect.arrayContaining(["repo_tree"]));
     expect(p.chosen).not.toContainEqual(expect.objectContaining({ tool: expect.objectContaining({ id: "memory_save" }) }));
   });
+  it("keeps tool schemas within the configured prompt budget", () => {
+    const p = selectTools("search the web and summarize the latest research", TOOLS, { maxTools: 2 });
+    expect(p.chosen.length).toBeLessThanOrEqual(2);
+    expect(p.chosen.every((candidate) => ["web_search", "fetch_url"].includes(candidate.tool.id))).toBe(true);
+  });
   it("ranks a tool with local cost above a paid third party under a private policy", () => {
     const sc = rank([toCandidate(TOOLS[0]), toCandidate(TOOLS[2])], classify("explain this repo"), { weights: POLICIES.private.weights });
     expect(sc.find((s) => s.candidate.tool.id === "repo_tree")!.score).toBeGreaterThan(sc.find((s) => s.candidate.tool.id === "web_search")!.score);

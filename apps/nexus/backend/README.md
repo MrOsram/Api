@@ -1,10 +1,10 @@
-# Aroman personal-workspace and background service (opt-in)
+# Aroman full-stack API and background service
 
 A standalone Node.js 20+ backend provides individual accounts, tenant-isolated workspace snapshots, a per-account encrypted API-key vault, account-scoped jobs, and the optional background job runner and video-tool MCP server. Every person creates their own account and manually supplies their own provider API keys; there are no shared or preloaded user keys. API keys are encrypted at rest with a private 32-byte key in `DATA_DIR/encryption.key`, and the API returns a key only to its authenticated owner on the explicit `/key` route. Workspace snapshots are isolated by account and protected with optimistic version checks.
 
-The browser workspace remains local-first until a user signs in. The account panel then synchronizes all workspace collections and settings automatically, after safely restoring the cloud copy, backing up to an empty account, or asking the user to choose when both copies have data. Version checks prevent silent cross-device overwrites; detected conflicts pause synchronization until the user chooses a copy. Provider keys are excluded from workspace snapshots and remain local unless the user explicitly uploads/imports them through the encrypted account vault.
+The production product is a full-stack deployment. After sign-in, the account panel synchronizes workspace collections and settings, restores the cloud copy or asks which copy to use when local data differs. Version checks prevent silent cross-device overwrites. Provider keys can be explicitly uploaded/imported through the encrypted account vault.
 
-The service is opt-in; its REST API can be used independently. This is **not** a server-side copy of the full Aroman runtime: browser tools, local files, and the UI's multi-step orchestration still run in the browser. The `provider` aliases `miarouter`, `coarena`, and `coarena-anthropic` preconfigure their endpoints for background jobs; other providers can use the supported protocols directly.
+The API complements the React frontend; this is **not** a server-side copy of the full Aroman runtime: browser tools, local files, and UI multi-step orchestration still run in the browser. The `provider` aliases `miarouter`, `coarena`, and `coarena-anthropic` preconfigure their endpoints for background jobs; other providers can use the supported protocols directly.
 
 ## Deploy
 
@@ -18,6 +18,24 @@ node apps/nexus/backend/server.mjs
 ```
 
 Run behind a TLS reverse proxy on an always-on host; bind only through your infrastructure firewall. `DATA_DIR` must be private durable storage and backed up securely. Accounts and jobs use atomic JSON snapshots; the service is a **single-process** queue and store, so do not run multiple replicas against one data directory. Protect the full data volume: `encryption.key` is required to decrypt users' provider keys and must be included in protected backups. Use a strong unique `AROMAN_BACKEND_TOKEN` for trusted operator/MCP access; never put it in public client-side source. End users authenticate with their own account tokens, which are distinct from the operator token. Add TLS, monitoring, backup/restore drills, and retention policies before public production deployment.
+
+## Self-hosted full-stack website (frontend + backend)
+
+For one-origin deployment on your own Docker host, Caddy terminates HTTPS and
+routes `/v1/*`, `/health`, and `/mcp` to Node; all other paths go to the built
+React frontend. Point DNS at the host and use a valid public domain so Caddy can
+issue TLS certificates.
+
+```sh
+cp apps/nexus/backend/.env.example apps/nexus/backend/.env
+# Set SITE_DOMAIN, SITE_ORIGIN, and a unique AROMAN_BACKEND_TOKEN in .env.
+docker compose --env-file apps/nexus/backend/.env \\
+  -f apps/nexus/backend/docker-compose.production.yml up --build -d
+```
+
+The backend URL in the account panel defaults to the current site origin. This
+Docker stack is the self-hosted alternative to the Cloudflare full-stack
+configuration in `cloudflare/README.md`; GitHub Pages is only a static demo.
 
 ### Container deployment
 

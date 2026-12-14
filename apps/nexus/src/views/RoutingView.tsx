@@ -75,8 +75,8 @@ export function RoutingView() {
               <div className="flex flex-wrap items-end gap-3 pt-1">
                 <label className="flex items-center gap-2 text-xs">
                   <span className="text-muted">{t("Tool schemas per request")}</span>
-                  <input type="number" min={1} max={24} value={settings.maxToolsPerRequest ?? 4}
-                    onChange={(e) => patchSettings({ maxToolsPerRequest: Math.max(1, Math.min(24, Number(e.target.value) || 4)) })}
+                  <input type="number" min={1} max={24} value={settings.maxToolsPerRequest ?? 3}
+                    onChange={(e) => patchSettings({ maxToolsPerRequest: Math.max(1, Math.min(24, Number(e.target.value) || 3)) })}
                     className="h-7 w-16 rounded-md border border-line bg-panel2 px-2 text-xs" aria-label={t("Tool schemas per request")} />
                 </label>
                 <Btn s="sm" onClick={() => patchSettings({ selectionWeights: undefined, maxToolsPerRequest: undefined })}>{t("Reset to policy defaults")}</Btn>

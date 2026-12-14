@@ -252,7 +252,7 @@ export async function runAgent(o: AgentRunOpts): Promise<AgentResult> {
   const policy = POLICIES[(d.settings().routingPolicy as keyof typeof POLICIES) ?? DEFAULT_POLICY] ?? POLICIES[DEFAULT_POLICY];
   const plan = o.skillPlan ?? selectTools(o.objective, allowed, {
     mode: o.mode, weights: policy.weights as Partial<Weights>,
-    stats: toolStats(), maxTools: d.settings().maxToolsPerRequest ?? 4,
+    stats: toolStats(), maxTools: d.settings().maxToolsPerRequest ?? 3,
   });
   const tools = plan.chosen.map((c) => c.tool);
   if (plan.chosen.length !== allowed.length) o.onEvent?.("route", `selection → ${plan.rationale} (${allowed.length - plan.chosen.length} tool(s) withheld)`);

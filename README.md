@@ -1,6 +1,7 @@
 # Aroman
 
-One complete, local-first, browser-only multi-agent AI workspace.
+A full-stack multi-agent AI workspace: a React frontend paired with an account,
+workspace-sync, encrypted provider-key, and jobs API.
 
 ```
 /                Aroman — dark, dense, chat-first console with instruments
@@ -10,23 +11,19 @@ Astra Workbench used to ship beside Aroman as a second app. Its distinguishing
 features were ported into Aroman (see [What Astra added](#what-astra-added--and-where-it-lives-now))
 and the app was removed, so there is one workspace to maintain instead of two.
 
-Live site: **https://mrosram.github.io/Api/**
+The production path is a **single full-stack deployment**. For a managed edge
+stack, deploy the frontend and backend together on Cloudflare Workers; see
+[`apps/nexus/backend/cloudflare/README.md`](apps/nexus/backend/cloudflare/README.md)
+for Worker, D1, Queues, secrets, and deploy steps. For a self-hosted Docker
+installation, the repository also provides Caddy + Nginx + Node in one
+same-origin deployment; see [`apps/nexus/backend/README.md`](apps/nexus/backend/README.md).
+The app syncs workspace collections and settings after sign-in; provider keys
+can be explicitly encrypted into the account vault. The React UI and orchestration
+run in the browser, while account services and background jobs run in the API.
+FFmpeg/Whisper media tools require a separate host.
 
-Every build is a single self-contained `index.html` (assets inlined), so it also
-works when opened from disk, from a phone's home screen, or from any static
-host. The default experience remains local-first with no telemetry: API keys live in
-your browser (memory by default, optional AES-GCM vault) and requests go straight
-to providers. An optional, separately deployed backend provides per-person accounts, isolated
-workspace snapshots, an encrypted provider-key vault, and background jobs that
-continue after the phone/browser disconnects; see
-[`apps/nexus/backend/README.md`](apps/nexus/backend/README.md). After signing in at
-**Settings → Personal account & workspace**, the app automatically syncs all
-workspace collections and settings. It detects the API automatically when both
-are served by the same Cloudflare Worker; for a separately hosted API, enter its
-URL there. Provider keys remain browser-local by default, but can be explicitly
-uploaded to or imported from the account's encrypted vault.
-
-For a single Cloudflare deployment that serves both the frontend and account/workspace API from one `workers.dev` URL, follow [`apps/nexus/backend/cloudflare/README.md`](apps/nexus/backend/cloudflare/README.md). It includes the D1, Queues, secrets, and deploy steps. The app itself still runs in the browser; FFmpeg/Whisper media tools require a separate host.
+GitHub Pages remains available as a **static demo** and does not provide the
+full-stack account and workspace services.
 
 The site has **no landing/banner page**: the root URL opens the workspace
 directly (EN / FA switch lives in the sidebar).
@@ -241,8 +238,8 @@ graph editor with its own undo history.
 
 ## Failure paths
 
-A static, local-first app has no server to fall back on, so both consoles own
-their failure states:
+The frontend and API each own their failure states, so rendering, storage, or
+network issues cannot silently blank the workspace:
 
 * **A render error can't blank the page.** The workspace is wrapped in an
   error boundary with a localized fallback (`Something broke in this view`), the

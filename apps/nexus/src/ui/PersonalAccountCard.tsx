@@ -55,7 +55,7 @@ export function PersonalAccountCard() {
     fetch(`${window.location.origin}/health`, { headers: { accept: "application/json" } })
       .then(async (response) => response.ok ? response.json() as Promise<{ service?: string }> : null)
       .then((health) => {
-        if (!active || health?.service !== "aroman-cloudflare-backend") return;
+        if (!active || !["aroman-cloudflare-backend", "aroman-job-backend"].includes(health?.service ?? "")) return;
         setBase(window.location.origin);
         try { localStorage.setItem(URL_KEY, window.location.origin); } catch { /* best effort */ }
       })

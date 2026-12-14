@@ -176,4 +176,3 @@ export function stopWorkspaceSync() {
   stopCurrent?.();
   setState({ backendSync: undefined });
 }
-

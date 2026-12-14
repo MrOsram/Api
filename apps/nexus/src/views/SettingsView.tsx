@@ -17,7 +17,7 @@ export function SettingsView() {
   const [pass, setPass] = useState(""), [pass2, setPass2] = useState(""), [tav, setTav] = useState("");
   const file = useRef<HTMLInputElement>(null);
   return (
-    <Page title={t("Settings")} sub={t("Workspace data is local-first; sign in to sync it across devices")}>
+    <Page title={t("Settings")} sub={t("Workspace data syncs across devices when signed in; browser files and tools remain local to keep them private.")}>
       <div className="mx-auto max-w-3xl space-y-5 p-4 sm:p-7">
         <PersonalAccountCard />
         <Card>
@@ -99,7 +99,7 @@ export function SettingsView() {
         <Card className="space-y-2 text-sm">
           <h2 className="font-semibold">{t("Honest limits of the browser runtime")}</h2>
           <ul className="list-disc space-y-1 ps-5 text-xs text-muted">
-            <li><b>{t("CORS:")}</b>{t("providers that do not allow browser requests cannot be called directly (no proxy is included on purpose).")}</li>
+            <li><b>{t("CORS:")}</b>{t("Provider calls currently go directly to provider endpoints and require CORS. The backend gateway handles accounts and workspace services; server-side provider proxying is a separate deployment capability.")}</li>
             <li><b>{t("Browser automation (Chromium/CDP, screenshots, form filling):")}</b> <Badge tone="warn">{t("Unavailable")}</Badge>{t("— a web page cannot control tabs. Page reading works via fetch (CORS-limited) or the optional reader.")}</li>
             <li><b>{t("Sync:")}</b> {t("Workspace data syncs across devices when signed in; browser files and tools remain local to keep them private.")}</li>
             <li>{t("Token counts without provider usage data are estimates and are labelled as such.")}</li>

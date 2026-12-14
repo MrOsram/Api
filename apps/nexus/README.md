@@ -1,7 +1,15 @@
-# Aroman — local-first multi-agent AI workspace
+# Aroman — full-stack multi-agent AI workspace
 
-A 100 % frontend app (React + Vite + Tailwind, no backend, no telemetry). Everything — keys, chats, agents, graphs,
-memory, usage — lives in **your browser** (IndexedDB). Calls go **directly from the browser to the providers you add**.
+A React + Vite frontend paired with a Node.js backend for user accounts, workspace
+sync, encrypted provider-key storage endpoints, and background jobs. For the
+recommended same-origin production deployment, use
+[`backend/docker-compose.production.yml`](backend/docker-compose.production.yml).
+The static frontend remains useful for demos and development; browser storage is
+used as a working cache, while account sync is provided by the backend.
+
+Provider inference requests currently go directly from the frontend to the
+configured provider and require that provider to allow browser CORS. The backend
+gateway currently serves app APIs and does not proxy inference requests.
 
 ## Run
 ```
