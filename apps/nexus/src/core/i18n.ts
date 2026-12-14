@@ -211,6 +211,8 @@ const fa: Record<string, string> = {
   "I already have a token": "از قبل توکن دارم",
   "If you do operate a server": "اگر خودتان سرور دارید",
   "Load my repositories": "بارگذاری مخزن‌های من",
+  "Load more repositories": "بارگذاری مخزن‌های بیشتر",
+  "No repositories found for this account.": "مخزنی برای این حساب پیدا نشد.",
   "Manage": "مدیریت",
   "More services": "سرویس‌های بیشتر",
   "Never exported; excluded from workspace exports.": "هرگز برون‌بری نمی‌شود؛ از خروجی فضای کار کنار گذاشته می‌شود.",
