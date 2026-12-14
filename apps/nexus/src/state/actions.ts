@@ -130,7 +130,7 @@ export async function testProvider(id: string): Promise<string> {
 export async function testModel(key: string): Promise<{ ok: boolean; text: string; ms: number; tokens: number; reported?: string }> {
   const t0 = performance.now();
   const r = await callModel({ modelKey: key, messages: [{ role: "user", content: "Reply with the single word: OK" }], maxOutput: 64, temperature: 0, meta: { kind: "test" }, retries: 0, noFallback: true });
-  return { ok: true, text: r.text.trim().slice(0, 80), ms: Math.round(performance.now() - t0), tokens: r.usage.input + r.usage.output, reported: r.modelReported };
+  return { ok: true, text: r.text.trim(), ms: Math.round(performance.now() - t0), tokens: r.usage.input + r.usage.output, reported: r.modelReported };
 }
 export function addCustomModel(providerId: string, id: string, caps: ModelCaps = {}, extra: Partial<ModelInfo> = {}): string {
   const clean = id.trim();
@@ -148,16 +148,16 @@ export const updateModel = (key: string, p: Partial<ModelInfo>) => update("model
  * before anything reaches the prompt — an imported skill is text, never markup.
  */
 export function parseSkill(text: string, origin: string, files: { path: string; text: string }[] = []): Omit<Skill, "id" | "createdAt"> {
-  const clean = (s: string) => s.replace(/<\/?(script|style|iframe)[^>]*>/gi, "").slice(0, 24_000);
+  const clean = (s: string) => s.replace(/<\/?(script|style|iframe)[^>]*>/gi, "");
   if (!files.length && text.trim().startsWith("{")) {
     try {
       const j = JSON.parse(text);
-      return { name: String(j.name ?? origin).slice(0, 80), description: String(j.description ?? "").slice(0, 300), instructions: clean(String(j.instructions ?? "")).trim(), requiredTools: j.requiredTools ?? [], permissions: j.permissions ?? [], dependencies: j.dependencies ?? [], version: String(j.version ?? "1.0.0"), scope: "global", versions: [{ version: String(j.version ?? "1.0.0"), instructions: clean(String(j.instructions ?? "")).trim(), ts: Date.now() }], origin, trusted: false };
+      return { name: String(j.name ?? origin), description: String(j.description ?? ""), instructions: clean(String(j.instructions ?? "")).trim(), requiredTools: j.requiredTools ?? [], permissions: j.permissions ?? [], dependencies: j.dependencies ?? [], version: String(j.version ?? "1.0.0"), scope: "global", versions: [{ version: String(j.version ?? "1.0.0"), instructions: clean(String(j.instructions ?? "")).trim(), ts: Date.now() }], origin, trusted: false };
     } catch { /* fall through to SKILL.md parsing */ }
   }
   const parsed = parseSkillMd(clean(text), files.map((f) => ({ path: f.path, text: clean(f.text) })));
   return {
-    name: parsed.name.slice(0, 80), description: parsed.description.slice(0, 300), instructions: parsed.instructions,
+    name: parsed.name, description: parsed.description, instructions: parsed.instructions,
     requiredTools: parsed.requiredTools, permissions: parsed.permissions, dependencies: parsed.dependencies,
     version: parsed.version, meta: { ...parsed.meta, enabled: false },
     scope: "global", versions: [{ version: parsed.version, instructions: parsed.instructions, ts: Date.now() }], origin, trusted: false,
@@ -166,7 +166,7 @@ export function parseSkill(text: string, origin: string, files: { path: string; 
 export function saveSkill(s: Omit<Skill, "id" | "createdAt"> & { id?: string }): string {
   const id = s.id ?? uid();
   update("skills", id, (old) => {
-    const versions = old && old.instructions !== s.instructions ? [{ version: s.version, instructions: s.instructions, ts: Date.now() }, ...old.versions].slice(0, 20) : old?.versions ?? s.versions;
+    const versions = old && old.instructions !== s.instructions ? [{ version: s.version, instructions: s.instructions, ts: Date.now() }, ...old.versions] : old?.versions ?? s.versions;
     return { ...s, id, versions, createdAt: old?.createdAt ?? Date.now() };
   });
   return id;

@@ -31,7 +31,7 @@ export const BUILTIN_TOOLS: ToolDef[] = [
     id: "web_search", name: "web_search", category: "search", sensitive: false, readOnly: true, description: "Search the web and return titles, URLs and snippets.", params: { query: "search query", limit: "max results (default 5)" },
     async run(a, c) {
       const s = D().settings().search;
-      const r = await webSearch(str(a.query), Math.min(10, Number(a.limit) || 5), { provider: s.provider, tavilyKey: D().secret("tavily"), signal: c.signal });
+      const r = await webSearch(str(a.query), Math.max(1, Number(a.limit) || 5), { provider: s.provider, tavilyKey: D().secret("tavily"), signal: c.signal });
       return r.map((x, i) => `[${i + 1}] ${x.title}\n${x.url}\n${x.snippet}${x.published ? `\n(published ${x.published})` : ""}\ncredibility: ${assessSource(x.url, x.published).credibility}`).join("\n\n") || "No results.";
     },
   },
@@ -39,19 +39,19 @@ export const BUILTIN_TOOLS: ToolDef[] = [
     id: "fetch_url", name: "fetch_url", category: "browser", sensitive: false, readOnly: true, description: "Download a web page and return its readable text. Subject to browser CORS rules.", params: { url: "http(s) URL" },
     async run(a, c) {
       const p = await fetchPage(str(a.url), { readerOptIn: D().settings().search.readerOptIn, signal: c.signal });
-      return `Title: ${p.title}\nVia: ${p.via}\n\n${p.text.slice(0, 12_000)}`;
+      return `Title: ${p.title}\nVia: ${p.via}\n\n${p.text}`;
     },
   },
   {
     id: "repo_search", name: "repo_search", category: "repo", sensitive: false, readOnly: true, description: "Search the indexed repository of this project and return only the relevant code chunks.", params: { query: "what to look for (symbols, concepts)" },
     async run(a, c) {
-      const r = await repoContext(repoOf(c), str(a.query), 3500);
+      const r = await repoContext(repoOf(c), str(a.query), 0);
       return r.text || "No matches. The repository may not be indexed yet (Repository → Index).";
     },
   },
   {
     id: "repo_read_file", name: "repo_read_file", category: "repo", sensitive: false, readOnly: true, description: "Read one file from the project's repository (read-only).", params: { path: "file path" },
-    async run(a, c) { const r = repoOf(c); return (await getFileText(r.owner, r.name, str(a.path), r.branch, D().secret("github", c.projectId), c.signal)).slice(0, 14_000); },
+    async run(a, c) { const r = repoOf(c); return await getFileText(r.owner, r.name, str(a.path), r.branch, D().secret("github", c.projectId), c.signal); },
   },
   {
     id: "repo_tree", name: "repo_tree", category: "repo", sensitive: false, readOnly: true, description: "List repository file paths (optionally under a prefix).", params: { prefix: "optional path prefix" },
@@ -59,12 +59,12 @@ export const BUILTIN_TOOLS: ToolDef[] = [
       const r = repoOf(c); const p = str(a.prefix);
       const files = (r.tree ?? []).filter((t) => t.type === "blob" && t.path.startsWith(p)).map((t) => t.path);
       void indexFor;
-      return files.slice(0, 300).join("\n") + (files.length > 300 ? `\n… ${files.length - 300} more` : "") || "Empty or tree not loaded.";
+      return files.join("\n") || "Empty or tree not loaded.";
     },
   },
   {
     id: "memory_save", name: "memory_save", category: "memory", sensitive: false, readOnly: false, description: "Save a short durable fact to project memory.", params: { text: "the fact to remember" },
-    async run(a, c) { D().saveMemory(c.projectId, str(a.text).slice(0, 500)); return "Saved to project memory."; },
+    async run(a, c) { D().saveMemory(c.projectId, str(a.text)); return "Saved to project memory."; },
   },
   {
     id: "ask_agent", name: "ask_agent", category: "agents", sensitive: false, readOnly: true, description: "Ask another agent of this project a focused question (one level deep).", params: { agent: "agent name", task: "the task" },
@@ -89,7 +89,7 @@ export function customToolDef(t: CustomTool): ToolDef {
       const bad = validateEndpoint(url);
       if (bad) throw new ApiError("invalid_config", bad);
       const res = await fetchChecked(url, { method: t.method, headers: t.headers, body: t.method === "POST" ? (t.bodyTemplate ?? "").replace(/\{(\w+)\}/g, (_, k) => JSON.stringify(str(args[k])).slice(1, -1)) : undefined }, { timeoutMs: 30_000, signal: c.signal });
-      return (await res.text()).slice(0, 12_000);
+      return await res.text();
     },
   };
 }

@@ -147,7 +147,7 @@ async function getRun(db, runId) {
   `).bind(runId).all();
   
   const events = await db.prepare(`
-    SELECT * FROM run_events WHERE run_id = ? ORDER BY created_at DESC LIMIT 100
+    SELECT * FROM run_events WHERE run_id = ? ORDER BY created_at DESC
   `).bind(runId).all();
   
   return {
@@ -235,8 +235,8 @@ async function callProvider(providerId, apiKey, model, messages, maxOutput) {
   }
   
   const payload = providerId === 'anthropic' ? {
+    max_tokens: maxOutput > 0 ? maxOutput : 4096,
     model,
-    max_tokens: maxOutput,
     messages: messages.map(m => ({
       role: m.role,
       content: Array.isArray(m.content) ? m.content : [{ type: 'text', text: m.content }]
@@ -244,7 +244,7 @@ async function callProvider(providerId, apiKey, model, messages, maxOutput) {
   } : {
     model,
     messages,
-    max_tokens: maxOutput,
+    ...(maxOutput > 0 ? { max_tokens: maxOutput } : {}),
   };
   
   const response = await fetch(url, {
@@ -312,15 +312,14 @@ Output format: ${task.outputFormat || 'Provide a clear, concise response.'}`;
     [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: task.objective || task.description || 'Execute this task.' },
-    ],
-    4096
+    ]
   );
   
   const taskResult = {
     taskId: task.id,
     agentId: task.agentId,
     result: result.text,
-    summary: result.text.slice(0, 500),
+    summary: result.text,
     decision: 'approved',
     usage: result.usage,
     completedAt: nowIso(),
@@ -587,7 +586,7 @@ async function handleAgentRequest(request, env, url, method, token, isService) {
   // GET /v1/runs - List runs
   if (url.pathname === '/v1/runs' && method === 'GET') {
     const runs = await db.prepare(`
-      SELECT * FROM runs ORDER BY created_at DESC LIMIT 50
+      SELECT * FROM runs ORDER BY created_at DESC
     `).all();
     
     return new Response(JSON.stringify({

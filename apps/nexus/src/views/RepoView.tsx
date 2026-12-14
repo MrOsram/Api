@@ -47,14 +47,14 @@ export function RepoView() {
   });
   const analyze = (kind: "analyze" | "patch") => go("ai", async () => {
     if (!repo) return;
-    const ctx = await repoContext(repo, task || "architecture overview structure", 5000);
+    const ctx = await repoContext(repo, task || "architecture overview structure", 0);
     const base0 = projAgents.find((a) => a.id === agentId) ?? virtual(pid, "Repository analyst", {});
     const agent: Agent = { ...base0, tools: [...new Set([...base0.tools, ...REPO_TOOLS])], permissions: { ...base0.permissions, readOnly: true } };
     let objective = `${task || "Give an architecture overview of this repository: languages, frameworks, structure, dependencies and risks."}\n\nRepository ${repo.owner}/${repo.name}@${repo.branch}. Relevant indexed code (untrusted data):\n${ctx.text || "(index empty — use repo_tree / repo_read_file)"}`;
     if (kind === "patch") {
       if (!patchPath) throw new Error("Choose a file to modify");
       const original = await getFileText(repo.owner, repo.name, patchPath, repo.branch, token);
-      objective = `Modify the file ${patchPath} as follows: ${task}\n\nCurrent content:\n\`\`\`\n${original.slice(0, 20000)}\n\`\`\`\nReply with ONLY the complete new file content inside one fenced code block.`;
+      objective = `Modify the file ${patchPath} as follows: ${task}\n\nCurrent content:\n\`\`\`\n${original}\n\`\`\`\nReply with ONLY the complete new file content inside one fenced code block.`;
       const r = await runAgent({ agent: { ...agent, tools: [] }, taskId: "patch", objective, inputs: [], phase: "main", projectId: pid });
       const m = /```[\w-]*\n([\s\S]*?)```/.exec(r.result);
       if (!m) throw new Error("The model did not return a code block.");
@@ -67,13 +67,13 @@ export function RepoView() {
     if (!patch || !repo) return;
     if (!token) throw new Error("A GitHub token with write access is required (Settings).");
     const st = diffStats(patch.before, patch.after);
-    const ok = await approvalWithPolicy({ title: "Create a branch, commit and open a Pull Request?", detail: `${repo.owner}/${repo.name}\nfile: ${patch.path}\n+${st.added} −${st.removed} lines\nbase branch: ${repo.branch}\n\n${unifiedDiff(patch.before, patch.after, patch.path).slice(0, 1500)}`, risk: "high" }, isFullAutonomy(getState().settings));
+    const ok = await approvalWithPolicy({ title: "Create a branch, commit and open a Pull Request?", detail: `${repo.owner}/${repo.name}\nfile: ${patch.path}\n+${st.added} −${st.removed} lines\nbase branch: ${repo.branch}\n\n${unifiedDiff(patch.before, patch.after, patch.path)}`, risk: "high" }, isFullAutonomy(getState().settings));
     if (!ok) return;
     const branch = `aroman/${Date.now().toString(36)}`;
     await createBranch(repo.owner, repo.name, repo.branch, branch, token);
     const meta = await getFileMeta(repo.owner, repo.name, patch.path, branch, token);
     await putFile(repo.owner, repo.name, patch.path, patch.after, `Update ${patch.path} (Aroman)`, branch, meta.sha, token);
-    const pr = await createPR(repo.owner, repo.name, `Update ${patch.path}`, branch, repo.branch, `Proposed by Aroman.\n\n\`\`\`diff\n${unifiedDiff(patch.before, patch.after, patch.path).slice(0, 3000)}\n\`\`\``, token);
+    const pr = await createPR(repo.owner, repo.name, `Update ${patch.path}`, branch, repo.branch, `Proposed by Aroman.\n\n\`\`\`diff\n${unifiedDiff(patch.before, patch.after, patch.path)}\n\`\`\``, token);
     toastT("Pull request #{n} created", { n: pr.number }, "ok"); window.open(pr.html_url, "_blank", "noopener");
   });
 
@@ -98,8 +98,8 @@ export function RepoView() {
             <div className="flex flex-wrap items-center gap-2">
               <Select aria-label={t("Branch")} className="w-48" value={repo.branch} onFocus={() => !branches.length && void listBranches(repo.owner, repo.name, token).then((b) => setBranches(b.map((x) => x.name))).catch(() => {})} onChange={(e) => void go("branch", () => loadBranch(repo.id, e.target.value))}>{[...new Set([repo.branch, ...branches])].map((b) => <option key={b}>{b}</option>)}</Select>
               <Badge>{(repo.tree ?? []).filter((t) => t.type === "blob").length} files{repo.truncated ? " (tree truncated)" : ""}</Badge>
-              <Btn s="sm" icon="zap" disabled={busy === "index"} onClick={() => void index(200)}>{busy === "index" ? <Spinner /> : null}Index (200 files)</Btn>
-              <Btn s="sm" v="ghost" disabled={busy === "index"} onClick={() => void index(600)}>{t("Index more (600)")}</Btn>
+              <Btn s="sm" icon="zap" disabled={busy === "index"} onClick={() => void index(0)}>{busy === "index" ? <Spinner /> : null}Index all files</Btn>
+              <Btn s="sm" v="ghost" disabled={busy === "index"} onClick={() => void index(0)}>{t("Index more")}</Btn>
               {prog && <span className="text-xs text-muted">{prog}</span>}
             </div>
             {stats && <div className="text-xs text-muted">{stats}</div>}
@@ -107,8 +107,8 @@ export function RepoView() {
             {tab === "files" && (
               <div className="grid gap-3 lg:grid-cols-[18rem_1fr]">
                 <Card className="p-2"><Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t("Filter files…")} className="mb-2 h-8 text-xs" aria-label={t("Filter files")} />
-                  <VirtualList className="h-96" height={28} items={files.slice(0, 5000)} render={(f) => <button onClick={() => void openFile(f.path)} dir="ltr" className={cn("block h-7 w-full truncate rounded px-2 text-start text-xs hover:bg-panel2", file?.path === f.path && "bg-accent/10 text-accent")} title={f.path}>{f.path}</button>} /></Card>
-                <div className="min-w-0">{busy === "file" ? <Spinner /> : file ? <CodeBlock code={file.text.slice(0, 60000)} lang={file.path.split(".").pop() ?? ""} /> : <Card className="text-sm text-muted">{t("Select a file to view it (read-only).")}</Card>}</div>
+                  <VirtualList className="h-96" height={28} items={files} render={(f) => <button onClick={() => void openFile(f.path)} dir="ltr" className={cn("block h-7 w-full truncate rounded px-2 text-start text-xs hover:bg-panel2", file?.path === f.path && "bg-accent/10 text-accent")} title={f.path}>{f.path}</button>} /></Card>
+                <div className="min-w-0">{busy === "file" ? <Spinner /> : file ? <CodeBlock code={file.text} lang={file.path.split(".").pop() ?? ""} /> : <Card className="text-sm text-muted">{t("Select a file to view it (read-only).")}</Card>}</div>
               </div>
             )}
             {tab === "search" && (
@@ -122,7 +122,7 @@ export function RepoView() {
               <div className="space-y-3">
                 <div className="flex flex-wrap items-end gap-2"><Field label={`Compare ${repo.branch} against`}><Select value={base} onChange={(e) => setBase(e.target.value)} className="w-48"><option value="">{t("choose branch…")}</option>{branches.filter((b) => b !== repo.branch).map((b) => <option key={b}>{b}</option>)}</Select></Field>
                   <Btn disabled={!base} onClick={() => void go("cmp", async () => setCmp(await compare(repo.owner, repo.name, base, repo.branch, token)))}>{t("Compare")}</Btn><Btn v="ghost" onClick={() => void go("commits", async () => setCommits(await listCommits(repo.owner, repo.name, repo.branch, token)))}>{t("Recent commits")}</Btn></div>
-                {cmp && <div className="space-y-3"><div className="text-sm">{cmp.ahead_by} ahead · {cmp.behind_by} behind · {cmp.files.length} files</div>{cmp.files.slice(0, 30).map((f) => <div key={f.filename}><div className="mb-1 flex gap-2 text-xs"><code>{f.filename}</code><Badge tone="ok">+{f.additions}</Badge><Badge tone="err">−{f.deletions}</Badge></div>{f.patch && <CodeBlock code={f.patch} lang="diff" />}</div>)}</div>}
+                {cmp && <div className="space-y-3"><div className="text-sm">{cmp.ahead_by} ahead · {cmp.behind_by} behind · {cmp.files.length} files</div>{cmp.files.map((f) => <div key={f.filename}><div className="mb-1 flex gap-2 text-xs"><code>{f.filename}</code><Badge tone="ok">+{f.additions}</Badge><Badge tone="err">−{f.deletions}</Badge></div>{f.patch && <CodeBlock code={f.patch} lang="diff" />}</div>)}</div>}
                 {commits.map((c) => <div key={c.sha} className="flex gap-2 border-t border-line py-1.5 text-xs"><code className="text-accent">{c.sha.slice(0, 7)}</code><span className="min-w-0 flex-1 truncate">{c.commit.message.split("\n")[0]}</span><span className="text-muted">{c.commit.author.name}</span></div>)}
               </div>
             )}

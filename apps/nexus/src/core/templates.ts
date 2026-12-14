@@ -7,7 +7,7 @@ export const defaultLimits = (): Agent["limits"] => ({ tokenBudget: 0, maxIterat
 export function blankAgent(): TplBase {
   return {
     name: "New Agent", avatar: "🤖", color: "#8b5cf6", description: "", role: "", category: "General", modelKey: undefined, fallbackModelKey: undefined, reasoning: "default", temperature: 0.4,
-    maxOutput: 4096, contextBudget: 0, systemPrompt: "", customInstructions: "", objectives: "", constraints: "", outputFormat: "", tools: [], memory: "conversation", memoryRules: "",
+    maxOutput: 0, contextBudget: 0, systemPrompt: "", customInstructions: "", objectives: "", constraints: "", outputFormat: "", tools: [], memory: "conversation", memoryRules: "",
     execution: "on-demand", skillIds: [], limits: defaultLimits(), permissions: { readOnly: false, approvalRequired: false, restricted: [] },
   };
 }

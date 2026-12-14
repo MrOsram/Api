@@ -243,7 +243,6 @@ export class AccountStore {
 
   async putAnonymousWorkspace(owner, workspace, expectedVersion) {
     if (!workspace || typeof workspace !== 'object' || Array.isArray(workspace)) throw Object.assign(new Error('Workspace must be a JSON object.'), { status: 400 });
-    if (Buffer.byteLength(JSON.stringify(workspace)) > 5 * 1024 * 1024) throw Object.assign(new Error('Workspace exceeds the 5 MB limit.'), { status: 413 });
     if (expectedVersion !== undefined && expectedVersion !== owner.workspaceVersion) throw Object.assign(new Error('Workspace changed in another session; fetch the latest copy before saving.'), { status: 409 });
     owner.workspaceEncrypted = this.encrypt(JSON.stringify(workspace));
     owner.workspaceVersion++;
@@ -261,7 +260,6 @@ export class AccountStore {
 
   async putWorkspace(account, workspace, expectedVersion) {
     if (!workspace || typeof workspace !== 'object' || Array.isArray(workspace)) throw Object.assign(new Error('Workspace must be a JSON object.'), { status: 400 });
-    if (Buffer.byteLength(JSON.stringify(workspace)) > 5 * 1024 * 1024) throw Object.assign(new Error('Workspace exceeds the 5 MB limit.'), { status: 413 });
     if (expectedVersion !== undefined && expectedVersion !== account.workspaceVersion) throw Object.assign(new Error('Workspace changed on another device; fetch the latest copy before saving.'), { status: 409 });
     account.workspaceEncrypted = this.encrypt(JSON.stringify(workspace));
     delete account.workspace;

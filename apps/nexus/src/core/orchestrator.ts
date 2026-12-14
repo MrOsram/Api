@@ -3,7 +3,6 @@ import { D } from "./deps";
 import { buildPlan, loopSegment, synthId, type PlanTask } from "./graph";
 import { AgentInput, runAgent } from "./runtime";
 import { describeError } from "./providers/adapters";
-import { clipText } from "./context";
 import { isFullAutonomy } from "./permissions";
 
 const TERMINAL = new Set(["completed", "failed", "cancelled", "skipped"]);
@@ -38,7 +37,7 @@ export async function executeRun(input: Run, o: ExecOpts): Promise<Run> {
   const run: Run = { ...input, tasks: { ...input.tasks }, events: [...input.events] };
   const plan = buildPlan(o.graph);
   const planById = new Map<string, PlanTask>(plan.map((t) => [t.id, t]));
-  const emit = () => o.onChange({ ...run, tasks: { ...run.tasks }, events: run.events.slice(-400) });
+  const emit = () => o.onChange({ ...run, tasks: { ...run.tasks }, events: [...run.events] });
   const ev = (type: TraceEvent["type"], text: string, t?: TaskState) => { run.events.push({ ts: Date.now(), type, text, taskId: t?.id, agentId: t?.agentId }); };
   const set = (id: string, p: Partial<TaskState>) => { run.tasks[id] = { ...run.tasks[id], ...p }; emit(); };
   const nameOf = (agentId: string) => o.agents[agentId]?.name ?? agentId;
@@ -108,7 +107,7 @@ export async function executeRun(input: Run, o: ExecOpts): Promise<Run> {
         const target = run.tasks[fe.to];
         if (needs && target && target.loop < o.graph.maxLoops && starts < budgetStarts) {
           const seg = loopSegment(plan, fe.to, t.id);
-          seg.forEach((id) => { const st = run.tasks[id]; if (st) run.tasks[id] = { ...st, status: "queued", result: id === t.id ? undefined : st.result, loop: id === fe.to ? st.loop + 1 : st.loop, feedback: id === fe.to ? clipText(result.result, 1200) : undefined }; });
+          seg.forEach((id) => { const st = run.tasks[id]; if (st) run.tasks[id] = { ...st, status: "queued", result: id === t.id ? undefined : st.result, loop: id === fe.to ? st.loop + 1 : st.loop, feedback: id === fe.to ? result.result : undefined }; });
           ev("info", `Feedback loop ${nameOf(fe.from)} → ${nameOf(fe.to)} (iteration ${target.loop + 1}/${o.graph.maxLoops})`, t); emit();
         } else if (needs) ev("info", `Feedback loop limit reached (${o.graph.maxLoops}); continuing with current result`, t);
       }

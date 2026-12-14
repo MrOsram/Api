@@ -66,7 +66,7 @@ export function providerErrorMessage({ status, text = '', headers = {} }) {
   return requestId && !message.includes(requestId) ? `${message} (request id: ${requestId})` : message;
 }
 
-export function requestProvider({ url, hostname, address, family }, { headers, body, method = 'POST', timeoutMs = 120_000, maxBytes = 1_500_000 }) {
+export function requestProvider({ url, hostname, address, family }, { headers, body, method = 'POST', timeoutMs = 120_000, maxBytes = 64 * 1024 * 1024 }) {
   const transport = url.protocol === 'https:' ? https : http;
   return new Promise((resolve, reject) => {
     let settled = false, deadline;

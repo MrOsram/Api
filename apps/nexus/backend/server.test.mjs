@@ -93,7 +93,7 @@ test('provider chat relay: narrow allowlist, honest passthrough, CORS only for a
   const upstreamFailure = await relay({ method: 'POST', path: '/chat/completions', baseUrl: `http://127.0.0.1:${upstreamPort}/failures/v1`, auth: 'bearer', apiKey: 'sk-relay-canary', payload: { model: 'm' } });
   assert.equal(upstreamFailure.status, 401, 'upstream error statuses propagate to the caller');
   assert.match(JSON.stringify((await upstreamFailure.json()).error), /Upstream rejected the key/, 'the upstream error detail still reaches the caller');
-  assert.equal((await relay({ method: 'POST', path: '/chat/completions', baseUrl: upstreamUrl, auth: 'bearer', apiKey: 'sk-x', payload: { padding: 'x'.repeat(600_000) } })).status, 413, 'oversized payloads are rejected');
+  assert.equal((await relay({ method: 'POST', path: '/chat/completions', baseUrl: upstreamUrl, auth: 'bearer', apiKey: 'sk-x', payload: { padding: 'x'.repeat(600_000) } })).status, 200, 'large context payloads are relayed, not rejected at 500 KB');
 
   const badPath = await relay({ method: 'POST', path: '/admin/secrets', baseUrl: upstreamUrl, auth: 'bearer', apiKey: 'sk-x', payload: { model: 'm' } });
   assert.equal(badPath.status, 400);

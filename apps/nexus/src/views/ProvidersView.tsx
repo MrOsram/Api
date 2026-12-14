@@ -138,7 +138,7 @@ function ProviderCard({ p }: { p: ProviderConn }) {
           <form className="ms-auto flex min-w-0 max-w-full flex-wrap gap-1.5" onSubmit={(e) => { e.preventDefault(); if (newId.trim()) { addCustomModel(p.id, newId); setNewId(""); toast("Model added", "ok"); } }}><Input dir="ltr" placeholder={t("Add model id (e.g. gpt-6.3-astra)")} value={newId} onChange={(e) => setNewId(e.target.value)} className="h-8 min-w-0 flex-1 text-xs sm:w-56 sm:flex-none" /><Btn s="sm" type="submit" icon="plus">{t("Add")}</Btn></form></div>
         <div className="max-h-72 divide-y divide-line overflow-y-auto rounded-lg border border-line">
           {list.length === 0 && <div className="p-4 text-center text-xs text-muted">{t("No models. Press “Fetch models” or add an ID manually.")}</div>}
-          {list.slice(0, 200).map((m) => (
+          {list.map((m) => (
             <div key={m.key} className="flex flex-wrap items-center gap-2 px-3 py-2 text-xs">
               <div className="min-w-0 flex-1"><div className="flex items-center gap-1.5"><span className="truncate text-[13px] font-medium">{m.name}</span><Badge>{m.kind}</Badge>{m.source !== "seed" && <Badge tone={m.source === "live" ? "ok" : "accent"}>{m.source}</Badge>}</div>
                 <div className="flex flex-wrap items-center gap-1 pt-0.5"><code className="text-muted" dir="ltr">{m.id}</code><CapBadges m={m} /></div></div>

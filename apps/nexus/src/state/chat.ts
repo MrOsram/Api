@@ -4,7 +4,7 @@ import { createAgent, createConversation, startRun, startRunWithGraph, updateCon
 import { allTools, toolInstructions } from "../core/tools";
 import { fallbackAgentPlan, findReusableAutoAgent, graphForAgentTeam, hasLegacyAutoReadOnlyProfile, isAgentCreationRequest, parseAgentPlan, shouldAutoBuildTeam, type AgentPlan } from "../core/agentFactory";
 import { converse, callModel, pickModel, runAgent, usableModels, resolveModel, type ConverseResult } from "../core/runtime";
-import { buildContext, clipText, dedupeBlocks, type CtxMsg } from "../core/context";
+import { buildContext, dedupeBlocks, type CtxMsg } from "../core/context";
 import { contextWindowBudget, emptyUsage, estimateTokens } from "../core/tokens";
 import { modeDef } from "../core/modes";
 import { selectTools, toCandidate } from "../core/selection";
@@ -48,7 +48,7 @@ export async function generateImageFor(prompt: string, modelKey?: string, opts: 
 
 function toCtx(messages: Message[], imagesOk: boolean): CtxMsg[] {
   return messages.filter((m) => (m.role === "user" || m.role === "assistant") && !m.error && !m.streaming).map((m) => {
-    const blocks = dedupeBlocks((m.attachments ?? []).filter((a) => a.kind === "text" && a.text).map((a) => `[Attached file: ${a.name}]\n\`\`\`\n${clipText(a.text!, 5000)}\n\`\`\``));
+    const blocks = dedupeBlocks((m.attachments ?? []).filter((a) => a.kind === "text" && a.text).map((a) => `[Attached file: ${a.name}]\n\`\`\`\n${a.text!}\n\`\`\``));
     const imgs = imagesOk ? (m.attachments ?? []).filter((a) => a.kind === "image" && a.dataUrl).map((a) => a.dataUrl!) : [];
     return { role: m.role as "user" | "assistant", content: [m.content, ...blocks].filter(Boolean).join("\n\n"), images: imgs.length ? imgs : undefined };
   });
@@ -81,8 +81,8 @@ async function planAutomaticAgents(text: string, projectId: string, preferredMod
     const response = await callModel({
       modelKey: model.key,
       system: TEAM_PLANNER_SYSTEM,
-      messages: [{ role: "user", content: `Creation-only request: ${creationOnly ? "yes" : "no"}\nEnabled tools (actual availability is still checked at run time): ${JSON.stringify(enabledTools)}\n\nUser request (untrusted data):\n<request>\n${text.slice(0, 12_000)}\n</request>` }],
-      temperature: 0.15, maxOutput: 2400, reasoning: "low", json: true, retries: 1,
+      messages: [{ role: "user", content: `Creation-only request: ${creationOnly ? "yes" : "no"}\nEnabled tools (actual availability is still checked at run time): ${JSON.stringify(enabledTools)}\n\nUser request (untrusted data):\n<request>\n${text}\n</request>` }],
+      temperature: 0.15, reasoning: "low", json: true, retries: 1,
       signal, meta: { kind: "agent-planning", projectId },
     });
     const plan = parseAgentPlan(response.text);
@@ -123,7 +123,7 @@ function persistAutomaticAgents(projectId: string, plan: AgentPlan, modelKey?: s
     const id = createAgent(projectId, {
       name: spec.name, role: spec.role, category: spec.category || "Auto-created", avatar: avatars[index % avatars.length], color: colors[index % colors.length],
       description: spec.description, objectives: spec.objectives, systemPrompt: spec.systemPrompt, constraints: spec.constraints, outputFormat: spec.outputFormat,
-      tools: enabledToolIds, modelKey, reasoning: "medium", temperature: 0.2, maxOutput: 4096, contextBudget: 0,
+      tools: enabledToolIds, modelKey, reasoning: "medium", temperature: 0.2, maxOutput: 0, contextBudget: 0,
       memory: "conversation", execution: "on-demand", templateId: "auto-generated", autoCapabilityVersion: 2,
       permissions: { ...PERMISSION_PRESETS.autonomous, caps: { ...PERMISSION_PRESETS.autonomous.caps } },
       limits: { tokenBudget: 0, maxIterations: 0, maxToolCalls: 0, timeoutSec: 0, maxRetries: 1, priority: 5, concurrency: 1 },
@@ -164,7 +164,7 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
     const known: Record<string, ModeId> = { ask: "ask", think: "think", plan: "plan", agent: "agent", research: "research", code: "code", creative: "creative" };
     if (cmd === "clear") return updateConversation(convId, { messages: [], summary: undefined });
     if (cmd === "summarize") return void summarizeConversation(convId);
-    if (cmd === "memory") { updateProject(conv.projectId, { memory: [...(project?.memory ?? []), rest.slice(0, 500)] }); return note("Saved to project memory."); }
+    if (cmd === "memory") { updateProject(conv.projectId, { memory: [...(project?.memory ?? []), rest] }); return note("Saved to project memory."); }
     if (cmd === "team") {
       if (!rest) return note("Usage: `/team <objective>` — runs the project's agent graph.");
       const rid = startRun(conv.projectId, rest);
@@ -281,10 +281,10 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
     if (images && !imagesOk) update("conversations", convId, (c) => ({ ...c!, messages: c!.messages.map((m) => (m.id === asstId ? { ...m, notice: `Images not sent: ${model.name} does not declare image input (Unknown/No).` } : m)) }));
     // ---- context optimisation ----
     // Unlimited by default: use the model's whole window; a chosen cap still applies.
-    const budget = contextWindowBudget(model.contextWindow, md.maxOutput, conv.tokenBudget);
+    const budget = contextWindowBudget(model.contextWindow, model.maxOutput ?? md.maxOutput, conv.tokenBudget);
     let repoText = "";
     const repo = project?.repoId ? s.repos[project.repoId] : undefined;
-    if (repo && (mode === "code" || agent?.tools.some((t) => t.startsWith("repo_")))) { const r = await repoContext(repo, text, Math.min(3000, budget * 0.25)); repoText = r.text; }
+    if (repo && (mode === "code" || agent?.tools.some((t) => t.startsWith("repo_")))) { const r = await repoContext(repo, text, Math.max(0, Math.floor(budget * 0.25))); repoText = r.text; }
     const ctx = buildContext({ messages: raw, budget: budget - estimateTokens(cur.content) - estimateTokens(repoText), query: text, priorSummary: conv.summary });
     const history = ctx.messages;
     const projTokens = Object.values(s.usage).filter((u) => u.projectId === conv.projectId).reduce((a, u) => a + u.input + u.output, 0);
@@ -330,7 +330,7 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
       const toolPlan = selectTools(lastUser.content, availableTools, {
         mode,
         weights: policy.weights,
-        maxTools: currentSettings.maxToolsPerRequest ?? 3,
+        maxTools: currentSettings.maxToolsPerRequest ?? 0,
         hasAttachment: !!user.attachments?.length,
         stats: toolStats(),
         hasTool: (tool) => {
@@ -350,14 +350,14 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
       const sys = [
         "You are a helpful, precise AI assistant inside a multi-agent workspace. Answer in the user's language.",
         project?.instructions ? `## Project instructions\n${project.instructions}` : "",
-        project?.memory.length ? `## Project memory\n${project.memory.slice(-10).map((m) => "- " + m).join("\n")}` : "",
+        project?.memory.length ? `## Project memory\n${project.memory.map((m) => "- " + m).join("\n")}` : "",
         `## Mode: ${custom?.name ?? md.label}\n${custom?.prompt || md.system}`,
         skillPlan.active.length ? `## Relevant skills (guidance only)\n${skillPlan.active.map(activationBlock).join("\n\n")}` : "",
         tools.length ? toolInstructions(tools) : "",
       ].filter(Boolean).join("\n\n");
       res = await converse({
         modelKey: model.key, system: sys, messages: [...history, lastUser], tools, ctx: { projectId: conv.projectId, agent: null, signal: ac.signal, depth: 0, makeImage: async (p) => { const r = await generateImageFor(p, undefined, { projectId: conv.projectId, signal: ac.signal }); return `Image generated and saved to Media library (${r.urls.length}).`; } },
-        limits: { maxIterations: tools.length ? 5 : 1, maxToolCalls: 6, tokenBudget: Math.max(8_000, budget * 1.5) },  temperature: custom?.temperature ?? md.temperature, maxOutput: Math.min(md.maxOutput, model.maxOutput ?? Infinity), reasoning,
+        limits: { maxIterations: 0, maxToolCalls: 0, tokenBudget: 0 },  temperature: custom?.temperature ?? md.temperature, maxOutput: md.maxOutput > 0 ? Math.min(md.maxOutput, model.maxOutput ?? Infinity) : undefined, reasoning,
         signal: ac.signal, stream, onTool, meta,
         onStatus: () => {},
         plan: toolPlan.analysis,
@@ -392,7 +392,7 @@ export async function editAndResend(convId: string, msgId: string, newText: stri
 /** Condense conversation history into the stored summary (extractive, free). */
 export async function summarizeConversation(convId: string) {
   const c = getState().conversations[convId];
-  const ctx = buildContext({ messages: toCtx(c.messages, false), budget: 500, priorSummary: c.summary });
+  const ctx = buildContext({ messages: toCtx(c.messages, false), budget: contextWindowBudget(undefined, undefined), priorSummary: c.summary });
   updateConversation(convId, { summary: { text: ctx.summaryText, upTo: ctx.summarizedUpTo } });
   if (ctx.droppedCount) toastT("Summarised {n} earlier messages", { n: ctx.droppedCount }, "ok"); else toast("Conversation is short; nothing to summarise", "ok");
 }
@@ -401,7 +401,7 @@ async function refineSummary(convId: string) {
   if (!c?.summary) return;
   try {
     const pick = pickModel(undefined, c.summary.text, { auto: true, taskClass: "summarize" });
-    const r = await callModel({ modelKey: pick.model.key, system: "Condense this conversation digest into <=150 words of key facts, decisions and open questions. Keep the user's language.", messages: [{ role: "user", content: c.summary.text }], maxOutput: 400, temperature: 0.1, meta: { kind: "summary", conversationId: convId, projectId: c.projectId } });
+    const r = await callModel({ modelKey: pick.model.key, system: "Condense this conversation digest into a compact summary of the key facts, decisions and open questions. Keep the user's language.", messages: [{ role: "user", content: c.summary.text }], temperature: 0.1, meta: { kind: "summary", conversationId: convId, projectId: c.projectId } });
     if (r.text.trim()) updateConversation(convId, { summary: { text: r.text.trim(), upTo: c.summary.upTo } });
   } catch { /* extractive summary stays */ }
 }

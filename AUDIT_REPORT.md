@@ -76,7 +76,7 @@ Node: HTTP server → AccountStore و jobs.json رمز‌شده روی دیسک�
 | D. Database / integrity | optimistic version conflict، جداسازی account و رمزگذاری/migration داده در تست‌ها؛ D1 واقعی و migrationهای زنده بررسی نشدند. |
 | E. State / data flow | backendSync دارای تست autosave و جلوگیری از overwrite در conflict؛ secrets از snapshot workspace حذف می‌شوند. |
 | F. Security | advisory dependency رفع شد؛ redirect/SSRF در Node، egress host allowlist در Worker، محتوای ذخیره‌شده و کلیدهای pending رمز شدند، CORS سخت‌گیر شد و دانلود yt-dlp پیش‌فرض خاموش شد. باقی‌مانده‌ها پایین‌تر آمده‌اند. |
-| G. Performance | سقف پیام 500 KiB، پاسخ 1.5 MiB، pending job پیش‌فرض 1000؛ profiling CPU/RAM/latency انجام نشده است. |
+| G. Performance | سقف پیام/بافت و workspace حذف شد (فقط محافظ انتقال 64 MiB در Node و 32 MiB در Worker)، پاسخ provider تا 64 MiB در Node و 16 MiB در Worker، اسنپ‌شات بزرگ D1 به‌صورت chunk رمزنگاری‌شده، pending job پیش‌فرض 1000؛ profiling CPU/RAM/latency انجام نشده است. |
 | H. Architecture / quality | تفکیک `core`, `state`, `ui`, `views` قابل‌تشخیص است؛ Node JSON store با lock تک‌processی ایمن‌تر شده اما بازنویسی کامل snapshot همچنان محدودیت مقیاس است. |
 | I. Dependency / compatibility | `npm audit` صفر؛ نسخهٔ Node حاضر 22.22.3؛ سازگاری Node 20/مجموعهٔ مرورگرها در ماتریس CI اجرا نشد. |
 | J. Build / runtime | root production site build و TypeScript check موفق؛ Docker runtime ساخته نشد. |

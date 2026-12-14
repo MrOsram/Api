@@ -94,7 +94,7 @@ export const FULL_ACCESS_TOOLS: ToolDef[] = [
       const r = repoOf(c);
       const ref = s(a.ref) || r.branch;
       const res = await ghCall<{ sha: string; content?: string; size: number }>(c.projectId, `/repos/${r.owner}/${r.name}/contents/${encodePath(s(a.path))}?ref=${encodeURIComponent(ref)}`, { signal: c.signal });
-      return `sha: ${res.sha}\nsize: ${res.size} bytes\n\n${res.content ? b64decode(res.content).slice(0, 20_000) : "(binary or too large)"}`;
+      return `sha: ${res.sha}\nsize: ${res.size} bytes\n\n${res.content ? b64decode(res.content) : "(binary or too large)"}`;
     },
   },
 

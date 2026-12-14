@@ -48,14 +48,14 @@ export async function getFileMeta(o: string, n: string, path: string, ref: strin
   return { sha: r.sha, text: r.content ? utf8(r.content) : "" };
 }
 export async function searchCode(o: string, n: string, q: string, t: string, s?: AbortSignal) {
-  const r = await j<{ items: { path: string; html_url: string }[] }>(gh(`/search/code?q=${encodeURIComponent(q + ` repo:${o}/${n}`)}&per_page=15`, t, {}, s));
+  const r = await j<{ items: { path: string; html_url: string }[] }>(gh(`/search/code?q=${encodeURIComponent(q + ` repo:${o}/${n}`)}&per_page=100`, t, {}, s));
   return r.items;
 }
 export async function compare(o: string, n: string, base: string, head: string, t?: string, s?: AbortSignal) {
   return j<{ ahead_by: number; behind_by: number; files: { filename: string; status: string; additions: number; deletions: number; patch?: string }[] }>(gh(`/repos/${o}/${n}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`, t, {}, s));
 }
 export async function listCommits(o: string, n: string, branch: string, t?: string, s?: AbortSignal) {
-  return j<{ sha: string; commit: { message: string; author: { name: string; date: string } } }[]>(gh(`/repos/${o}/${n}/commits?sha=${encodeURIComponent(branch)}&per_page=15`, t, {}, s));
+  return j<{ sha: string; commit: { message: string; author: { name: string; date: string } } }[]>(gh(`/repos/${o}/${n}/commits?sha=${encodeURIComponent(branch)}&per_page=100`, t, {}, s));
 }
 // ---- write operations: callers MUST obtain user approval first ----
 export async function createBranch(o: string, n: string, from: string, newBranch: string, t: string, s?: AbortSignal) {
@@ -73,8 +73,9 @@ export async function createPR(o: string, n: string, title: string, head: string
 
 const TEXT_EXT = /\.(tsx?|jsx?|mjs|cjs|json|md|mdx|txt|css|scss|html|vue|svelte|py|rb|go|rs|java|kt|swift|c|cc|cpp|h|hpp|cs|php|sh|ya?ml|toml|sql|graphql|ini|env\.example)$/i;
 const SKIP = /(^|\/)(node_modules|dist|build|\.git|vendor|coverage|\.next)\//;
-export function indexablePaths(tree: TreeEntry[], limit = 200): TreeEntry[] {
-  const files = tree.filter((e) => e.type === "blob" && TEXT_EXT.test(e.path) && !SKIP.test(e.path) && (e.size ?? 0) < 120_000 && !/lock|\.min\./i.test(e.path));
+export function indexablePaths(tree: TreeEntry[], limit = 0): TreeEntry[] {
+  const files = tree.filter((e) => e.type === "blob" && TEXT_EXT.test(e.path) && !SKIP.test(e.path) && !/lock|\.min\./i.test(e.path));
   const prio = (p: string) => (/^readme/i.test(p) ? 0 : /package\.json$|pyproject|go\.mod|cargo\.toml/i.test(p) ? 1 : /^(src|app|lib)\//.test(p) ? 2 : /test|spec/.test(p) ? 4 : 3) * 100 + p.split("/").length;
-  return files.sort((a, b) => prio(a.path) - prio(b.path)).slice(0, limit);
+  const sorted = files.sort((a, b) => prio(a.path) - prio(b.path));
+  return limit > 0 ? sorted.slice(0, limit) : sorted;
 }
