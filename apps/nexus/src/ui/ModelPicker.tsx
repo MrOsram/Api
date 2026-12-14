@@ -24,7 +24,7 @@ interface Props { value?: string; auto?: boolean; onChange: (key: string | undef
 export function ModelPicker({ value, auto, onChange, kind = "chat", allowAuto = true, up, className, compact, placeholder }: Props) {
   const t = useT();
   const models = useStore((s) => s.models), providers = useStore((s) => s.providers), secrets = useStore((s) => s.secrets);
-  const [open, setOpen] = useState(false), [q, setQ] = useState(""), [custom, setCustom] = useState(""), [cp, setCp] = useState("");
+  const [open, setOpen] = useState(false), [alignEnd, setAlignEnd] = useState(false), [q, setQ] = useState(""), [custom, setCustom] = useState(""), [cp, setCp] = useState(""), [providerFilter, setProviderFilter] = useState("all");
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -33,51 +33,89 @@ export function ModelPicker({ value, auto, onChange, kind = "chat", allowAuto = 
     document.addEventListener("mousedown", h); document.addEventListener("keydown", k);
     return () => { document.removeEventListener("mousedown", h); document.removeEventListener("keydown", k); };
   }, [open]);
+  const enabledProviders = useMemo(() => Object.values(providers).filter((p) => p.enabled), [providers]);
   const groups = useMemo(() => {
-    const ql = q.toLowerCase();
-    return Object.values(providers).filter((p) => p.enabled).map((p) => ({
-      p, items: Object.values(models).filter((m) => m.providerId === p.id && m.kind === kind && (!ql || m.id.toLowerCase().includes(ql) || m.name.toLowerCase().includes(ql))).sort((a, b) => (b.tier ?? 0) - (a.tier ?? 0) || a.name.localeCompare(b.name)),
-    })).filter((g) => g.items.length || !q);
-  }, [models, providers, q, kind]);
+    const ql = q.trim().toLowerCase();
+    return enabledProviders.map((p) => ({
+      p, items: Object.values(models).filter((m) => m.providerId === p.id && m.kind === kind && (!ql || p.name.toLowerCase().includes(ql) || m.id.toLowerCase().includes(ql) || m.name.toLowerCase().includes(ql))).sort((a, b) => (b.tier ?? 0) - (a.tier ?? 0) || a.name.localeCompare(b.name)),
+    })).filter((g) => (g.items.length || !ql) && (providerFilter === "all" || providerFilter === g.p.id));
+  }, [models, enabledProviders, q, kind, providerFilter]);
   const cur = value ? models[value] : undefined;
-  const label = auto ? t("Auto (smart routing)") : cur ? cur.name : placeholder ?? "Select model";
-  const firstProv = Object.values(providers)[0]?.id ?? "";
+  const label = auto ? t("Auto (smart routing)") : cur ? cur.name : placeholder ?? t("Select model");
+  const firstProv = enabledProviders[0]?.id ?? "";
+  const matchCount = groups.reduce((count, group) => count + group.items.length, 0);
+  const noEnabledProviders = enabledProviders.length === 0;
+  const noMatches = !noEnabledProviders && matchCount === 0;
+  const toggleOpen = () => {
+    if (open) { setOpen(false); return; }
+    const rect = ref.current?.getBoundingClientRect();
+    const dir = ref.current ? getComputedStyle(ref.current).direction : document.documentElement.dir;
+    const menuWidth = Math.min(window.innerWidth * 0.92, 432);
+    const roomAtStart = dir === "rtl" ? window.innerWidth - (rect?.right ?? 0) : window.innerWidth - (rect?.left ?? 0);
+    setAlignEnd(roomAtStart < menuWidth);
+    setOpen(true);
+  };
   return (
-    <div ref={ref} className={cn("relative", className)}>
-      <button type="button" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(!open)} className={cn("inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-panel2 text-xs font-medium transition hover:bg-line", compact ? "h-7 px-2" : "h-9 px-3 text-sm")}>
-        <Icon n={auto ? "zap" : "brain"} className="size-3.5 text-accent" /><span className="truncate">{label}</span>
-        {cur && !auto && <span className="hidden text-muted sm:inline">· {providers[cur.providerId]?.name.split(" ")[0]}</span>}
-        <Icon n="down" className="size-3 text-muted" />
+    <div ref={ref} className={cn("relative min-w-0", className)}>
+      <button type="button" aria-label={t("Select model")} aria-haspopup="dialog" aria-expanded={open} title={label} onClick={toggleOpen} className={cn("flex min-w-0 max-w-full items-center gap-2 rounded-lg border border-line bg-panel2 text-start text-xs font-medium transition hover:border-accent/40 hover:bg-line", compact ? "h-8 px-2" : "h-10 w-full px-3 text-sm")}>
+        <span className="grid size-6 shrink-0 place-items-center rounded-md bg-accent/10 text-accent"><Icon n={auto ? "zap" : "brain"} className="size-3.5" /></span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate">{label}</span>
+          {!compact && <span className="block truncate text-[10px] font-normal text-muted">{auto ? t("Cheapest capable model per task") : cur ? providers[cur.providerId]?.name : t("Choose a model for this task")}</span>}
+        </span>
+        <Icon n="down" className={cn("size-3.5 shrink-0 text-muted transition-transform", open && "rotate-180")} />
       </button>
       {open && (
-        <div role="listbox" className={cn("fade-up absolute z-40 w-[min(92vw,27rem)] rounded-xl border border-line bg-panel p-2 shadow-2xl", up ? "bottom-full mb-2" : "top-full mt-2", "start-0")}>
-          <Input autoFocus placeholder={t("Search models…")} value={q} onChange={(e) => setQ(e.target.value)} className="mb-2" />
-          <div className="max-h-[50vh] overflow-y-auto">
-            {allowAuto && !q && (
-              <button className={cn("mb-1 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-sm hover:bg-panel2", auto && "bg-accent/10")} onClick={() => { onChange(undefined, true); setOpen(false); }}>
-                <Icon n="zap" className="text-accent" /><div><div className="font-medium">{t("Auto (smart routing)")}</div><div className="text-[11px] text-muted">{t("Cheapest capable model per task")}</div></div>
+        <div role="dialog" aria-label={t("Select model")} className={cn("fade-up absolute z-40 w-[min(92vw,27rem)] max-w-[calc(100vw-1rem)] rounded-xl border border-line bg-panel p-2 shadow-2xl", up ? "bottom-full mb-2" : "top-full mt-2", alignEnd ? "end-0" : "start-0")}>
+          <div className="relative">
+            <Icon n="search" className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
+            <Input autoFocus placeholder={t("Search models…")} aria-label={t("Search models…")} value={q} onChange={(e) => setQ(e.target.value)} className="h-10 ps-9 pe-9" />
+            {q && <button type="button" aria-label={t("Clear")} onClick={() => setQ("")} className="absolute end-2 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-md text-muted hover:bg-panel2 hover:text-fg"><Icon n="x" className="size-3.5" /></button>}
+          </div>
+          {enabledProviders.length > 1 && (
+            <div aria-label={t("Filter by provider")} className="scrollbar-none -mx-0.5 mt-2 flex gap-1 overflow-x-auto pb-1">
+              <button type="button" aria-pressed={providerFilter === "all"} onClick={() => setProviderFilter("all")} className={cn("shrink-0 rounded-full border px-2.5 py-1 text-[11px] transition", providerFilter === "all" ? "border-accent/40 bg-accent/10 text-accent" : "border-line text-muted hover:bg-panel2")}>{t("All")}</button>
+              {enabledProviders.map((p) => <button key={p.id} type="button" aria-pressed={providerFilter === p.id} onClick={() => setProviderFilter(p.id)} className={cn("max-w-36 shrink-0 truncate rounded-full border px-2.5 py-1 text-[11px] transition", providerFilter === p.id ? "border-accent/40 bg-accent/10 text-accent" : "border-line text-muted hover:bg-panel2")}>{p.name}</button>)}
+            </div>
+          )}
+          <div className="mt-2 flex items-center justify-between px-1 text-[10px] text-muted"><span>{t("Models")}</span><span>{matchCount}</span></div>
+          <div role="listbox" aria-label={t("Models")} className="mt-1 max-h-[min(45vh,24rem)] overflow-y-auto overscroll-contain">
+            {allowAuto && !q && providerFilter === "all" && (
+              <button type="button" role="option" aria-selected={!!auto} onClick={() => { onChange(undefined, true); setOpen(false); }} className={cn("mb-1 flex w-full items-center gap-2.5 rounded-lg border border-transparent px-2.5 py-2 text-start transition hover:bg-panel2", auto && "border-accent/25 bg-accent/10")}>
+                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent/10 text-accent"><Icon n="zap" /></span>
+                <span className="min-w-0 flex-1"><span className="block text-sm font-medium">{t("Auto (smart routing)")}</span><span className="block text-[11px] text-muted">{t("Cheapest capable model per task")}</span></span>
+                {auto && <Icon n="check" className="size-4 text-accent" />}
               </button>
             )}
-            {groups.length === 0 && <div className="p-4 text-center text-sm text-muted">{t("No providers yet. Add one in Providers.")}</div>}
             {groups.map(({ p, items }) => (
-              <div key={p.id} className="mb-1.5">
-                <div className="flex items-center gap-2 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-muted">
-                  {p.name}{!secrets["provider:" + p.id] && p.auth !== "none" && <Badge tone="warn">{t("no key")}</Badge>}
+              <div key={p.id} role="group" aria-label={p.name} className="mb-1.5">
+                <div className="flex items-center gap-2 px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted">
+                  <span className="min-w-0 truncate">{p.name}</span>
+                  <span className="shrink-0">{items.length}</span>
+                  {!secrets["provider:" + p.id] && p.auth !== "none" && <Badge tone="warn">{t("no key")}</Badge>}
                 </div>
-                {items.map((m) => (
-                  <button key={m.key} role="option" aria-selected={value === m.key && !auto} onClick={() => { onChange(m.key, false); setOpen(false); }} className={cn("flex w-full flex-col gap-1 rounded-lg px-2.5 py-1.5 text-start hover:bg-panel2", value === m.key && !auto && "bg-accent/10")}>
-                    <div className="flex items-center justify-between gap-2"><span className="truncate text-sm font-medium">{m.name}</span><span className="shrink-0 text-[10.5px] text-muted">{m.contextWindow ? fmtNum(m.contextWindow) + " " + t("ctx") : t("ctx unknown")}{m.priceIn !== undefined ? ` · $${m.priceIn}/$${m.priceOut ?? "?"}` : ""}</span></div>
-                    <div className="flex flex-wrap items-center gap-1"><code className="text-[10.5px] text-muted">{m.id}</code><CapBadges m={m} /></div>
-                  </button>
-                ))}
+                {items.map((m) => {
+                  const selected = value === m.key && !auto;
+                  return (
+                    <button key={m.key} type="button" role="option" aria-selected={selected} onClick={() => { onChange(m.key, false); setOpen(false); }} className={cn("mb-0.5 flex w-full flex-col gap-1.5 rounded-lg border border-transparent px-2.5 py-2 text-start transition hover:border-line hover:bg-panel2", selected && "border-accent/30 bg-accent/10 hover:bg-accent/10")}>
+                      <span className="flex w-full min-w-0 items-start justify-between gap-2">
+                        <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{m.name}</span><code className="block truncate text-[10px] text-muted" dir="ltr">{m.id}</code></span>
+                        {selected ? <Icon n="check" className="mt-0.5 size-4 shrink-0 text-accent" /> : <span className="shrink-0 text-end text-[10px] text-muted">{m.contextWindow ? <>{fmtNum(m.contextWindow)} {t("ctx")}</> : t("ctx unknown")}</span>}
+                      </span>
+                      <span className="flex w-full min-w-0 flex-wrap items-center gap-1"><CapBadges m={m} />{m.priceIn !== undefined && <span className="ms-auto text-[10px] text-muted">${m.priceIn} / ${m.priceOut ?? "?"}</span>}</span>
+                    </button>
+                  );
+                })}
               </div>
             ))}
+            {noEnabledProviders && <div className="p-5 text-center"><span className="mx-auto mb-2 grid size-9 place-items-center rounded-full bg-panel2 text-muted"><Icon n="plug" /></span><div className="text-sm font-medium">{t("No providers yet. Add one in Providers.")}</div></div>}
+            {noMatches && <div className="p-5 text-center"><div className="text-sm font-medium">{t("No match")}</div><div className="mt-1 text-xs text-muted">{q ? t("Search models…") : t("No models for this provider")}</div></div>}
           </div>
-          <div className="mt-2 space-y-1.5 border-t border-line pt-2">
+          <div className="mt-2 space-y-2 border-t border-line pt-2">
             <div className="text-[11px] font-medium text-muted">{t("Use a model ID not listed (e.g. gpt-6.3-astra)")}</div>
-            <div className="flex gap-1.5">
-              <Select value={cp || firstProv} onChange={(e) => setCp(e.target.value)} className="h-8 w-32 text-xs">{Object.values(providers).map((p) => <option key={p.id} value={p.id}>{p.name.slice(0, 18)}</option>)}</Select>
-              <Input value={custom} onChange={(e) => setCustom(e.target.value)} placeholder={t("model-id")} className="h-8 text-xs" dir="ltr" />
+            <Select value={cp || firstProv} onChange={(e) => setCp(e.target.value)} aria-label={t("Provider")} className="h-8 w-full text-xs" disabled={!enabledProviders.length}>{enabledProviders.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select>
+            <div className="flex min-w-0 gap-1.5">
+              <Input value={custom} onChange={(e) => setCustom(e.target.value)} placeholder={t("model-id")} aria-label={t("model-id")} className="h-8 flex-1 text-xs" dir="ltr" />
               <Btn s="sm" v="primary" disabled={!custom.trim() || !(cp || firstProv)} onClick={() => { const k = addCustomModel(cp || firstProv, custom, {}, { kind }); onChange(k, false); setCustom(""); setOpen(false); }}>{t("Use")}</Btn>
             </div>
           </div>
