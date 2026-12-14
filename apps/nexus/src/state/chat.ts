@@ -1,12 +1,14 @@
 import type { Agent, Attachment, Conversation, MediaRef, Message, ModeId, ToolEvent, TraceEvent, Usage } from "../core/types";
-import { getState, patchSettings, setState, toast, toastT, uid, update } from "./store";
+import { getState, patchSettings, resolveSecret, setState, toast, toastT, uid, update } from "./store";
 import { createConversation, startRun, updateConversation, updateProject } from "./actions";
 import { allTools, toolInstructions } from "../core/tools";
 import { converse, callModel, pickModel, runAgent, usableModels, resolveModel, type ConverseResult } from "../core/runtime";
 import { buildContext, clipText, dedupeBlocks, type CtxMsg } from "../core/context";
 import { estimateTokens, planBudget } from "../core/tokens";
 import { modeDef } from "../core/modes";
-import { selectTools } from "../core/selection";
+import { selectTools, toCandidate } from "../core/selection";
+import { toolStats } from "../core/toolStats";
+import { activate, activationBlock } from "../core/skills";
 import { DEFAULT_POLICY, POLICIES } from "../core/rules";
 import { describeError } from "../core/providers/adapters";
 import { runResearch } from "../core/research";
@@ -194,15 +196,27 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
         weights: policy.weights,
         maxTools: currentSettings.maxToolsPerRequest ?? 3,
         hasAttachment: !!user.attachments?.length,
+        stats: toolStats(),
+        hasTool: (tool) => {
+          const key = toCandidate(tool).requiresKey;
+          if (key && !resolveSecret(key, conv.projectId)) return false;
+          if ((tool.category === "repo" || tool.id.startsWith("repo_")) && !project?.repoId) return false;
+          return true;
+        },
       });
       const tools = toolPlan.chosen.map((candidate) => candidate.tool);
       if (availableTools.length !== tools.length) traceMsg(convId, asstId, { type: "route", text: `Tools: ${tools.length}/${availableTools.length}`, detail: toolPlan.rationale });
+      const projectSkillIds = new Set(project?.skillIds ?? []);
+      const skillPool = Object.values(getState().skills).filter((skill) => skill.scope === "global" || projectSkillIds.has(skill.id));
+      const skillPlan = activate(lastUser.content, skillPool, toolPlan.analysis.classes, 2, tools.map((tool) => tool.id));
+      if (skillPlan.active.length) traceMsg(convId, asstId, { type: "skill", text: `Skills: ${skillPlan.active.map((skill) => skill.name).join(", ")}` });
       const custom = mode === "custom" ? s.settings.customMode : null;
       const sys = [
         "You are a helpful, precise AI assistant inside a multi-agent workspace. Answer in the user's language.",
         project?.instructions ? `## Project instructions\n${project.instructions}` : "",
         project?.memory.length ? `## Project memory\n${project.memory.slice(-10).map((m) => "- " + m).join("\n")}` : "",
         `## Mode: ${custom?.name ?? md.label}\n${custom?.prompt || md.system}`,
+        skillPlan.active.length ? `## Relevant skills (guidance only)\n${skillPlan.active.map(activationBlock).join("\n\n")}` : "",
         tools.length ? toolInstructions(tools) : "",
       ].filter(Boolean).join("\n\n");
       res = await converse({

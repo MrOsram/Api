@@ -151,24 +151,40 @@ export function discovery(text: string, skills: Skill[]): DiscoveryRow[] {
  * category fit with the classified task, then by declared context cost (cheaper
  * first so a heavy skill has to earn its place).
  */
-export function activate(text: string, skills: Skill[], classes: string[], limit = 2): { active: Skill[]; rows: DiscoveryRow[]; skipped: { name: string; reason: string }[] } {
+export function activate(text: string, skills: Skill[], classes: string[], limit = 2, toolIds?: string[]): { active: Skill[]; rows: DiscoveryRow[]; skipped: { name: string; reason: string }[] } {
   const rows = discovery(text, skills);
   const byId = new Map(skills.map((s) => [s.id, s]));
   const skipped: { name: string; reason: string }[] = [];
-  const pool: Skill[] = [];
+  const taskByCategory: Record<string, string[]> = {
+    engineering: ["coding", "repository"], coding: ["coding", "repository"], repository: ["repository", "coding"],
+    research: ["research", "web", "knowledge"], analysis: ["research", "knowledge", "file"],
+    writing: ["knowledge", "file"], documentation: ["knowledge", "file"], docs: ["knowledge", "file"],
+    design: ["image", "browser"], media: ["image", "video", "audio"], image: ["image"], video: ["video"], audio: ["audio"],
+    browser: ["browser", "web"], web: ["web", "research"], data: ["file", "research", "coding"],
+    project: ["project", "multi-agent"], agents: ["multi-agent", "project"], memory: ["project", "knowledge"], security: ["coding", "repository"],
+  };
+  const textLower = text.toLowerCase();
+  const scored: { skill: Skill; priority: number }[] = [];
   for (const r of rows) {
     const s = byId.get(r.id)!;
     const m = s.meta ?? DEFAULT_META;
-    if (m.compatibility !== "any" && !m.compatibility.split(/[, ]+/).some((c) => classes.includes(c))) {
-      skipped.push({ name: s.name, reason: `needs ${m.compatibility}` }); continue;
+    const compatibility = m.compatibility === "any" || m.compatibility.split(/[, ]+/).some((c) => classes.includes(c));
+    if (!compatibility) { skipped.push({ name: s.name, reason: `needs ${m.compatibility}` }); continue; }
+    if (toolIds && s.requiredTools.some((id) => !toolIds.includes(id))) {
+      skipped.push({ name: s.name, reason: "required tools are not selected for this run" }); continue;
     }
-    pool.push(s);
+    const categoryFit = (taskByCategory[m.category.toLowerCase()] ?? []).some((c) => classes.includes(c));
+    const triggerFit = m.triggers.some((x) => textLower.includes(x.toLowerCase()));
+    const nameFit = textLower.includes(s.name.toLowerCase());
+    // An assigned skill is only activated when it matches the request or its
+    // category. Do not spend prompt tokens on unrelated/default skills.
+    if (!triggerFit && !nameFit && !categoryFit) {
+      skipped.push({ name: s.name, reason: "no trigger or task-category match" }); continue;
+    }
+    scored.push({ skill: s, priority: (triggerFit ? 3 : 0) + (nameFit ? 2 : 0) + (categoryFit ? 1 : 0) });
   }
-  pool.sort((a, b) => {
-    const ma = (a.meta ?? DEFAULT_META).triggers.some((x) => text.toLowerCase().includes(x.toLowerCase())) ? 0 : 1;
-    const mb = (b.meta ?? DEFAULT_META).triggers.some((x) => text.toLowerCase().includes(x.toLowerCase())) ? 0 : 1;
-    return ma - mb || (a.meta ?? DEFAULT_META).contextCost - (b.meta ?? DEFAULT_META).contextCost;
-  });
+  scored.sort((a, b) => b.priority - a.priority || (a.skill.meta ?? DEFAULT_META).contextCost - (b.skill.meta ?? DEFAULT_META).contextCost);
+  const pool = scored.map((x) => x.skill);
   const active = pool.slice(0, limit);
   for (const s of pool.slice(limit)) skipped.push({ name: s.name, reason: "did not match the task closely enough" });
   return { active, rows, skipped };
