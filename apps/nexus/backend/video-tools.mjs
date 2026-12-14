@@ -8,6 +8,7 @@ import path from 'node:path';
 
 const execFile = promisify(execFileCb);
 const ROOT = path.resolve(process.env.MEDIA_DIR || path.join(process.env.DATA_DIR || './data', 'media'));
+const ENABLE_VIDEO_DOWNLOADS = process.env.ENABLE_VIDEO_DOWNLOADS === 'true';
 const BIN = { ffmpeg: process.env.FFMPEG_BIN || 'ffmpeg', ffprobe: process.env.FFPROBE_BIN || 'ffprobe', ytDlp: process.env.YTDLP_BIN || 'yt-dlp', whisper: process.env.WHISPER_BIN || 'whisper', autoEditor: process.env.AUTO_EDITOR_BIN || 'auto-editor' };
 const CHECK_ARGS = { ffmpeg: ['-version'], ffprobe: ['-version'], ytDlp: ['--version'], whisper: ['--help'], autoEditor: ['--version'] };
 const toolList = [
@@ -18,7 +19,7 @@ const toolList = [
   { name: 'video_scene_detect', description: 'Detect likely visual cuts with FFmpeg scene scores and return timestamps. This is heuristic, not semantic understanding.', inputSchema: { type: 'object', properties: { file: { type: 'string' }, threshold: { type: 'number', description: 'Scene score threshold from 0.05 to 0.9; default 0.35' } }, required: ['file'], additionalProperties: false } },
   { name: 'video_auto_edit', description: 'Run auto-editor on a media file with conservative silence removal and produce an edited copy.', inputSchema: { type: 'object', properties: { file: { type: 'string' }, margin: { type: 'number', description: 'Seconds of padding around speech, default 0.2' } }, required: ['file'], additionalProperties: false } },
   { name: 'video_trim', description: 'Create a new clip from one source-relative interval using FFmpeg; original media is never overwritten.', inputSchema: { type: 'object', properties: { file: { type: 'string' }, start: { type: 'number' }, end: { type: 'number' } }, required: ['file', 'start', 'end'], additionalProperties: false } },
-  { name: 'video_download', description: 'Download one HTTPS video using yt-dlp into the private media workspace. Only use content the user is authorized to download.', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'], additionalProperties: false } },
+  { name: 'video_download', description: 'Download one HTTPS video using yt-dlp into the private media workspace. Disabled unless ENABLE_VIDEO_DOWNLOADS=true and outbound egress is controlled. Only use content the user is authorized to download.', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'], additionalProperties: false } },
 ];
 
 function isPublicAddress(address) {
@@ -61,6 +62,7 @@ export async function callMediaTool(name, args = {}) {
     return { mediaWorkspace: ROOT, tools: Object.fromEntries(checks), hint: 'Install missing executables on the backend host; no operation is simulated.' };
   }
   if (name === 'video_download') {
+    if (!ENABLE_VIDEO_DOWNLOADS) throw new Error('Video downloads are disabled. Enable only after applying outbound egress controls for the yt-dlp process.');
     let u; try { u = new URL(args.url); } catch { throw new Error('url must be a valid HTTPS URL.'); }
     if (u.protocol !== 'https:' || !u.hostname) throw new Error('Only public HTTPS URLs are accepted.');
     await assertPublicHost(u.hostname.replace(/^\[|\]$/g, ''));

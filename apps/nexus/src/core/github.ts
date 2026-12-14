@@ -21,6 +21,18 @@ const j = async <T>(p: Promise<Response>) => (await p).json() as Promise<T>;
 const utf8 = (b64: string) => new TextDecoder().decode(Uint8Array.from(atob(b64.replace(/\n/g, "")), (c) => c.charCodeAt(0)));
 const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/");
 
+export interface GitHubRepoSummary { full_name: string; private: boolean; updated_at: string; language?: string | null }
+
+/** Load one repository page for the authenticated account. GitHub returns at most 100 per page. */
+export async function listUserRepos(token: string, page = 1, signal?: AbortSignal): Promise<{ repos: GitHubRepoSummary[]; nextPage: number | null }> {
+  const res = await gh(`/user/repos?per_page=100&page=${Math.max(1, Math.floor(page))}&sort=updated&affiliation=owner,collaborator,organization_member`, token, {}, signal);
+  const repos = await res.json() as GitHubRepoSummary[];
+  const link = res.headers.get("link") ?? "";
+  const next = link.split(",").find((part) => /rel="next"/.test(part));
+  const nextPage = next ? Number(/[?&]page=(\d+)/.exec(next)?.[1]) : NaN;
+  return { repos, nextPage: Number.isFinite(nextPage) ? nextPage : null };
+}
+
 export const getRepo = (o: string, n: string, t?: string, s?: AbortSignal) => j<{ default_branch: string; private: boolean; full_name: string; description: string | null; permissions?: { push?: boolean } }>(gh(`/repos/${o}/${n}`, t, {}, s));
 export const listBranches = async (o: string, n: string, t?: string, s?: AbortSignal) => (await j<{ name: string; commit: { sha: string } }[]>(gh(`/repos/${o}/${n}/branches?per_page=100`, t, {}, s)));
 export async function getTree(o: string, n: string, branch: string, t?: string, s?: AbortSignal): Promise<{ tree: TreeEntry[]; truncated: boolean }> {

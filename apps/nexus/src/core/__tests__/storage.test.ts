@@ -27,6 +27,7 @@ describe("browser storage fallback", () => {
     await storage.setDoc("meta/settings", { lang: "fa" });
 
     expect(storage.getStorageMode()).toBe("localStorage");
+    expect(await storage.hasDurableStorage()).toBe(true);
     expect(await storage.getAll("providers")).toEqual({ p1: { name: "Example" } });
     expect(await storage.getDoc("meta/settings")).toEqual({ lang: "fa" });
 

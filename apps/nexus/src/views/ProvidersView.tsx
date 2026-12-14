@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { ModelCaps, ModelInfo, ProviderConn } from "../core/types";
-import { flushSecrets, patchSettings, setSecret, toast, useStore } from "../state/store";
+import { patchSettings, saveSecret, toast, useStore } from "../state/store";
 import { addCustomModel, addProvider, removeProvider, testModel, testProvider, updateModel, updateProvider } from "../state/actions";
 import { PRESETS, presetById } from "../core/providers/catalog";
 import { describeError, validateEndpoint } from "../core/providers/adapters";
@@ -90,8 +90,8 @@ function ProviderCard({ p }: { p: ProviderConn }) {
         <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
           <div><Input type="password" autoComplete="off" spellCheck={false} dir="ltr" value={key} placeholder={secret ? `${t("Saved:")} ${maskKey(secret)} ${t("— paste to replace")}` : t("Paste API key here")} onChange={(e) => setKey(e.target.value)} aria-label={t("API key")} /></div>
         <div className="flex gap-2">
-          <Btn v="primary" disabled={!key.trim()} onClick={async () => { setSecret("provider:" + p.id, key.trim()); setKey(""); if (persist) { try { await flushSecrets(); toast("API key saved in encrypted vault", "ok"); } catch (e) { toast(`Could not save encrypted API key: ${(e as Error).message}`, "error"); } } else toast("API key stored for this session", "ok"); }}>{t("Save key")}</Btn>
-          {secret && <Btn v="ghost" onClick={() => setSecret("provider:" + p.id, undefined)}>{t("Remove")}</Btn>}
+          <Btn v="primary" disabled={!key.trim()} onClick={async () => { try { await saveSecret("provider:" + p.id, key.trim()); setKey(""); toast(persist ? "API key saved to the encrypted vault" : "API key stored for this session", "ok"); } catch (e) { toast((e as Error).message, "error"); } }}>{t("Save key")}</Btn>
+          {secret && <Btn v="ghost" onClick={async () => { try { await saveSecret("provider:" + p.id, undefined); toast("API key removed", "ok"); } catch (e) { toast((e as Error).message, "error"); } }}>{t("Remove")}</Btn>}
           </div>
         </div>
         <p className="mt-2 text-xs text-muted">{t("Paste your provider API key in this field, then choose Save key. Your key stays in this browser.")}</p>

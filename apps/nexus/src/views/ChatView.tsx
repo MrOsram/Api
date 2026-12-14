@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Conversation, Message } from "../core/types";
 import { patchSettings, toast, useStore } from "../state/store";
-import { createConversation, updateConversation } from "../state/actions";
+import { createConversation, updateConversation, updateProject } from "../state/actions";
 import { editAndResend, sendMessage } from "../state/chat";
 import { Markdown } from "../ui/Markdown";
 import { Composer } from "../ui/Composer";
-import { Badge, Btn, Dots, Icon, IconBtn, Spinner, Textarea, useLocale, useT, useTP } from "../ui/kit";
+import { Badge, Btn, Dots, Icon, IconBtn, Select, Spinner, Textarea, useLocale, useT, useTP } from "../ui/kit";
 import { digits, activeLangOf, seededName } from "../core/i18n";
 import { fmtNum, fmtUsd } from "../core/tokens";
 import { cn } from "../utils/cn";
@@ -151,13 +151,13 @@ function MessageView({ m, conv, last }: { m: Message; conv: Conversation; last: 
         )}
         {m.notice && m.notice !== "system" && <div className="mt-1.5 text-[11px] text-muted">{m.notice}</div>}
         {!user && !m.streaming && (m.usage || m.content) && (
-          <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px] text-muted opacity-0 transition group-hover:opacity-100 focus-within:opacity-100 max-sm:opacity-100">
+          <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px] text-muted">
             <IconBtn n={copied ? "check" : "copy"} label={t("Copy")} className="size-7" onClick={() => { void navigator.clipboard?.writeText(m.content); setCopied(true); setTimeout(() => setCopied(false), 1200); }} />
             {last && <IconBtn n="refresh" label={t("Regenerate")} className="size-7" onClick={() => void sendMessage(conv.id, { text: "", regenerate: true })} />}
             {m.usage && <span title={m.usage.estimated ? "Estimated by Aroman (provider reported no usage)" : "Reported by the provider"}>{fmtNum(m.usage.input)} in{m.usage.cached ? ` (${fmtNum(m.usage.cached)} cached)` : ""} · {fmtNum(m.usage.output)} out{m.usage.estimated ? " ~est" : ""} · {fmtUsd(m.cost ?? 0)}</span>}
           </div>
         )}
-        {user && !edit && <div className="mt-1 flex justify-end opacity-0 transition group-hover:opacity-100 focus-within:opacity-100 max-sm:opacity-100"><IconBtn n="edit" label={t("Edit")} className="size-7" onClick={() => { setDraft(m.content); setEdit(true); }} /></div>}
+        {user && !edit && <div className="mt-1 flex justify-end"><IconBtn n="edit" label={t("Edit")} className="size-7" onClick={() => { setDraft(m.content); setEdit(true); }} /></div>}
       </div>
     </div>
   );
@@ -171,16 +171,32 @@ export function ChatView() {
   const providers = useStore((s) => s.providers);
   const projectId = useStore((s) => s.settings.activeProjectId);
   const projects = useStore((s) => s.projects);
+  const repos = useStore((s) => s.repos);
   const project = projects[projectId];
+  const projectRepos = Object.values(repos).filter((repo) => repo.projectId === projectId || repo.id === project?.repoId);
   const conv = convId ? conversations[convId] : undefined;
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [limit, setLimit] = useState(60);
+  const [showLatest, setShowLatest] = useState(false);
   const count = conv?.messages.length ?? 0;
   const lastContent = conv?.messages[count - 1]?.content.length;
 
-  useEffect(() => { setLimit(60); stick.current = true; }, [convId]);
-  useEffect(() => { const el = scroller.current; if (el && stick.current) el.scrollTop = el.scrollHeight; }, [count, lastContent, convId]);
+  useEffect(() => { setLimit(60); setShowLatest(false); stick.current = true; }, [convId]);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    if (stick.current) {
+      el.scrollTop = el.scrollHeight;
+      setShowLatest(false);
+    } else setShowLatest(true);
+  }, [count, lastContent, convId]);
+  const scrollToLatest = () => {
+    const el = scroller.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "instant" });
+    stick.current = true;
+    setShowLatest(false);
+  };
   const shown = useMemo(() => conv?.messages.slice(-limit) ?? [], [conv?.messages, limit]);
 
   if (!conv) {
@@ -225,11 +241,25 @@ export function ChatView() {
       <div className="flex items-center gap-2 border-b border-line px-4 py-2 sm:px-6">
         <input aria-label={t("Conversation title")} value={conv.title} onChange={(e) => updateConversation(conv.id, { title: e.target.value })} className="-mx-2 min-w-0 flex-1 truncate rounded-lg bg-transparent px-2 py-1 text-sm font-medium outline-none transition hover:bg-panel2/70 focus:bg-panel2" />
         {conv.summary && <Badge tone="info" className="shrink-0" >{t("summary active")}</Badge>}
+        <div className="flex min-w-0 items-center gap-1.5">
+          <Icon n="git" className="size-4 shrink-0 text-muted" />
+          <Select aria-label={t("Repository")} title={t("Choose the repository for this project")}
+            value={project?.repoId ?? ""}
+            onChange={(e) => updateProject(projectId, { repoId: e.target.value || undefined })}
+            className="h-8 max-w-[min(42vw,14rem)] truncate rounded-lg bg-panel2 px-2 text-xs">
+            <option value="">{t("No repository")}</option>
+            {projectRepos.map((repo) => <option key={repo.id} value={repo.id}>{repo.owner}/{repo.name}</option>)}
+          </Select>
+          <IconBtn n="folder" label={t("Manage repositories")} className="size-8 shrink-0" onClick={() => patchSettings({ view: "repo" })} />
+        </div>
       </div>
-      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto py-3" onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120; }}>
+      <div className="relative min-h-0 flex-1">
+      <div ref={scroller} className="h-full overflow-y-auto py-3" onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120; if (stick.current) setShowLatest(false); }}>
         {conv.messages.length === 0 && <div className="grid h-full place-items-center px-6 text-center text-sm text-muted"><div><Icon n="chat" className="mx-auto mb-2 size-8 opacity-40" />{t("Start the conversation below.")}<br />{t("Try")} <code className="text-accent">/research</code>, <code className="text-accent">/plan</code> {t("or")} <code className="text-accent">@agent</code>.</div></div>}
         {conv.messages.length > limit && <div className="mb-2 text-center"><Btn s="sm" v="ghost" onClick={() => setLimit(limit + 60)}>{tp("Show {count} earlier messages", { count: digits(String(Math.min(60, conv.messages.length - limit)), activeLangOf()) })}</Btn></div>}
         {shown.map((m, i) => <MessageView key={m.id} m={m} conv={conv} last={i === shown.length - 1 && m.role === "assistant"} />)}
+      </div>
+      {showLatest && <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center"><Btn s="sm" v="soft" icon="down" className="pointer-events-auto shadow-lg" onClick={scrollToLatest}>{t("Jump to latest message")}</Btn></div>}
       </div>
       <Composer conv={conv} />
     </div>

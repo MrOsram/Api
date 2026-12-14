@@ -43,6 +43,12 @@ function open(): Promise<IDBDatabase | null> {
   return dbp;
 }
 
+/** True when IndexedDB or the browser's persistent localStorage fallback is available. */
+export async function hasDurableStorage(): Promise<boolean> {
+  await open();
+  return mode === "indexeddb" || mode === "localStorage";
+}
+
 function wrap<T>(r: IDBRequest<T>): Promise<T> {
   return new Promise((res, rej) => {
     r.onsuccess = () => res(r.result);

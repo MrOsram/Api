@@ -13,7 +13,7 @@ import { parseToolCall, stripToolCalls } from "../tools";
 import { parseHandoff } from "../runtime";
 import { createIndexer } from "../indexer";
 import { acquire } from "../limiter";
-import { parseRepo } from "../github";
+import { listUserRepos, parseRepo } from "../github";
 import { defaultLimits, blankAgent, TEMPLATES } from "../templates";
 import type { Agent, Graph, ModelInfo } from "../types";
 
@@ -358,6 +358,27 @@ describe("repo index", () => {
     expect(parseRepo("https://github.com/facebook/react")).toEqual({ owner: "facebook", name: "react" });
     expect(parseRepo("a/b")).toEqual({ owner: "a", name: "b" });
     expect(parseRepo("nonsense")).toBeNull();
+  });
+});
+
+describe("GitHub repository listing", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("uses GitHub's next-page link and supports accounts with more than one page", async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify([{ full_name: "acme/one", private: true, updated_at: "2026-01-01" }]), {
+        status: 200, headers: { link: '<https://api.github.com/user/repos?per_page=100&page=2&sort=updated&affiliation=owner%2Ccollaborator%2Corganization_member>; rel="next"' },
+      }))
+      .mockResolvedValueOnce(new Response(JSON.stringify([{ full_name: "acme/two", private: false, updated_at: "2026-01-02" }]), { status: 200 }));
+    vi.stubGlobal("fetch", fetcher);
+    const first = await listUserRepos("test-token");
+    const second = await listUserRepos("test-token", first.nextPage!);
+    expect(first.repos.map((r) => r.full_name)).toEqual(["acme/one"]);
+    expect(first.nextPage).toBe(2);
+    expect(second.repos.map((r) => r.full_name)).toEqual(["acme/two"]);
+    expect(second.nextPage).toBeNull();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(String(fetcher.mock.calls[1][0])).toContain("page=2");
   });
 });
 

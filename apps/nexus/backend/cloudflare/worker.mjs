@@ -113,6 +113,16 @@ async function decryptSecret(record, env) {
   const clear = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64(record.iv) }, await cryptoKey(env), fromB64(record.ciphertext));
   return decoder.decode(clear);
 }
+const SEALED_JSON_PREFIX = "aroman-encrypted:v1:";
+async function encryptJson(value, env) {
+  const encrypted = await encryptSecret(JSON.stringify(value), env);
+  return SEALED_JSON_PREFIX + JSON.stringify(encrypted);
+}
+async function decryptJson(value, env) {
+  if (typeof value !== "string" || !value.startsWith(SEALED_JSON_PREFIX)) return JSON.parse(value);
+  const encrypted = JSON.parse(value.slice(SEALED_JSON_PREFIX.length));
+  return JSON.parse(await decryptSecret(encrypted, env));
+}
 
 async function authenticate(request, env) {
   const value = bearer(request);
@@ -171,7 +181,8 @@ async function registerOrLogin(request, env, registering) {
   return json({ account, token: session, expiresAt: new Date(expiresAt).toISOString() }, registering ? 201 : 200);
 }
 
-function validateProviderUrl(value, dev = false) {
+const DEFAULT_PROVIDER_HOSTS = new Set(["miarouter.online", "coarena.ai", "api.openai.com", "api.anthropic.com"]);
+function validateProviderUrl(value, dev = false, env = {}) {
   let url;
   try { url = new URL(value); } catch { throw new HttpError(400, "Provider endpoint must be an absolute HTTPS URL."); }
   const hostname = url.hostname.toLowerCase();
@@ -182,6 +193,9 @@ function validateProviderUrl(value, dev = false) {
     throw new HttpError(400, "Provider endpoint must use HTTPS on a DNS hostname, without credentials. HTTP localhost is development-only.");
   }
   if (hostname.endsWith(".localhost") || hostname.endsWith(".local") || hostname.endsWith(".internal")) throw new HttpError(400, "Local and internal provider hostnames are not allowed.");
+  const configuredHosts = String(env.PROVIDER_HOST_ALLOWLIST || "").split(",").map((host) => host.trim().toLowerCase()).filter(Boolean);
+  const allowedHosts = configuredHosts.length ? new Set(configuredHosts) : DEFAULT_PROVIDER_HOSTS;
+  if (!localHttp && !allowedHosts.has(hostname)) throw new HttpError(400, "Provider hostname is not approved for this Cloudflare deployment. Ask its operator to add the exact hostname to PROVIDER_HOST_ALLOWLIST.");
   return url;
 }
 
@@ -194,7 +208,12 @@ async function accountRoutes(request, env, url, account) {
   }
   if (p === "/v1/workspace" && request.method === "GET") {
     const row = await env.DB.prepare("SELECT workspace_json,version,updated_at FROM workspaces WHERE account_id=?").bind(account.id).first();
-    return json({ workspace: row ? JSON.parse(row.workspace_json) : null, version: Number(row?.version || 0), updatedAt: row?.updated_at || null });
+    const workspace = row ? await decryptJson(row.workspace_json, env) : null;
+    if (row && !row.workspace_json.startsWith(SEALED_JSON_PREFIX)) {
+      const sealed = await encryptJson(workspace, env);
+      await env.DB.prepare("UPDATE workspaces SET workspace_json=? WHERE account_id=? AND version=?").bind(sealed, account.id, row.version).run();
+    }
+    return json({ workspace, version: Number(row?.version || 0), updatedAt: row?.updated_at || null });
   }
   if (p === "/v1/workspace" && request.method === "PUT") {
     const input = await readJson(request, 6 * 1024 * 1024);
@@ -209,7 +228,7 @@ async function accountRoutes(request, env, url, account) {
     requireInput(Number.isInteger(Number(expectedVersion)) && Number(expectedVersion) >= 0, "Workspace version must be a non-negative integer.");
     expectedVersion = Number(expectedVersion);
     const nextVersion = expectedVersion + 1, updatedAt = nowIso();
-    const saved = await env.DB.prepare("INSERT INTO workspaces (account_id,workspace_json,version,updated_at) VALUES (?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET workspace_json=excluded.workspace_json, version=excluded.version, updated_at=excluded.updated_at WHERE workspaces.version=? RETURNING version").bind(account.id, serialized, nextVersion, updatedAt, expectedVersion).first();
+    const saved = await env.DB.prepare("INSERT INTO workspaces (account_id,workspace_json,version,updated_at) VALUES (?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET workspace_json=excluded.workspace_json, version=excluded.version, updated_at=excluded.updated_at WHERE workspaces.version=? RETURNING version").bind(account.id, await encryptJson(input.workspace, env), nextVersion, updatedAt, expectedVersion).first();
     if (!saved) throw new HttpError(409, "Workspace changed on another device; fetch the latest copy before saving.");
     return json({ workspace: input.workspace, version: nextVersion, updatedAt });
   }
@@ -226,7 +245,7 @@ async function accountRoutes(request, env, url, account) {
       requireInput(typeof input.apiKey === "string" && input.apiKey.trim().length > 0 && input.apiKey.length <= 4096, "Enter an API key yourself; keys are never provisioned automatically.");
       const baseUrl = input.baseUrl || "";
       requireInput(typeof baseUrl === "string" && baseUrl.length <= 2048, "Invalid provider endpoint.");
-      if (baseUrl) validateProviderUrl(baseUrl, env.ALLOW_LOCAL_PROVIDER_URLS === "true");
+      if (baseUrl) validateProviderUrl(baseUrl, env.ALLOW_LOCAL_PROVIDER_URLS === "true", env);
       const protocol = input.protocol || "openai-chat";
       requireInput(allowedProtocols.has(protocol), "Unsupported provider protocol.");
       const secret = await encryptSecret(input.apiKey.trim(), env), updatedAt = nowIso(), keyHint = `••••${input.apiKey.trim().slice(-4)}`;
@@ -263,12 +282,12 @@ async function createJob(request, env, account) {
   requireInput((typeof input.apiUrl === "string" || preset) && typeof input.apiKey === "string" && input.apiKey.length > 0 && input.apiKey.length <= 4096 && typeof input.model === "string" && input.model.length > 0 && input.model.length <= 200 && Array.isArray(input.messages) && input.messages.length >= 1 && input.messages.length <= 100, "Expected apiUrl (or supported provider), apiKey, model, and 1–100 messages.");
   const protocol = input.protocol || preset?.protocol || "openai-chat";
   requireInput(allowedProtocols.has(protocol), "Unsupported protocol.");
-  const endpoint = validateProviderUrl(input.apiUrl || preset.apiUrl, env.ALLOW_LOCAL_PROVIDER_URLS === "true");
+  const endpoint = validateProviderUrl(input.apiUrl || preset.apiUrl, env.ALLOW_LOCAL_PROVIDER_URLS === "true", env);
   const serializedMessages = JSON.stringify(input.messages);
   requireInput(encoder.encode(serializedMessages).byteLength <= 500_000 && input.messages.every((m) => m && ["system", "user", "assistant", "tool"].includes(m.role) && typeof m.content === "string"), "Messages are invalid or exceed the 500 KB limit.");
   const id = crypto.randomUUID(), secret = await encryptSecret(input.apiKey, env);
   const safeInput = { apiUrl: endpoint.toString(), model: preset?.modelStyle === "dash" ? input.model.replace(/[._]/g, "-") : input.model, protocol, maxOutput: Math.min(8192, Math.max(1, Number(input.maxOutput) || 2048)), messages: input.messages, headers: cleanHeaders(input.headers) };
-  await env.DB.prepare("INSERT INTO jobs (id,owner_id,status,attempts,created_at,run_at,input_json,key_iv,key_ciphertext) VALUES (?,?,?,?,?,?,?,?,?)").bind(id, account?.id || null, "queued", 0, nowIso(), Date.now(), JSON.stringify(safeInput), secret.iv, secret.ciphertext).run();
+  await env.DB.prepare("INSERT INTO jobs (id,owner_id,status,attempts,created_at,run_at,input_json,key_iv,key_ciphertext) VALUES (?,?,?,?,?,?,?,?,?)").bind(id, account?.id || null, "queued", 0, nowIso(), Date.now(), await encryptJson(safeInput, env), secret.iv, secret.ciphertext).run();
   try { await env.JOBS_QUEUE.send({ id }); }
   catch (error) {
     await env.DB.prepare("UPDATE jobs SET status='failed',error=?,key_iv=NULL,key_ciphertext=NULL WHERE id=?").bind("The background queue is unavailable.", id).run();
@@ -277,8 +296,16 @@ async function createJob(request, env, account) {
   return json({ id, status: "queued" }, 202);
 }
 
-function publicJob(row) {
-  return { id: row.id, status: row.status, attempts: row.attempts, createdAt: row.created_at, startedAt: row.started_at, completedAt: row.completed_at, result: row.result_json ? JSON.parse(row.result_json) : undefined, error: row.error || undefined };
+async function publicJob(row, env) {
+  let result;
+  if (row.result_json) {
+    result = await decryptJson(row.result_json, env);
+    if (!row.result_json.startsWith(SEALED_JSON_PREFIX)) {
+      const sealed = await encryptJson(result, env);
+      await env.DB.prepare("UPDATE jobs SET result_json=? WHERE id=? AND result_json=?").bind(sealed, row.id, row.result_json).run();
+    }
+  }
+  return { id: row.id, status: row.status, attempts: row.attempts, createdAt: row.created_at, startedAt: row.started_at, completedAt: row.completed_at, result, error: row.error || undefined };
 }
 async function jobsRoute(request, env, url, account, operator) {
   if (url.pathname === "/v1/jobs" && request.method === "POST") return createJob(request, env, account);
@@ -286,17 +313,21 @@ async function jobsRoute(request, env, url, account, operator) {
     const rows = operator
       ? await env.DB.prepare("SELECT * FROM jobs ORDER BY created_at DESC LIMIT 100").all()
       : await env.DB.prepare("SELECT * FROM jobs WHERE owner_id=? ORDER BY created_at DESC LIMIT 100").bind(account.id).all();
-    return json({ jobs: rows.results.map(publicJob) });
+    return json({ jobs: await Promise.all(rows.results.map((row) => publicJob(row, env))) });
   }
   const match = url.pathname.match(/^\/v1\/jobs\/([0-9a-f-]{36})$/i);
   if (match) {
     const row = await env.DB.prepare("SELECT * FROM jobs WHERE id=?").bind(match[1]).first();
     if (!row || (!operator && row.owner_id !== account?.id)) throw new HttpError(404, "Job not found.");
-    if (request.method === "GET") return json(publicJob(row));
+    if (request.method === "GET") return json(await publicJob(row, env));
     if (request.method === "DELETE") {
-      if (row.status !== "queued") throw new HttpError(409, "Only queued jobs can be cancelled.");
-      await env.DB.prepare("UPDATE jobs SET status='cancelled',key_iv=NULL,key_ciphertext=NULL WHERE id=? AND status='queued'").bind(row.id).run();
-      return json({ ok: true });
+      if (row.status === "queued") {
+        await env.DB.prepare("UPDATE jobs SET status='cancelled',key_iv=NULL,key_ciphertext=NULL WHERE id=? AND status='queued'").bind(row.id).run();
+        return json({ id: row.id, status: "cancelled" });
+      }
+      if (row.status === "running") throw new HttpError(409, "A running job cannot be cancelled yet.");
+      await env.DB.prepare("DELETE FROM jobs WHERE id=? AND status IN ('completed','failed','cancelled')").bind(row.id).run();
+      return json({ id: row.id, deleted: true });
     }
   }
   return json({ error: "Not found." }, 404);
@@ -310,7 +341,10 @@ async function runJob(id, env) {
   if (!claimed) return;
   const current = await env.DB.prepare("SELECT * FROM jobs WHERE id=?").bind(id).first();
   try {
-    const input = JSON.parse(current.input_json);
+    const input = await decryptJson(current.input_json, env);
+    if (!current.input_json.startsWith(SEALED_JSON_PREFIX)) {
+      await env.DB.prepare("UPDATE jobs SET input_json=? WHERE id=? AND status='running'").bind(await encryptJson(input, env), id).run();
+    }
     const apiKey = await decryptSecret({ iv: current.key_iv, ciphertext: current.key_ciphertext }, env);
     const headers = { "content-type": "application/json", ...input.headers };
     let payload;
@@ -329,7 +363,7 @@ async function runJob(id, env) {
     if (!response.ok) { await response.body?.cancel(); throw new Error(`Provider returned HTTP ${response.status}.`); }
     const text = await readLimitedText(response);
     const result = JSON.parse(text);
-    await env.DB.prepare("UPDATE jobs SET status='completed',result_json=?,completed_at=?,key_iv=NULL,key_ciphertext=NULL,error=NULL WHERE id=?").bind(JSON.stringify(result), nowIso(), id).run();
+    await env.DB.prepare("UPDATE jobs SET status='completed',result_json=?,completed_at=?,key_iv=NULL,key_ciphertext=NULL,error=NULL WHERE id=?").bind(await encryptJson(result, env), nowIso(), id).run();
   } catch (error) {
     const latest = await env.DB.prepare("SELECT attempts FROM jobs WHERE id=?").bind(id).first();
     const retry = Number(latest?.attempts || 1) < 3;
