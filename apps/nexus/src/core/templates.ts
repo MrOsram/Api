@@ -1,12 +1,13 @@
 import type { Agent } from "./types";
 
 type TplBase = Omit<Agent, "id" | "projectId" | "createdAt">;
-export const defaultLimits = (): Agent["limits"] => ({ tokenBudget: 60_000, maxIterations: 6, maxToolCalls: 8, timeoutSec: 180, maxRetries: 1, priority: 5, concurrency: 1 });
+/** 0 = unlimited: an agent runs until it finishes; full autonomy also ignores these caps. */
+export const defaultLimits = (): Agent["limits"] => ({ tokenBudget: 0, maxIterations: 0, maxToolCalls: 0, timeoutSec: 0, maxRetries: 1, priority: 5, concurrency: 1 });
 
 export function blankAgent(): TplBase {
   return {
     name: "New Agent", avatar: "🤖", color: "#8b5cf6", description: "", role: "", category: "General", modelKey: undefined, fallbackModelKey: undefined, reasoning: "default", temperature: 0.4,
-    maxOutput: 4096, contextBudget: 24_000, systemPrompt: "", customInstructions: "", objectives: "", constraints: "", outputFormat: "", tools: [], memory: "conversation", memoryRules: "",
+    maxOutput: 4096, contextBudget: 0, systemPrompt: "", customInstructions: "", objectives: "", constraints: "", outputFormat: "", tools: [], memory: "conversation", memoryRules: "",
     execution: "on-demand", skillIds: [], limits: defaultLimits(), permissions: { readOnly: false, approvalRequired: false, restricted: [] },
   };
 }

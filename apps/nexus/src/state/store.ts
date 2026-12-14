@@ -4,7 +4,7 @@ import { LIBRARY_SKILLS } from "../core/library";
 import { delDoc, getAll, getDoc, getStorageMode, hasDurableStorage, putMany, setDoc, type StorageMode } from "../core/storage";
 import { decryptSecrets, encryptSecrets, type VaultBlob } from "../core/crypto";
 import { setDeps } from "../core/deps";
-import { requestApproval } from "../core/permissions";
+import { approvalWithPolicy, isFullAutonomy } from "../core/permissions";
 import { tp, translate } from "../core/i18n";
 import { connId, findConnection, secretName } from "../core/connections";
 import { setAccessResolver } from "../core/githubClient";
@@ -53,7 +53,7 @@ export function detectLang(): "en" | "fa" {
 
 export const defaultSettings: Settings = {
   theme: "dark", accent: "#8b5cf6", density: "comfortable", fontSize: 15, lang: detectLang(), leftOpen: true, rightOpen: true, leftW: 268, rightW: 320,
-  activeProjectId: "", view: "chat", router: { enabled: false, preferCheap: true }, autoFallback: true, llmSummaries: false, cacheResults: true, maxParallelAgents: 3,
+  activeProjectId: "", view: "chat", router: { enabled: false, preferCheap: true }, autoFallback: true, fullAutonomy: true, llmSummaries: false, cacheResults: true, maxParallelAgents: 3,
   customMode: { name: "My mode", prompt: "", temperature: 0.7 }, search: { provider: "wikipedia", readerOptIn: false }, persistSecrets: true, reducedMotion: false, commanderEnabled: true, spiderEnabled: true,
 };
 
@@ -636,8 +636,8 @@ export function bindEngine() {
         return { usage };
       });
     },
-    toolConfig: (id) => state.toolConfigs[id] ?? { enabled: true, requireApproval: false, maxCallsPerRun: 20 },
-    customTools: () => Object.values(state.customTools), confirm: requestApproval, skills: () => Object.values(state.skills), agents: () => Object.values(state.agents),
+    toolConfig: (id) => state.toolConfigs[id] ?? { enabled: true, requireApproval: false, maxCallsPerRun: 0 },
+    customTools: () => Object.values(state.customTools), confirm: (r) => approvalWithPolicy(r, isFullAutonomy(state.settings)), skills: () => Object.values(state.skills), agents: () => Object.values(state.agents),
     project: (id) => state.projects[id], repo: (pid) => { const r = state.projects[pid]?.repoId; return r ? state.repos[r] : undefined; },
     saveMemory: (pid, text) => update("projects", pid, (p) => ({ ...p!, memory: [...p!.memory, text].slice(-100) })),
     toolLogs: () => Object.values(state.toolLogs),

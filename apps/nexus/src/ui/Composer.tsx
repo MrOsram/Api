@@ -98,7 +98,8 @@ export function Composer({ conv }: { conv: Conversation }) {
               <option value="default">{t("Reasoning")}</option>
               {efforts?.map((e) => <option key={e} value={e}>{e}</option>)}
             </Select>
-            <Select aria-label={t("Token budget")} value={conv.tokenBudget ?? 32000} onChange={(e) => updateConversation(conv.id, { tokenBudget: Number(e.target.value) })} className="hidden h-7 w-auto rounded-lg bg-panel2 px-2 text-xs sm:block" title={t("Context token budget")}>
+            <Select aria-label={t("Token budget")} value={conv.tokenBudget && conv.tokenBudget > 0 ? conv.tokenBudget : 0} onChange={(e) => updateConversation(conv.id, { tokenBudget: Number(e.target.value) || undefined })} className="hidden h-7 w-auto rounded-lg bg-panel2 px-2 text-xs sm:block" title={t("Context token budget")}>
+              <option value={0}>{t("ctx unlimited")}</option>
               {[4000, 8000, 16000, 32000, 64000, 128000, 400000].map((n) => <option key={n} value={n}>ctx ≤ {n / 1000}k</option>)}
             </Select>
           </div>

@@ -21,6 +21,7 @@ export function InstrumentStrip() {
   const secrets = useStore((s) => s.secrets);
   const convId = useStore((s) => s.settings.activeConversationId);
   const conversations = useStore((s) => s.conversations);
+  const models = useStore((s) => s.models);
   const saving = useStore((s) => s.saving);
   const savedAt = useStore((s) => s.savedAt);
   const storageError = useStore((s) => s.storageError);
@@ -44,8 +45,10 @@ export function InstrumentStrip() {
   }, [usage, providers]);
 
   const conv = convId ? conversations[convId] : undefined;
-  // same default budget the context panel uses, so both readouts agree
-  const budget = conv?.tokenBudget ?? 32_000;
+  // same default budget the context panel uses, so both readouts agree:
+  // unlimited means the selected model's full context window
+  const model = conv?.modelKey ? models[conv.modelKey] : undefined;
+  const budget = conv?.tokenBudget && conv.tokenBudget > 0 ? conv.tokenBudget : (model?.contextWindow ?? 128_000);
   const ctxPct = conv ? Math.min(100, Math.round((usageIn(conv.id, usage) / budget) * 100)) : 0;
   const live = Object.values(providers).filter((p) => p.enabled && (p.auth === "none" || secrets["provider:" + p.id])).length;
   const keys = Object.values(secrets).filter(Boolean).length;

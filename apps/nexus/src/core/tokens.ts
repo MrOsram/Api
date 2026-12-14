@@ -33,5 +33,18 @@ export function planBudget(inputTokens: number, reserveOut: number, window: numb
   return { status: "ok", inputTokens, window: win, remaining: remainingBudget };
 }
 
+/**
+ * Effective input budget for one conversation. By default the whole model
+ * context window is usable (minus the output reserve) — there is no artificial
+ * 32k cap. A user-chosen cap (`conv.tokenBudget`) still narrows it; 0/undefined
+ * means unlimited (full window).
+ */
+export function contextWindowBudget(window: number | undefined, maxOutput: number | undefined, cap?: number): number {
+  const win = window && window > 0 ? window : 128_000;
+  const reserve = Math.max(0, Math.min(maxOutput && maxOutput > 0 ? maxOutput : 4096, Math.floor(win * 0.5)));
+  const full = Math.max(500, win - reserve);
+  return cap && cap > 0 ? Math.min(cap, full) : full;
+}
+
 export const fmtNum = (n: number, lang?: Lang) => digits(n >= 1e6 ? (n / 1e6).toFixed(2) + "M" : n >= 1e4 ? (n / 1e3).toFixed(1) + "k" : String(Math.round(n)), lang);
 export const fmtUsd = (n: number, lang?: Lang) => digits(n === 0 ? "$0" : n < 0.01 ? "$" + n.toFixed(5) : "$" + n.toFixed(n < 1 ? 4 : 2), lang);

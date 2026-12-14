@@ -21,7 +21,8 @@ export interface ToolDef {
   id: string; name: string; description: string; params: Record<string, string>; category: "search" | "browser" | "repo" | "memory" | "agents" | "media" | "custom";
   sensitive: boolean; readOnly: boolean; run(args: Record<string, unknown>, ctx: ToolCtx): Promise<string>;
 }
-export const DEFAULT_TOOL_CONFIG: ToolConfig = { enabled: true, requireApproval: false, maxCallsPerRun: 20 };
+/** `maxCallsPerRun: 0` means unlimited (no per-run cap). */
+export const DEFAULT_TOOL_CONFIG: ToolConfig = { enabled: true, requireApproval: false, maxCallsPerRun: 0 };
 const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
 const repoOf = (c: ToolCtx) => { const r = D().repo(c.projectId); if (!r) throw new ApiError("invalid_config", "No repository is attached to this project."); return r; };
 
