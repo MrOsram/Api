@@ -91,7 +91,8 @@ const endAt = lowerHtml.lastIndexOf("</html>");
 if (startAt >= 0 && endAt >= startAt) html = html.slice(startAt, endAt + "</html>".length).trim();
 const htmlLower = html.toLowerCase();
 if (html.length > 120_000 || !/^<!doctype\s+html\b/i.test(html) || !/<html\b/i.test(html) || !/<\/html>\s*$/i.test(html)) {
-  report(`Output was not a valid bounded HTML document (length ${html.length}, doctype ${htmlLower.startsWith("<!doctype html")}, closing tag ${htmlLower.endsWith("</html>")}); no file was written.`);
+  const prefix = Buffer.from(html.slice(0, 240), "utf8").toString("base64");
+  report(`Output was not a valid bounded HTML document (length ${html.length}, doctype ${htmlLower.startsWith("<!doctype html")}, closing tag ${htmlLower.endsWith("</html>")}); response prefix base64=${prefix}; no file was written.`);
   process.exit(1);
 }
 if (/<(?:script|iframe|img|link)\b[^>]*(?:src|href)\s*=\s*["']?\s*(?:https?:)?\/\//i.test(html) || /@import\s+(?:url\()?\s*["']?\s*(?:https?:)?\/\//i.test(html)) {
