@@ -14,6 +14,7 @@ not_found_handling = "single-page-application"
 # Replace/add exact frontend origin(s), comma-separated; use scheme + host, no path.
 # This is the workers.dev URL supplied by the owner.
 CORS_ORIGINS = "https://aroman.altiora-ir.workers.dev"
+ALLOW_LOCAL_PROVIDER_URLS = "false"
 
 [[d1_databases]]
 binding = "DB"

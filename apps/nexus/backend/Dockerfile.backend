@@ -6,7 +6,7 @@ ENV NODE_ENV=production \
     DATA_DIR=/data
 
 WORKDIR /app
-COPY --chown=node:node server.mjs accounts.mjs video-tools.mjs ./
+COPY --chown=node:node server.mjs accounts.mjs provider-network.mjs video-tools.mjs ./
 RUN mkdir -p /data && chown node:node /data
 USER node
 EXPOSE 8787

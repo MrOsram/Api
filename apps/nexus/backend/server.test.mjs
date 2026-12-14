@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
@@ -13,19 +13,33 @@ const freePort = async () => new Promise((resolve, reject) => {
 
 test('job backend health, auth, input validation, queue submission and status', async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'aroman-backend-'));
+  const legacyJob = { id: 'legacy-job-migration', status: 'queued', attempts: 0, createdAt: new Date().toISOString(), runAt: Date.now() + 60 * 60_000, input: { apiUrl: 'https://api.example.test/v1/chat/completions', apiKey: 'legacy-plaintext-job-secret', model: 'test-model', messages: [{ role: 'user', content: 'legacy test' }] } };
+  await writeFile(path.join(dir, 'jobs.json'), JSON.stringify([legacyJob]), { mode: 0o600 });
   const port = await freePort(); const token = 'test-token-12345678901234567890';
-  const child = spawn(process.execPath, ['apps/nexus/backend/server.mjs'], { cwd: process.cwd(), env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: dir, AROMAN_BACKEND_TOKEN: token, WORKER_CONCURRENCY: '1' }, stdio: 'ignore' });
+  const child = spawn(process.execPath, ['apps/nexus/backend/server.mjs'], { cwd: process.cwd(), env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: dir, AROMAN_BACKEND_TOKEN: token, AROMAN_ALLOWED_ORIGINS: 'https://app.example.test', WORKER_CONCURRENCY: '1' }, stdio: 'ignore' });
   t.after(async () => { child.kill('SIGTERM'); await rm(dir, { recursive: true, force: true }); });
   const base = `http://127.0.0.1:${port}`;
   let ready = false;
   for (let i = 0; i < 60; i++) { try { if ((await fetch(`${base}/health`)).ok) { ready = true; break; } } catch {} await new Promise(r => setTimeout(r, 100)); }
   assert.equal(ready, true, 'server should become ready');
   assert.deepEqual(await (await fetch(`${base}/health`)).json(), { ok: true, service: 'aroman-job-backend' });
+  const allowedOrigin = await fetch(`${base}/health`, { headers: { origin: 'https://app.example.test' } });
+  assert.equal(allowedOrigin.headers.get('access-control-allow-origin'), 'https://app.example.test');
+  const deniedOrigin = await fetch(`${base}/health`, { headers: { origin: 'https://untrusted.example.test' } });
+  assert.equal(deniedOrigin.headers.get('access-control-allow-origin'), null, 'unconfigured browser origins cannot read API responses');
+  const migratedJobs = JSON.parse(await readFile(path.join(dir, 'jobs.json'), 'utf8'));
+  assert.equal(migratedJobs[0].input.apiKey, undefined);
+  assert.ok(migratedJobs[0].input.apiKeyEncrypted?.data);
+  assert.equal(JSON.stringify(migratedJobs).includes('legacy-plaintext-job-secret'), false, 'legacy pending job credentials migrate to encrypted storage');
   assert.equal((await fetch(`${base}/v1/jobs`)).status, 401);
   const mcpDenied = await fetch(`${base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
   assert.equal(mcpDenied.status, 401);
   const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
   assert.equal((await fetch(`${base}/v1/jobs`, { method: 'POST', headers, body: '{}' })).status, 400);
+  const localEndpoint = await fetch(`${base}/v1/jobs`, { method: 'POST', headers, body: JSON.stringify({ apiUrl: 'http://127.0.0.1:8080/internal', apiKey: 'test-key', model: 'm', messages: [{ role: 'user', content: 'x' }] }) });
+  assert.equal(localEndpoint.status, 400, 'production-style backend config rejects loopback provider URLs');
+  const embeddedCredentials = await fetch(`${base}/v1/jobs`, { method: 'POST', headers, body: JSON.stringify({ apiUrl: 'https://user:password@provider.example/v1', apiKey: 'test-key', model: 'm', messages: [{ role: 'user', content: 'x' }] }) });
+  assert.equal(embeddedCredentials.status, 400, 'provider URLs cannot embed credentials');
 
   // Every person owns an isolated account, workspace, and manually supplied key.
   const register = async (email) => fetch(`${base}/v1/auth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'correct horse battery' }) });
@@ -54,6 +68,11 @@ test('job backend health, auth, input validation, queue submission and status', 
   const privateJobResponse = await fetch(`${base}/v1/jobs`, { method: 'POST', headers: firstAuth, body: JSON.stringify({ provider: 'coarena', apiKey: 'first-user-job-secret', model: 'claude.fable.5', messages: [{ role: 'user', content: 'hello' }] }) });
   assert.equal(privateJobResponse.status, 202);
   const privateJob = await privateJobResponse.json();
+  const jobStore = await readFile(path.join(dir, 'jobs.json'), 'utf8');
+  assert.equal(jobStore.includes('first-user-job-secret'), false, 'queued job API keys are encrypted at rest');
+  const storedPrivateJob = JSON.parse(jobStore).find(j => j.id === privateJob.id);
+  if (['queued', 'running'].includes(storedPrivateJob?.status)) assert.ok(storedPrivateJob.input.apiKeyEncrypted?.data);
+  assert.equal(storedPrivateJob?.input?.apiKey, undefined);
   const firstJobs = await (await fetch(`${base}/v1/jobs`, { headers: firstAuth })).json();
   const secondJobs = await (await fetch(`${base}/v1/jobs`, { headers: secondAuth })).json();
   assert.equal(firstJobs.jobs.some(j => j.id === privateJob.id), true);
