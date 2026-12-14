@@ -174,3 +174,19 @@ PR #75 تغییر کد را merge کرد؛ تغییر گزارش حاضر فقط
 پس از این اصلاح: frontend **۲۴ فایل/۲۵۰ تست** موفق؛ backend **۶ تست** موفق؛ TypeScript، build و پوشش فارسی موفق. Rollup دو warning پیشین Zod و هشدارهای React `act()` در suite باقی‌اند. هیچ اتصال با کلید واقعی یا تست Chromium انجام نشد.
 
 PR [#80](https://github.com/MrOsram/Api/pull/80) ادغام شد. اجرای اولیهٔ [#49304378128](https://github.com/MrOsram/Api/actions/runs/49304378128) پس از مراحل validation و D1 به‌دلیل رقابت با push بعدی لغو شد؛ سپس اجرای [#49304817433](https://github.com/MrOsram/Api/actions/runs/49304817433) روی main جدیدتر (شامل PR #80) همهٔ مراحل از جمله deploy Worker/frontend را با موفقیت گذراند. این deployment خطای 404 را diagnostically روشن می‌کند، اما URL ذخیره‌شدهٔ خاص کاربر را بدون مشاهدهٔ آن خودکار تصحیح نمی‌کند.
+
+## دیباگ فنی تکمیلی بک‌اند (۱۴ دسامبر ۲۰۲۶)
+
+اصلاحات انجام‌شده (همه با `npm run test:backend` تأیید شدند: ۶ تست موفق):
+
+- **CORS (مهم):** `server.mjs` متد `PUT` را در `access-control-allow-methods` نداشت؛ در استقرار Node با فرانت‌اند روی origin دیگر، preflight مربوط به `PUT /v1/workspace` و `PUT /v1/account/providers/*` رد می‌شد (Worker این مشکل را نداشت). اصلاح شد و تست دارد.
+- **حذف Provider:** `deleteProvider` ناهمزمان است ولی بدون `await` در شرط استفاده می‌شد؛ Promise همیشه truthy بود، پس حذف provider ناموجود هم ۲۰۰ برمی‌گرداند و خطای ذخیره‌سازی نادیده می‌ماند. اکنون `await` می‌شود و ۴۰۴ درست برمی‌گردد (تست اضافه شد).
+- **خواندن بدنهٔ درخواست:** رشته‌سازی chunkها با `raw += chunk` می‌توانست کاراکترهای چندبایتی (فارسی) را در مرز chunk خراب کند و هر بار `Buffer.byteLength` کل رشته را می‌شمرد (O(n²)). اکنون Bufferها جمع و یک‌بار decode می‌شوند.
+- **scrypt همزمان:** `scryptSync` حلقهٔ رویداد را هنگام login/register مسدود می‌کرد. به `scrypt` ناهمزمان با همان پارامترها (هش‌های موجود سازگارند) تغییر یافت و برای جلوگیری از ثبت‌نام تکراری همزمان، یکتایی ایمیل پس از هش دوباره بررسی می‌شود.
+- **Sessionها:** تعداد sessionهای فعال هر حساب به ۲۰ محدود شد تا با loginهای مکرر بی‌نهایت رشد نکند.
+- **Rate limit پشت proxy:** با `TRUST_PROXY=true` از `X-Forwarded-For` استفاده می‌شود؛ قبلاً همهٔ کاربران پشت Caddy/nginx یک IP مشترک (IP پروکسی) داشتند.
+- **انباشت Jobها:** jobهای پایان‌یافته پس از `JOB_RETENTION_HOURS` (پیش‌فرض ۱۶۸ ساعت) حذف می‌شوند.
+- **مسیر `/mcp`:** تطبیق با `pathname` انجام می‌شود تا query string باعث ۴۰۴ نشود. **Shutdown:** پیش از خروج منتظر پایان نوشتن‌های در جریان می‌ماند.
+- **CI:** `cancel-in-progress` در workflow دیپلوی Worker روی `false` تنظیم شد تا push بعدی وسط migration/deploy آن را نیمه‌کاره لغو نکند.
+
+محدودیت: در این محیط نصب وابستگی‌های فرانت‌اند ممکن نبود، پس تست‌های Vitest/ساخت Vite اجرا نشدند (فقط تغییرات backend/CI اعمال شد و typecheck کامل باید در CI اجرا شود). تست backend برای `coarena.ai` به DNS واقعی نیاز دارد و بدون اینترنت با ۴۰۰ شکست می‌خورد.

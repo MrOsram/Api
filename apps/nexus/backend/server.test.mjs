@@ -84,6 +84,12 @@ test('job backend health, auth, input validation, queue submission and status', 
   assert.deepEqual((await (await fetch(`${base}/v1/account/providers`, { headers: secondAuth })).json()).providers, []);
   const revealedKey = await (await fetch(`${base}/v1/account/providers/openai/key`, { headers: firstAuth })).json();
   assert.equal(revealedKey.apiKey, 'person-one-secret');
+  const preflight = await fetch(`${base}/v1/workspace`, { method: 'OPTIONS', headers: { origin: 'https://app.example.test', 'access-control-request-method': 'PUT' } });
+  assert.match(preflight.headers.get('access-control-allow-methods') || '', /\bPUT\b/, 'cross-origin PUT (workspace/provider sync) must pass CORS preflight');
+  assert.equal((await fetch(`${base}/v1/account/providers/tmp-provider`, { method: 'DELETE', headers: firstAuth })).status, 404, 'deleting an unknown provider reports 404');
+  assert.equal((await fetch(`${base}/v1/account/providers/tmp-provider`, { method: 'PUT', headers: firstAuth, body: JSON.stringify({ apiKey: 'temporary-secret' }) })).status, 200);
+  assert.equal((await fetch(`${base}/v1/account/providers/tmp-provider`, { method: 'DELETE', headers: firstAuth })).status, 200);
+  assert.equal((await fetch(`${base}/v1/account/providers/tmp-provider/key`, { headers: firstAuth })).status, 404, 'deleted provider key is gone');
   const savedWorkspace = await fetch(`${base}/v1/workspace`, { method: 'PUT', headers: firstAuth, body: JSON.stringify({ workspace: { projects: ['my private project'] }, version: 0 }) });
   assert.equal(savedWorkspace.status, 200);
   assert.equal((await (await fetch(`${base}/v1/workspace`, { headers: firstAuth })).json()).workspace.projects[0], 'my private project');

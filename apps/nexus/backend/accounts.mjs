@@ -1,11 +1,14 @@
-import { createHash, createCipheriv, createDecipheriv, randomBytes, scryptSync, timingSafeEqual, randomUUID } from 'node:crypto';
+import { createHash, createCipheriv, createDecipheriv, randomBytes, scrypt, timingSafeEqual, randomUUID } from 'node:crypto';
+import { promisify } from 'node:util';
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+const scryptAsync = promisify(scrypt); // same default cost as scryptSync, but does not block the event loop
+const MAX_SESSIONS = 20;
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 const ALLOW_LOCAL_PROVIDER_URLS = process.env.ALLOW_LOCAL_PROVIDER_URLS === 'true' && process.env.NODE_ENV !== 'production';
 const keyHash = (token) => createHash('sha256').update(token).digest('hex');
-const validId = (value) => typeof value === 'string' && /^[a-zA-Z0-9._-]{1,80}$/.test(value);
+const validId = (value) => typeof value === 'string' && /^[a-zA-Z0-9._-]{1,80}$/.test(value) && value !== '__proto__';
 
 export class AccountStore {
   constructor(dir) {
@@ -126,7 +129,8 @@ export class AccountStore {
     if (typeof password !== 'string' || password.length < 12 || password.length > 1024) throw Object.assign(new Error('Password must contain at least 12 characters.'), { status: 400 });
     if (this.accounts.some((a) => a.email === email)) throw Object.assign(new Error('An account with this email already exists.'), { status: 409 });
     const salt = randomBytes(16).toString('hex');
-    const account = { id: randomUUID(), email, salt, passwordHash: scryptSync(password, salt, 64).toString('hex'), createdAt: new Date().toISOString(), sessions: [], providers: {}, workspace: null, workspaceVersion: 0 };
+    const account = { id: randomUUID(), email, salt, passwordHash: (await scryptAsync(password, salt, 64)).toString('hex'), createdAt: new Date().toISOString(), sessions: [], providers: {}, workspace: null, workspaceVersion: 0 };
+    if (this.accounts.some((a) => a.email === email)) throw Object.assign(new Error('An account with this email already exists.'), { status: 409 });
     this.accounts.push(account);
     const session = this.newSession(account);
     await this.persist();
@@ -138,7 +142,7 @@ export class AccountStore {
     const account = this.accounts.find((a) => a.email === email);
     // Perform a scrypt for unknown addresses too, avoiding a cheap account-existence oracle.
     const salt = account?.salt || 'aroman-invalid-account-salt';
-    const actual = scryptSync(typeof password === 'string' ? password.slice(0, 1024) : '', salt, 64);
+    const actual = await scryptAsync(typeof password === 'string' ? password.slice(0, 1024) : '', salt, 64);
     const expected = Buffer.from(account?.passwordHash || '00'.repeat(64), 'hex');
     if (!account || expected.length !== actual.length || !timingSafeEqual(actual, expected)) throw Object.assign(new Error('Email or password is incorrect.'), { status: 401 });
     const session = this.newSession(account);
@@ -150,6 +154,7 @@ export class AccountStore {
     const token = randomBytes(32).toString('base64url');
     const expiresAt = Date.now() + SESSION_MS;
     account.sessions.push({ tokenHash: keyHash(token), expiresAt });
+    if (account.sessions.length > MAX_SESSIONS) account.sessions = account.sessions.slice(-MAX_SESSIONS);
     return { token, expiresAt: new Date(expiresAt).toISOString() };
   }
 
@@ -189,7 +194,8 @@ export class AccountStore {
   }
 
   async getProviderKey(account, id) {
-    const provider = account.providers[id];
+    // Own-property check: ids such as "constructor" must not resolve to Object.prototype members.
+    const provider = Object.hasOwn(account.providers, id) ? account.providers[id] : null;
     if (!provider) return null;
     // An API key is only returned to its authenticated owner, on explicit request.
     return { id, apiKey: this.decrypt(provider.secret), baseUrl: provider.baseUrl, protocol: provider.protocol };
