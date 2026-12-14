@@ -14,6 +14,7 @@ services:
       DATA_DIR: /data
       MEDIA_DIR: /data/media
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
+      ENABLE_VIDEO_DOWNLOADS: ${ENABLE_VIDEO_DOWNLOADS:-false}
     volumes:
       - aroman-data:/data
     read_only: true

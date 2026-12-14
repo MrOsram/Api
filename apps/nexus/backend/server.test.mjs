@@ -6,15 +6,27 @@ import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
 import net from 'node:net';
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
 
 const freePort = async () => new Promise((resolve, reject) => {
   const server = net.createServer(); server.listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => resolve(port)); }); server.on('error', reject);
 });
+const encryptFixture = (value, key) => {
+  const iv = randomBytes(12), cipher = createCipheriv('aes-256-gcm', key, iv);
+  const data = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
+  return { iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: data.toString('base64') };
+};
+const decryptFixture = (record, key) => {
+  const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(record.iv, 'base64'));
+  decipher.setAuthTag(Buffer.from(record.tag, 'base64'));
+  return Buffer.concat([decipher.update(Buffer.from(record.data, 'base64')), decipher.final()]).toString('utf8');
+};
 
 test('job backend health, auth, input validation, queue submission and status', async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'aroman-backend-'));
   const legacyJob = { id: 'legacy-job-migration', status: 'queued', attempts: 0, createdAt: new Date().toISOString(), runAt: Date.now() + 60 * 60_000, input: { apiUrl: 'https://api.example.test/v1/chat/completions', apiKey: 'legacy-plaintext-job-secret', model: 'test-model', messages: [{ role: 'user', content: 'legacy test' }] } };
-  await writeFile(path.join(dir, 'jobs.json'), JSON.stringify([legacyJob]), { mode: 0o600 });
+  const legacyResultJob = { id: 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa', status: 'completed', attempts: 1, createdAt: new Date().toISOString(), runAt: Date.now(), result: { text: 'legacy result secret' }, input: { apiUrl: 'https://api.example.test/v1/chat/completions', model: 'test-model', messages: [{ role: 'user', content: 'legacy completed prompt' }] } };
+  await writeFile(path.join(dir, 'jobs.json'), JSON.stringify([legacyJob, legacyResultJob]), { mode: 0o600 });
   const port = await freePort(); const token = 'test-token-12345678901234567890';
   const child = spawn(process.execPath, ['apps/nexus/backend/server.mjs'], { cwd: process.cwd(), env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: dir, AROMAN_BACKEND_TOKEN: token, AROMAN_ALLOWED_ORIGINS: 'https://app.example.test', WORKER_CONCURRENCY: '1' }, stdio: 'ignore' });
   t.after(async () => { child.kill('SIGTERM'); await rm(dir, { recursive: true, force: true }); });
@@ -22,6 +34,9 @@ test('job backend health, auth, input validation, queue submission and status', 
   let ready = false;
   for (let i = 0; i < 60; i++) { try { if ((await fetch(`${base}/health`)).ok) { ready = true; break; } } catch {} await new Promise(r => setTimeout(r, 100)); }
   assert.equal(ready, true, 'server should become ready');
+  const duplicate = spawn(process.execPath, ['apps/nexus/backend/server.mjs'], { cwd: process.cwd(), env: { ...process.env, PORT: String(await freePort()), HOST: '127.0.0.1', DATA_DIR: dir, AROMAN_BACKEND_TOKEN: token }, stdio: 'ignore' });
+  const [duplicateCode] = await once(duplicate, 'exit');
+  assert.equal(duplicateCode, 1, 'a second process cannot open the same JSON data directory');
   assert.deepEqual(await (await fetch(`${base}/health`)).json(), { ok: true, service: 'aroman-job-backend' });
   const allowedOrigin = await fetch(`${base}/health`, { headers: { origin: 'https://app.example.test' } });
   assert.equal(allowedOrigin.headers.get('access-control-allow-origin'), 'https://app.example.test');
@@ -31,6 +46,14 @@ test('job backend health, auth, input validation, queue submission and status', 
   assert.equal(migratedJobs[0].input.apiKey, undefined);
   assert.ok(migratedJobs[0].input.apiKeyEncrypted?.data);
   assert.equal(JSON.stringify(migratedJobs).includes('legacy-plaintext-job-secret'), false, 'legacy pending job credentials migrate to encrypted storage');
+  assert.equal(JSON.stringify(migratedJobs).includes('legacy test'), false, 'legacy pending prompts migrate to encrypted storage');
+  assert.ok(migratedJobs[1].resultEncrypted?.data);
+  assert.equal(JSON.stringify(migratedJobs).includes('legacy result secret'), false, 'legacy results migrate to encrypted storage');
+  const legacyResultResponse = await fetch(`${base}/v1/jobs/aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa`, { headers: { authorization: `Bearer ${token}` } });
+  assert.deepEqual((await legacyResultResponse.json()).result, { text: 'legacy result secret' }, 'encrypted legacy results are still returned to authorized callers');
+  const purgeLegacy = await fetch(`${base}/v1/jobs/aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa`, { method: 'DELETE', headers: { authorization: `Bearer ${token}` } });
+  assert.equal((await purgeLegacy.json()).deleted, true, 'authorized callers can explicitly purge terminal job data');
+  assert.equal((await fetch(`${base}/v1/jobs/aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa`, { headers: { authorization: `Bearer ${token}` } })).status, 404);
   assert.equal((await fetch(`${base}/v1/jobs`)).status, 401);
   const mcpDenied = await fetch(`${base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
   assert.equal(mcpDenied.status, 401);
@@ -63,13 +86,17 @@ test('job backend health, auth, input validation, queue submission and status', 
   assert.equal(revealedKey.apiKey, 'person-one-secret');
   const savedWorkspace = await fetch(`${base}/v1/workspace`, { method: 'PUT', headers: firstAuth, body: JSON.stringify({ workspace: { projects: ['my private project'] }, version: 0 }) });
   assert.equal(savedWorkspace.status, 200);
+  assert.equal((await (await fetch(`${base}/v1/workspace`, { headers: firstAuth })).json()).workspace.projects[0], 'my private project');
   assert.equal((await (await fetch(`${base}/v1/workspace`, { headers: secondAuth })).json()).workspace, null);
+  const accountStoreAfterWorkspace = await readFile(path.join(dir, 'accounts.json'), 'utf8');
+  assert.equal(accountStoreAfterWorkspace.includes('my private project'), false, 'workspace data is encrypted at rest');
   assert.equal((await fetch(`${base}/v1/workspace`, { method: 'PUT', headers: firstAuth, body: JSON.stringify({ workspace: { stale: true }, version: 0 }) })).status, 409);
-  const privateJobResponse = await fetch(`${base}/v1/jobs`, { method: 'POST', headers: firstAuth, body: JSON.stringify({ provider: 'coarena', apiKey: 'first-user-job-secret', model: 'claude.fable.5', messages: [{ role: 'user', content: 'hello' }] }) });
+  const privateJobResponse = await fetch(`${base}/v1/jobs`, { method: 'POST', headers: firstAuth, body: JSON.stringify({ provider: 'coarena', apiKey: 'first-user-job-secret', model: 'claude.fable.5', messages: [{ role: 'user', content: 'queued-prompt-canary-271828' }] }) });
   assert.equal(privateJobResponse.status, 202);
   const privateJob = await privateJobResponse.json();
   const jobStore = await readFile(path.join(dir, 'jobs.json'), 'utf8');
   assert.equal(jobStore.includes('first-user-job-secret'), false, 'queued job API keys are encrypted at rest');
+  assert.equal(jobStore.includes('queued-prompt-canary-271828'), false, 'queued prompts are encrypted at rest');
   const storedPrivateJob = JSON.parse(jobStore).find(j => j.id === privateJob.id);
   if (['queued', 'running'].includes(storedPrivateJob?.status)) assert.ok(storedPrivateJob.input.apiKeyEncrypted?.data);
   assert.equal(storedPrivateJob?.input?.apiKey, undefined);

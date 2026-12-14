@@ -34,6 +34,7 @@ services:
       PORT: 8787
       DATA_DIR: /data
       AROMAN_BACKEND_TOKEN: ${AROMAN_BACKEND_TOKEN:?Set a unique operator secret in .env}
+      AROMAN_ENCRYPTION_KEY_FILE: ${AROMAN_ENCRYPTION_KEY_FILE:-}
       AROMAN_ALLOWED_ORIGINS: ${SITE_ORIGIN:-https://localhost}
       MAX_JOBS: ${MAX_JOBS:-1000}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
