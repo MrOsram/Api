@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-// Phone-layout regression suite (Aroman).
-// Run through `npm run test:phone`, which stages Astra next to this project first.
+// Responsive-layout regression suite for phone, tablet and compact desktop widths.
 import { beforeAll, describe, expect, it } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import App from "../App";
@@ -23,8 +24,8 @@ beforeAll(() => {
 
 const tick = (ms = 20) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 
-describe("Aroman @ 375 × 812", () => {
-  it("renders every view at phone width", async () => {
+describe("Aroman responsive layout", () => {
+  it("renders every view from narrow phones through compact desktop widths without horizontal scrollers", async () => {
     const el = document.createElement("div");
     el.style.height = "812px";
     document.body.appendChild(el);
@@ -32,12 +33,28 @@ describe("Aroman @ 375 × 812", () => {
     await act(async () => { root.render(createElement(App)); });
     for (let i = 0; i < 80 && !getState().ready; i++) await tick();
 
-    for (const view of ["chat", "agents", "graph", "skills", "repo", "research", "media", "providers", "usage", "commander", "settings"]) {
-      await act(async () => { patchSettings({ view }); });
-      await tick();
-      expect((el.textContent ?? "").length).toBeGreaterThan(20);
+    const widths = [320, 375, 414, 768, 1024];
+    for (const width of widths) {
+      Object.defineProperty(window, "innerWidth", { value: width, writable: true, configurable: true });
+      await act(async () => {
+        patchSettings({ lang: width === 375 ? "fa" : "en" });
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(document.documentElement.dir).toBe(width === 375 ? "rtl" : "ltr");
+      for (const view of ["chat", "agents", "graph", "skills", "repo", "research", "media", "providers", "usage", "commander", "settings"]) {
+        await act(async () => { patchSettings({ view }); });
+        await tick();
+        expect((el.textContent ?? "").length, `${view} at ${width}px`).toBeGreaterThan(20);
+        expect(el.querySelector('[class~="overflow-x-auto"], [class~="overflow-x-scroll"]'), `${view} at ${width}px`).toBeNull();
+      }
     }
     await act(async () => root.unmount());
+  });
+
+  it("clips root-level horizontal overflow instead of allowing the page to pan sideways", () => {
+    const css = fs.readFileSync(path.resolve(__dirname, "../index.css"), "utf8");
+    expect(css).toContain("overflow-x: clip");
+    expect(css).not.toMatch(/overflow-x:\\s*(auto|scroll)/);
   });
 
   it("has a touch top bar, a working drawer and a reachable composer", async () => {

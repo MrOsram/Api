@@ -55,7 +55,7 @@ export function InstrumentStrip() {
   );
 
   return (
-    <footer aria-label={t("Status")} className="z-20 flex h-9 shrink-0 items-stretch overflow-x-auto border-t border-line bg-panel2/95 text-fg shadow-[0_-4px_18px_-16px_rgba(0,0,0,.5)] scrollbar-none max-sm:h-10">
+    <footer aria-label={t("Status")} className="z-20 flex min-h-9 shrink-0 flex-wrap items-stretch border-t border-line bg-panel2/95 text-fg shadow-[0_-4px_18px_-16px_rgba(0,0,0,.5)] max-sm:min-h-10">
       <button
         onClick={() => void flushNow()}
         title={t("Writes to this browser only. Click to flush now.")}
@@ -75,9 +75,9 @@ export function InstrumentStrip() {
       {cell(t("PROVIDERS LIVE"), `${live}/${Object.keys(providers).length}`, live ? "text-emerald-400" : "text-amber-400", true)}
       {cell(t("KEYS IN RAM"), String(keys), keys ? "text-amber-400" : "text-muted", true)}
       {totals.failed > 0 && cell(t("FAILED"), String(totals.failed), "text-red-400", true)}
-      <div className="flex-1" />
-      <div className="flex shrink-0 items-center gap-2 border-s border-line px-2.5">
-        <span className="hidden text-[10px] uppercase tracking-wide text-muted md:inline">{t("Local-first · no backend")}</span>
+      <div className="hidden flex-1 md:block" />
+      <div className="hidden shrink-0 items-center gap-2 border-s border-line px-2.5 md:flex">
+        <span className="text-[10px] uppercase tracking-wide text-muted">{t("Local-first · no backend")}</span>
         <span className="font-mono text-[11px]">{clock.toTimeString().slice(0, 8)}</span>
       </div>
     </footer>

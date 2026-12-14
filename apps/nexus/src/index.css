@@ -18,9 +18,12 @@
 :root[data-theme="light"] {
   --bg: #faf9f7; --panel: #ffffff; --panel2: #f2f0ec; --line: #e4e1da; --fg: #1c1b1f; --muted: #6e6b76; color-scheme: light;
 }
-html, body, #root { height: 100%; }
+html, body, #root { height: 100%; width: 100%; max-width: 100%; overflow-x: clip; }
 @supports (height: 100dvh) { html, body, #root { height: 100dvh; } }
 body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; overflow: hidden; }
+img, video, canvas, svg { max-width: 100%; }
+pre, code { max-width: 100%; overflow-wrap: anywhere; }
+pre { white-space: pre-wrap; overflow-x: clip !important; }
 * { scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--muted) 40%, transparent) transparent; }
 /* Chromium/Safari: a slim thumb that only asserts itself on hover */
 ::-webkit-scrollbar { width: 10px; height: 10px; }
@@ -77,7 +80,7 @@ html[data-reduced="1"] *, html[data-reduced="1"] *::before { animation: none !im
 .dot:nth-child(2) { animation-delay: .15s; } .dot:nth-child(3) { animation-delay: .3s; }
 .shimmer { background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--accent) 25%, transparent), transparent); background-size: 200% 100%; animation: shimmer 1.6s linear infinite; }
 
-.prose-msg { line-height: 1.7; overflow-wrap: anywhere; }
+.prose-msg { min-width: 0; max-width: 100%; line-height: 1.7; overflow-wrap: anywhere; }
 .prose-msg p { margin: 0.6em 0; }
 .prose-msg h1, .prose-msg h2, .prose-msg h3, .prose-msg h4 { font-weight: 650; margin: 1.1em 0 .4em; line-height: 1.3; }
 .prose-msg h1 { font-size: 1.35em; } .prose-msg h2 { font-size: 1.2em; } .prose-msg h3 { font-size: 1.07em; }
@@ -87,8 +90,8 @@ html[data-reduced="1"] *, html[data-reduced="1"] *::before { animation: none !im
 .prose-msg a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 .prose-msg blockquote { border-inline-start: 3px solid var(--accent); padding-inline-start: .9em; color: var(--muted); margin: .7em 0; }
 .prose-msg code.inl { font-family: var(--font-mono); font-size: .88em; background: var(--panel2); border: 1px solid var(--line); padding: .05em .35em; border-radius: 5px; }
-.prose-msg table { border-collapse: collapse; margin: .8em 0; font-size: .92em; display: block; overflow-x: auto; }
-.prose-msg th, .prose-msg td { border: 1px solid var(--line); padding: .4em .7em; text-align: start; }
+.prose-msg table { width: 100%; max-width: 100%; table-layout: fixed; border-collapse: collapse; margin: .8em 0; font-size: .92em; }
+.prose-msg th, .prose-msg td { border: 1px solid var(--line); padding: .4em .7em; text-align: start; overflow-wrap: anywhere; word-break: break-word; }
 .prose-msg th { background: var(--panel2); }
 .prose-msg hr { border: 0; border-top: 1px solid var(--line); margin: 1em 0; }
 .tk-k { color: #c084fc; } .tk-s { color: #34d399; } .tk-c { color: #7c7c8c; font-style: italic; } .tk-n { color: #fbbf24; } .tk-t { color: #60a5fa; }
@@ -134,7 +137,7 @@ html[lang="fa"] h1, html[lang="fa"] h2, html[lang="fa"] h3 { letter-spacing: 0; 
 
 /* Consistent page rhythm across tools, settings and reports. Keep the same
    edge inset at every breakpoint, with a restrained increase on wide screens. */
-.page-gutter { padding: 1rem; }
+.page-gutter { width: 100%; min-width: 0; max-width: 100%; padding: 1rem; }
 @media (min-width: 640px) { .page-gutter { padding: clamp(1.5rem, 2.4vw, 2rem); } }
 @media (min-width: 1280px) { .page-gutter { padding: 2rem; } }
 
