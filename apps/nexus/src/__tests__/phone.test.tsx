@@ -50,6 +50,10 @@ describe("Aroman @ 375 × 812", () => {
     await act(async () => { patchSettings({ view: "chat" }); });
     await tick();
     expect(el.querySelector('[data-testid="app-header-title"]')?.textContent).toBe("Chat");
+    const status = el.querySelector('footer[aria-label="Status"]');
+    expect(status).toBeTruthy();
+    expect(status?.querySelector('[role="group"][aria-label="TOK IN"]')?.className).toContain("max-sm:hidden");
+    expect(status?.querySelector('[role="group"][aria-label="COST"]')).toBeTruthy();
 
     const menu = el.querySelector<HTMLButtonElement>('button[aria-label="Open menu"]');
     expect(menu).toBeTruthy();
