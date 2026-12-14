@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { cloneElement, isValidElement, useEffect, useId, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type SelectHTMLAttributes, type TextareaHTMLAttributes, type ReactNode } from "react";
 import { cn } from "../utils/cn";
 import { useStore } from "../state/store";
 import { localeOf, tp, translate } from "../core/i18n";
@@ -77,11 +77,19 @@ export const Select = ({ className, children, ...p }: SelectHTMLAttributes<HTMLS
 
 export function Field({ label, hint, children, className }: { label: string; hint?: ReactNode; children: ReactNode; className?: string }) {
   const id = useId();
+  // Most fields pass one control directly. Give it a real programmatic label;
+  // keep complex button groups named as a group instead of wrapping buttons in <label>.
+  const control = isValidElement(children)
+    ? cloneElement(children as React.ReactElement<{ id?: string; "aria-describedby"?: string }>, {
+      id,
+      ...(hint ? { "aria-describedby": `${id}-hint` } : {}),
+    })
+    : children;
   return (
     <div className={cn("space-y-1.5", className)}>
-      <span id={id} className="block text-xs font-medium text-muted">{label}</span>
-      <div role="group" aria-labelledby={id}>{children}</div>
-      {hint && <p className="text-[11px] leading-snug text-muted">{hint}</p>}
+      <label htmlFor={id} id={`${id}-label`} className="block text-xs font-medium text-muted">{label}</label>
+      <div role="group" aria-labelledby={`${id}-label`}>{control}</div>
+      {hint && <p id={`${id}-hint`} className="text-[11px] leading-snug text-muted">{hint}</p>}
     </div>
   );
 }
