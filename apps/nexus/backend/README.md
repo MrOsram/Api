@@ -18,6 +18,21 @@ node apps/nexus/backend/server.mjs
 
 Run behind a TLS reverse proxy on an always-on host; bind only through your infrastructure firewall. `DATA_DIR` must be private durable storage and backed up securely. Accounts and jobs use atomic JSON snapshots; the service is a **single-process** queue and store, so do not run multiple replicas against one data directory. Protect the full data volume: `encryption.key` is required to decrypt users' provider keys and must be included in protected backups. Use a strong unique `AROMAN_BACKEND_TOKEN` for trusted operator/MCP access; never put it in public client-side source. End users authenticate with their own account tokens, which are distinct from the operator token. Add TLS, monitoring, backup/restore drills, and retention policies before public production deployment.
 
+### Container deployment
+
+The repository includes a standalone Node container and Compose service for the API (separate from the optional media-tools container profile):
+
+```sh
+cp apps/nexus/backend/.env.example apps/nexus/backend/.env
+node -e 'console.log(require("node:crypto").randomBytes(32).toString("hex"))'
+# Put the generated value in AROMAN_BACKEND_TOKEN in apps/nexus/backend/.env.
+# Set AROMAN_ALLOWED_ORIGINS to the exact HTTPS origin hosting the workspace.
+docker compose --env-file apps/nexus/backend/.env -f apps/nexus/backend/docker-compose.backend.yml up --build -d
+curl http://127.0.0.1:8787/health
+```
+
+Compose binds to host loopback only and persists accounts, encrypted keys, workspaces, and jobs in a named volume. Publish it through your own TLS reverse proxy, then set that public HTTPS base URL in **Settings → Personal account & workspace**. Each user creates an individual account and enters their own provider keys manually; the operator token is only for trusted administration/MCP and must never be entered into the browser. Copying `.env.example` is not enough for production—the generated secret and public origin must be configured first.
+
 Config: `HOST` (default `0.0.0.0`), `PORT` (8787), `DATA_DIR` (`./data`), `AROMAN_BACKEND_TOKEN` (required, 24+ chars), `AROMAN_ALLOWED_ORIGINS` (optional exact origin list), `MAX_JOBS` (0 = unlimited admission, default), and `WORKER_CONCURRENCY` (default 4). Sign-in and registration are rate-limited per source IP in process memory. Account passwords are stored as scrypt hashes; sessions expire after 30 days and only token hashes are persisted. The service key-vault uses AES-256-GCM. The queue accepts an unbounded number of jobs by default and executes up to the configured worker concurrency; request bodies are capped at 1 MiB (workspace sync permits 6 MiB), messages at 500 KiB, provider requests time out at 120 seconds, and transient failures retry up to three attempts. Completed/failed job API keys are erased from the queue record; pending keys necessarily persist until execution. Jobs/results may contain sensitive prompt data.
 
 ## Run actual local media tools
