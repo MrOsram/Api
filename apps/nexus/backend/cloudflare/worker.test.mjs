@@ -299,4 +299,61 @@ const req = (path, { method = "GET", token, body, origin = "https://aroman.altio
     assert.equal(fatalRow.status, "failed");
     assert.equal(fatalRow.error, "Provider returned HTTP 401: Invalid API key");
   });
+
+  it("relays CORS-blocked provider calls through the narrow allowlist", async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => { globalThis.fetch = originalFetch; });
+    const bindings = env();
+    const created = await worker.fetch(req("/v1/anonymous/workspace", { method: "POST", body: {} }), bindings);
+    const { token } = await created.json();
+    const upstream = [];
+    globalThis.fetch = async (target, init) => {
+      upstream.push({ url: String(target), method: init.method, headers: init.headers, body: init.body === undefined ? undefined : init.body });
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+
+    const relay = (payload, opts = {}) => worker.fetch(req("/v1/provider/chat", { method: "POST", token: opts.token ?? token, body: payload }), bindings);
+    const valid = { method: "POST", path: "/chat/completions", baseUrl: "https://api.openai.com/v1", auth: "bearer", apiKey: "sk-relay-canary", payload: { model: "m", messages: [{ role: "user", content: "hi" }] } };
+
+    const noSession = await worker.fetch(req("/v1/provider/chat", { method: "POST", body: valid }), bindings);
+    assert.equal(noSession.status, 401, "the relay requires a workspace session");
+    const disallowedMethod = await relay({ ...valid, method: "DELETE" });
+    assert.equal(disallowedMethod.status, 400);
+    const disallowedPath = await relay({ ...valid, path: "/admin/secrets" });
+    assert.equal(disallowedPath.status, 400);
+    const getOnPostPath = await relay({ ...valid, method: "GET", path: "/chat/completions" });
+    assert.equal(getOnPostPath.status, 400, "GET is only allowed for the models path");
+    const unknownScheme = await relay({ ...valid, auth: "basic" });
+    assert.equal(unknownScheme.status, 400);
+    const missingKey = await relay({ ...valid, apiKey: "" });
+    assert.equal(missingKey.status, 400);
+    const badHost = await relay({ ...valid, baseUrl: "https://custom-provider.example/v1" });
+    assert.equal(badHost.status, 400, "unapproved providers are rejected for anonymous callers");
+    const localHost = await relay({ ...valid, baseUrl: "http://127.0.0.1:8787/v1" });
+    assert.equal(localHost.status, 400, "private loopback endpoints are rejected by default");
+
+    const large = await relay({ ...valid, payload: { padding: "x".repeat(600_000) } });
+    assert.equal(large.status, 413);
+
+    const oversized = await relay({ ...valid, apiKey: "k".repeat(4097) });
+    assert.equal(oversized.status, 400);
+
+    const customHeaderBad = await relay({ ...valid, auth: "custom-header", authHeader: "authorization", payload: { model: "m" } });
+    assert.equal(customHeaderBad.status, 400);
+
+    const copied = await relay({ ...valid, headers: { "anthropic-version": "2023-06-01", authorization: "Bearer stray-canary", "content-length": "1" } });
+    assert.equal(copied.status, 200);
+    assert.equal(upstream[0].method, "POST");
+    assert.equal(upstream[0].url, "https://api.openai.com/v1/chat/completions");
+    assert.equal(upstream[0].headers["authorization"], "Bearer sk-relay-canary", "the relay forwards the configured auth scheme, never a stray one");
+    assert.equal(upstream[0].headers["anthropic-version"], "2023-06-01");
+    assert.equal(upstream[0].headers["content-length"], undefined, "hop-by-hop and credential-adjacent headers are dropped");
+    assert.deepEqual(JSON.parse(await copied.text()), { ok: true });
+
+    const models = await relay({ ...valid, method: "GET", path: "/models", payload: undefined });
+    assert.equal(models.status, 200);
+    assert.equal(upstream[1].method, "GET");
+    assert.equal(upstream[1].url, "https://api.openai.com/v1/models");
+  });
 });
+

@@ -215,7 +215,7 @@ function withJsonMention(req: ChatRequest): Pick<ChatRequest, "system" | "messag
   return { system: req.system, messages };
 }
 
-function build(req: ChatRequest, proto: Protocol, effort: Effort | undefined) {
+export function build(req: ChatRequest, proto: Protocol, effort: Effort | undefined) {
   const { conn, model } = req;
   const stream = !!req.onDelta;
   // Only protocols that actually send a JSON output flag need the mention.
@@ -292,8 +292,22 @@ async function run(req: ChatRequest, proto: Protocol): Promise<ChatResult> {
   if (bad) throw new ApiError("invalid_config", bad);
   const headers = { "Content-Type": "application/json", ...authHeaders(conn, req.apiKey), ...(req.onDelta ? { Accept: "text/event-stream" } : {}) };
   const res = await withRetry(() => fetchChecked(url, { method: "POST", headers, body: JSON.stringify(body) }, { timeoutMs: conn.timeoutMs, signal: req.signal }), conn.retries, req.signal);
+  return parseChatResponse(res, proto, req, effort);
+}
+
+/**
+ * Parse a provider response (streaming SSE or plain JSON) into a ChatResult.
+ * Shared by the direct path and the backend proxy path so both behave identically.
+ */
+async function parseChatResponse(res: Response, proto: Protocol, req: ChatRequest, effort: Effort | undefined): Promise<ChatResult> {
+  const conn = req.conn;
   let text = "", finish: string | undefined, reported: string | undefined = res.headers.get("x-coarena-model") ?? undefined, u: Partial<Usage> | null = null;
-  if (req.onDelta) {
+  const contentType = res.headers.get("content-type") || "";
+  // Providers answering JSON instead of a stream (a gateway ignoring the SSE
+  // Accept header) fall back to plain JSON parsing instead of an empty stream —
+  // but a response with no content-type keeps the streaming parse, as before.
+  const isSSE = !contentType || contentType.includes("text/event-stream");
+  if (req.onDelta && isSSE) {
     const emit = (d: string) => { if (d) { text += d; req.onDelta!(d); } };
     await readSSE(res, (j) => {
       if (j.error) throw new ApiError("server", typeof j.error === "string" ? j.error : j.error.message ?? "Stream error");
@@ -346,6 +360,98 @@ function withoutOptionalFlags(req: ChatRequest, message: string): ChatRequest | 
   return { ...req, json: false, reasoning: undefined, conn: dropStreamUsage ? { ...req.conn, streamUsage: false } : req.conn };
 }
 
+
+// ---------- backend provider proxy (opt-in fallback for CORS-blocked providers) ----------
+
+/**
+ * When a provider blocks direct browser calls (CORS) or the endpoint is
+ * unreachable, the workspace already runs against the backend — same origin,
+ * same session — so the identical request is forwarded through the backend's
+ * narrow relay (`POST /v1/provider/chat`) instead of failing. The state layer
+ * sets the volatile token here at runtime; without a configured backend the
+ * fallback is simply absent and the original direct error is thrown.
+ */
+let providerVolatile: { baseUrl: string; token: string } | undefined;
+export function setProviderProxyVolatileToken(config: { baseUrl: string; token: string } | undefined): void { providerVolatile = config; }
+function currentProviderProxy(): { baseUrl: string; token: string } | null {
+  try {
+    const base = (localStorage.getItem("aroman.backend.url") || "").trim().replace(/\/+$/, "");
+    if (!base) return null;
+    const accountToken = sessionStorage.getItem("aroman.account.token");
+    if (accountToken) return { baseUrl: base, token: accountToken };
+    if (providerVolatile && providerVolatile.baseUrl === base) return providerVolatile;
+    const tokens = JSON.parse(localStorage.getItem("aroman.anonymous.workspace.tokens") || "{}") as Record<string, string>;
+    const token = tokens[base];
+    return token ? { baseUrl: base, token } : null;
+  } catch { return null; }
+}
+
+async function relayChat(req: ChatRequest, proto: Protocol): Promise<ChatResult | null> {
+  if (req.signal?.aborted) return null;
+  const proxy = currentProviderProxy();
+  if (!proxy) return null;
+  const effort = resolveEffort(req.model, req.reasoning);
+  const { path, body } = build(req, proto, effort);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), req.conn.timeoutMs ?? 120_000);
+  const onAbort = () => controller.abort();
+  req.signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    const res = await fetch(`${proxy.baseUrl}/v1/provider/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${proxy.token}`, ...(req.onDelta ? { accept: "text/event-stream" } : {}) },
+      body: JSON.stringify({
+        method: "POST",
+        baseUrl: req.conn.baseUrl,
+        path,
+        auth: req.conn.auth,
+        authHeader: req.conn.authHeader,
+        headers: req.onDelta ? { ...req.conn.headers, accept: "text/event-stream" } : req.conn.headers,
+        apiKey: req.apiKey,
+        payload: body,
+      }),
+      signal: controller.signal,
+    });
+    if (!res.ok) throw await toApiError(res);
+    return await parseChatResponse(res, proto, req, effort);
+  } catch (e) {
+    if (e instanceof ApiError) throw e; // relay returned a response: report it honestly
+    if (req.signal?.aborted || (e as Error)?.name === "AbortError") return null;
+    return null; // the relay itself could not be reached: keep the direct error
+  } finally {
+    clearTimeout(timeout);
+    req.signal?.removeEventListener("abort", onAbort);
+  }
+}
+
+async function relayListModels(conn: ProviderConn, apiKey: string, signal?: AbortSignal): Promise<(Partial<ModelInfo> & { id: string })[] | null> {
+  if (signal?.aborted) return null;
+  const proxy = currentProviderProxy();
+  if (!proxy) return null;
+  try {
+    const res = await fetch(`${proxy.baseUrl}/v1/provider/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${proxy.token}` },
+      body: JSON.stringify({
+        method: "GET",
+        baseUrl: conn.baseUrl,
+        path: conn.endpoints.models,
+        auth: conn.auth,
+        authHeader: conn.authHeader,
+        headers: conn.headers,
+        apiKey,
+      }),
+      signal: signal ?? (AbortSignal.timeout ? AbortSignal.timeout(20_000) : undefined),
+    });
+    if (!res.ok) throw await toApiError(res);
+    return mapModels(await res.json(), conn);
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    if (signal?.aborted || (e as Error)?.name === "AbortError") return null;
+    return null;
+  }
+}
+
 /** Unified entry point. Falls back from Responses to Chat only when the endpoint itself is missing (nothing was billed). */
 export async function chat(req: ChatRequest): Promise<ChatResult> {
   const proto = req.model.protocol ?? req.conn.protocol;
@@ -363,17 +469,18 @@ export async function chat(req: ChatRequest): Promise<ChatResult> {
       const relaxed = withoutOptionalFlags(req, e.message);
       if (relaxed) return run(relaxed, proto);
     }
+    // Last resort: the provider blocked the browser (CORS) or is unreachable —
+    // forward the identical request through the backend proxy instead of failing.
+    if (e.kind === "network" && !req.signal?.aborted) {
+      const proxied = await relayChat(req, proto);
+      if (proxied) return proxied;
+    }
     throw e;
   }
 }
 
 // ---------- models listing ----------
-export async function listModels(conn: ProviderConn, apiKey: string, signal?: AbortSignal): Promise<(Partial<ModelInfo> & { id: string })[]> {
-  const url = joinUrl(conn.baseUrl, conn.endpoints.models);
-  const bad = validateEndpoint(url);
-  if (bad) throw new ApiError("invalid_config", bad);
-  const res = await withRetry(() => fetchChecked(url, { headers: authHeaders(conn, apiKey) }, { timeoutMs: 20_000, signal }), 1, signal);
-  const j = await res.json();
+function mapModels(j: any, conn: ProviderConn): (Partial<ModelInfo> & { id: string })[] {
   const arr: any[] = Array.isArray(j) ? j : j.data ?? j.models ?? [];
   const num = (x: unknown) => (typeof x === "number" && x > 0 ? x : undefined);
   return arr.filter((m) => m && (m.id || m.name)).map((m) => {
@@ -393,6 +500,21 @@ export async function listModels(conn: ProviderConn, apiKey: string, signal?: Ab
     }
     return out;
   });
+}
+
+export async function listModels(conn: ProviderConn, apiKey: string, signal?: AbortSignal): Promise<(Partial<ModelInfo> & { id: string })[]> {
+  const url = joinUrl(conn.baseUrl, conn.endpoints.models);
+  const bad = validateEndpoint(url);
+  if (bad) throw new ApiError("invalid_config", bad);
+  try {
+    const res = await withRetry(() => fetchChecked(url, { headers: authHeaders(conn, apiKey) }, { timeoutMs: 20_000, signal }), 1, signal);
+    return mapModels(await res.json(), conn);
+  } catch (e) {
+    if (!(e instanceof ApiError && e.kind === "network") || signal?.aborted) throw e;
+    const proxied = await relayListModels(conn, apiKey, signal);
+    if (proxied) return proxied;
+    throw e;
+  }
 }
 
 export function describeError(e: unknown): { kind: ErrorKind | "unknown"; message: string; status?: number; requestId?: string } {
