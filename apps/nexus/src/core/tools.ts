@@ -5,7 +5,7 @@ import { getFileText } from "./github";
 import { indexFor, repoContext } from "./repoService";
 import { ApiError, fetchChecked, validateEndpoint } from "./providers/adapters";
 import { libraryToolDefs } from "./toolImpls";
-import { libraryById } from "./library";
+import { IMPLEMENTED_ELSEWHERE, libraryById } from "./library";
 
 export interface ToolCtx {
   projectId: string; agent: Agent | null; signal?: AbortSignal; depth: number;
@@ -148,9 +148,12 @@ const IMPOSSIBLE: ToolManifestEntry["availabilityNote"] =
 export function toolRegistry(): ToolManifestEntry[] {
   const builtins = allTools().map((t): ToolManifestEntry => {
     const lib = libraryById(t.id);
+    const found = IMPLEMENTED_ELSEWHERE[t.id];
     const info = lib
       ? { a: lib.availability, note: lib.note }
-      : t.id.startsWith("custom:")
+      : found
+        ? { a: found.availability, note: found.note }
+        : t.id.startsWith("custom:")
         ? { a: "network-limited" as ToolAvailability, note: "An HTTP call from this page: the target must allow CORS." }
         : AVAILABILITY[t.id] ?? { a: "native" as ToolAvailability, note: "Runs locally." };
     return {

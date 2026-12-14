@@ -156,9 +156,14 @@ export async function converse(o: ConverseOpts): Promise<ConverseResult> {
         let ok = true;
         if (dec.decision === "ask" || destructive) {
           ev.status = "pending"; emitEv(); o.onStatus?.("waiting_approval");
+          // A write to GitHub says where it lands and that it is real — the card
+          // is the last place a user can decide, so it must not read like a form.
+          const gh = !tool.readOnly && tool.id.match(/^(repo_|branch_|pr_|issue_|action_|release_|tag_|gist_)/);
           ok = await D().confirm({
-            title: destructive ? `“${tool.name}” makes an irreversible change` : `Allow tool “${tool.name}”?`,
-            detail: `${o.ctx.agent?.name ?? "Assistant"} wants to run ${tool.name}\n${JSON.stringify(call.args, null, 2).slice(0, 800)}\n(${destructive ? "irreversible action" : dec.reason})`,
+            title: gh
+              ? `“${tool.name}” changes GitHub`
+              : destructive ? `“${tool.name}” makes an irreversible change` : `Allow tool “${tool.name}”?`,
+            detail: `${o.ctx.agent?.name ?? "Assistant"} wants to run ${tool.name}\n${JSON.stringify(call.args, null, 2).slice(0, 800)}\n(${gh ? "write to your GitHub account — reversible only through git history" : destructive ? "irreversible action" : dec.reason})`,
             risk: tool.readOnly ? "low" : "high",
           });
         }

@@ -1,4 +1,5 @@
 import { ApiError } from "./providers/adapters";
+import { FULL_ACCESS_TOOLS as GITHUB_WRITE_TOOLS, LEGACY_ALIASES } from "./githubWriteTools";
 import { D } from "./deps";
 import type { ToolDef, ToolCtx } from "./tools";
 import type { Attachment } from "./types";
@@ -462,73 +463,6 @@ export function libraryToolDefs(): ToolDef[] {
         return `${files.length} changed file(s), ${res.commits?.length ?? 0} commit(s):\n` + files.slice(0, 100).map((f) => `${f.status ?? "?"} ${f.filename} (+${f.additions ?? 0} −${f.deletions ?? 0})`).join("\n");
       },
     },
-    {
-      id: "repo_create_branch", name: "repo_create_branch", category: "repo", readOnly: false, sensitive: true,
-      description: "Create a branch from an existing one.", params: { from: "existing branch", name: "new branch name" },
-      async run(a, c) {
-        const r = d().repo(c.projectId);
-        if (!r) throw new ApiError("invalid_config", "No repository is attached to this project.");
-        const token = need("A GitHub token with push access", d().secret("github"));
-        const name = s(a.name).trim();
-        if (!/^[A-Za-z0-9._/-]{1,80}$/.test(name)) throw new ApiError("invalid_config", "Branch names may only contain letters, digits, dot, dash, slash and underscore.");
-        const res = await getJson<{ ref?: string }>(`https://api.github.com/repos/${r.owner}/${r.name}/git/refs`, {
-          method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ ref: `refs/heads/${name}`, sha: s(a.from) || r.defaultBranch }), signal: c.signal,
-        }).catch(async () => {
-          // the refs API wants a SHA; resolve the branch first
-          const head = await getJson<{ object?: { sha?: string } }>(`https://api.github.com/repos/${r.owner}/${r.name}/git/ref/heads/${encodeURIComponent(s(a.from) || r.defaultBranch)}`, { headers: { Authorization: `Bearer ${token}` }, signal: c.signal });
-          return getJson<{ ref?: string }>(`https://api.github.com/repos/${r.owner}/${r.name}/git/refs`, {
-            method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-            body: JSON.stringify({ ref: `refs/heads/${name}`, sha: head.object?.sha }), signal: c.signal,
-          });
-        });
-        return `Created ${res.ref ?? name}.`;
-      },
-    },
-    {
-      id: "repo_write_file", name: "repo_write_file", category: "repo", readOnly: false, sensitive: true,
-      description: "Create or update one file on a branch with a commit message.", params: { path: "file path", content: "new content", message: "commit message", branch: "branch" },
-      async run(a, c) {
-        const r = d().repo(c.projectId);
-        if (!r) throw new ApiError("invalid_config", "No repository is attached to this project.");
-        const token = need("A GitHub token with push access", d().secret("github"));
-        const path = s(a.path);
-        const branch = s(a.branch) || r.branch;
-        const meta = await getJson<{ sha?: string }>(`https://api.github.com/repos/${r.owner}/${r.name}/contents/${path}?ref=${encodeURIComponent(branch)}`, { headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" }, signal: c.signal }).catch(() => ({ sha: undefined }));
-        const body = { message: s(a.message) || `Update ${path}`, content: toBase64(enc.encode(s(a.content))), branch, ...(meta.sha ? { sha: meta.sha } : {}) };
-        const res = await getJson<{ commit?: { sha?: string } }>(`https://api.github.com/repos/${r.owner}/${r.name}/contents/${path}`, {
-          method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(body), signal: c.signal,
-        });
-        return `Committed ${path} on ${branch} (${(res.commit?.sha ?? "").slice(0, 7)}).`;
-      },
-    },
-    {
-      id: "repo_open_pr", name: "repo_open_pr", category: "repo", readOnly: false, sensitive: true,
-      description: "Open a pull request from a branch.", params: { title: "PR title", head: "source branch", base: "target branch", body: "description" },
-      async run(a, c) {
-        const r = d().repo(c.projectId);
-        if (!r) throw new ApiError("invalid_config", "No repository is attached to this project.");
-        const token = need("A GitHub token with push access", d().secret("github"));
-        const res = await getJson<{ html_url?: string; number?: number }>(`https://api.github.com/repos/${r.owner}/${r.name}/pulls`, {
-          method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ title: s(a.title), head: s(a.head) || r.branch, base: s(a.base) || r.defaultBranch, body: s(a.body) }), signal: c.signal,
-        });
-        return `Opened PR #${res.number ?? "?"}: ${res.html_url ?? ""}`;
-      },
-    },
-    {
-      id: "gist_create", name: "gist_create", category: "repo", readOnly: false, sensitive: true,
-      description: "Create a secret GitHub gist.", params: { filename: "file name", content: "file content", description: "what it is" },
-      async run(a, c) {
-        const token = need("A GitHub token", d().secret("github"));
-        const name = (s(a.filename) || "note.md").replace(/[/\\]/g, "-");
-        const res = await getJson<{ html_url?: string }>("https://api.github.com/gists", {
-          method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ description: s(a.description), public: false, files: { [name]: { content: s(a.content) } } }), signal: c.signal,
-        });
-        return `Gist created (unlisted, not private): ${res.html_url ?? ""}`;
-      },
-    },
 
     /* --- files & documents --- */
     {
@@ -885,5 +819,9 @@ export function libraryToolDefs(): ToolDef[] {
         return `Valid definition: ${def.name} (${(def.method ?? "GET").toUpperCase()} ${def.endpoint}) with ${Object.keys(def.params ?? {}).length} parameter(s).\n\nAdd it in Skills & Tools → Tools → Add tool so it is stored, permission-gated and logged like every other tool.`;
       },
     },
+
+    /* --- GitHub full access (installed at connect time; every write asks first) --- */
+    ...GITHUB_WRITE_TOOLS,
+    ...LEGACY_ALIASES,
   ];
 }

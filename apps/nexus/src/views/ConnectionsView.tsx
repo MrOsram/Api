@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { checkRepoAccess, disconnectGithub, githubToken, patchSettings, toast, useStore, verifyGithub } from "../state/store";
+import { allowGithubWrites, checkRepoAccess, disconnectGithub, githubToken, githubWriteBlockers, patchSettings, toast, useStore, verifyGithub } from "../state/store";
 import { addRepo } from "../state/actions";
 import { parseRepo } from "../core/github";
 import { SERVICES, capabilityChips, connId, rateLine } from "../core/connections";
@@ -46,20 +46,29 @@ function Hero({ connected }: { connected?: Connection }) {
 }
 
 /* ----------------------------------------------------------- permission --- */
-/** The three permissions Aroman can actually use, said in plain language. */
+/**
+ * The capability matrix, in plain language, derived from `githubPermissions` —
+ * so the list the user reads and the parameters the grant URL carries cannot
+ * disagree. “Full access” is the honest label only when every write group is on.
+ */
+const CAPABILITY_GROUPS = [
+  { id: "read", label: "Read", hint: "Files, trees, search, commits, comparisons, pull request and Action status. Nothing can change.", write: false },
+  { id: "branch", label: "Branches & commits", hint: "Create a branch, commit a file, delete a non-default branch.", write: true },
+  { id: "pr", label: "Pull requests", hint: "Open, review and merge — each one behind an approval card.", write: true },
+  { id: "issues", label: "Issues", hint: "Open, comment and close issues.", write: true },
+  { id: "ci", label: "Actions & releases", hint: "Trigger a workflow run, tag a commit, publish a release.", write: true },
+  { id: "gist", label: "Gists", hint: "Create secret (unlisted) gists. Needs the account permission GitHub cannot pre-fill.", write: true },
+] as const;
+
 function PermissionPanel({ connection, onGrant }: { connection?: Connection; onGrant: (access: "read" | "write") => void }) {
   const t = useT();
-  const items = [
-    { id: "contents", label: t("Repository contents"), hint: t("Read any file, tree and branch on the repositories you select."), write: false },
-    { id: "pr", label: t("Pull requests"), hint: t("Open a pull request from an approved patch — the agent cannot merge."), write: true },
-    { id: "meta", label: t("Rate limit + identity"), hint: t("5,000 requests/hour instead of 60, and private repositories become readable."), write: false },
-  ];
   const hasWrite = connection?.access === "write" || (connection?.tokenKind === "classic" && connection.scopes.some((s) => s === "repo" || s === "public_repo"));
+  const items = CAPABILITY_GROUPS.map((g) => ({ id: g.id, label: t(g.label), hint: t(g.hint), write: g.write }));
   return (
     <Card className="space-y-3">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-semibold">{t("What the agent may do")}</h3>
-        <Badge tone={hasWrite ? "info" : "neutral"}>{t(hasWrite ? "read + pull requests" : "read-only")}</Badge>
+        <Badge tone={hasWrite ? "ok" : "neutral"}>{t(hasWrite ? "full write access" : "read-only")}</Badge>
       </div>
       <ul className="divide-y divide-line">
         {items.map((i) => {
@@ -78,7 +87,13 @@ function PermissionPanel({ connection, onGrant }: { connection?: Connection; onG
           );
         })}
       </ul>
-      {!connection && <Btn v="primary" className="w-full" icon="lock" onClick={() => onGrant("read")}>{t("Grant access on GitHub")}</Btn>}
+      {!connection && <Btn v="primary" className="w-full" icon="lock" onClick={() => onGrant("write")}>{t("Grant full access on GitHub")}</Btn>}
+      {connection && !hasWrite && (
+        <div className="rounded-lg border border-amber-500/25 bg-amber-500/8 p-2.5 text-[11px] text-amber-300">
+          {t("This connection can read but not write. “Add write access” opens GitHub with every write permission pre-filled — the repository stays attached.")}
+          <Btn s="sm" v="primary" className="mt-2" icon="lock" onClick={() => onGrant("write")}>{t("Add write access")}</Btn>
+        </div>
+      )}
     </Card>
   );
 }
@@ -119,6 +134,17 @@ function GitHubSection({ connection, pid, repo, onManage }: { connection?: Conne
 
   const run = async (name: string, fn: () => Promise<void>) => { setBusy(name); setErr(""); try { await fn(); } catch (e) { setErr((e as Error).message); } finally { setBusy(""); } };
   const verify = () => run("verify", async () => { const c = await verifyGithub(pid); toast(tp("Verified · {account}", { account: c.account }), "ok"); if (repo) await checkRepoAccess(pid, repo.owner, repo.name); });
+  // How write access is proven without writing: GitHub reports `permissions.push`
+  // on the repository object itself. No commit, no branch, no probe file.
+  const probeWrite = () => run("access", async () => {
+    if (!repo) return;
+    const r = await checkRepoAccess(pid, repo.owner, repo.name);
+    const ok = r.read && r.write;
+    toast(ok
+      ? tp("Write confirmed on {repo} — GitHub reports push access.", { repo: `${repo.owner}/${repo.name}` })
+      : r.read ? t("Read works, but GitHub does not report push access for this account on the repository.") : t("This account cannot read that repository"),
+    ok ? "ok" : "error");
+  });
 
   if (!connection) {
     return (
@@ -142,7 +168,7 @@ function GitHubSection({ connection, pid, repo, onManage }: { connection?: Conne
             ))}
           </div>
           <div className="flex flex-wrap gap-2">
-            <Btn v="primary" icon="lock" onClick={() => onManage("read")}>{t("Connect GitHub")}</Btn>
+            <Btn v="primary" icon="lock" onClick={() => onManage("write")}>{t("Connect GitHub")}</Btn>
             <Btn v="ghost" icon="info" onClick={() => onManage()}>{t("Why not “Sign in with GitHub”?")}</Btn>
           </div>
         </Card>
@@ -164,7 +190,7 @@ function GitHubSection({ connection, pid, repo, onManage }: { connection?: Conne
               <span className="font-semibold">{connection.displayName ?? connection.account}</span>
               <span className="font-mono text-xs text-muted">@{connection.account}</span>
               <Badge tone="ok">{t("connected")}</Badge>
-              <Badge tone={connection.access === "write" ? "info" : "neutral"}>{t(connection.access === "write" ? "read + pull requests" : "read-only")}</Badge>
+              <Badge tone={connection.access === "write" ? "ok" : "neutral"}>{t(connection.access === "write" ? "full write access" : "read-only")}</Badge>
             </div>
             <p className="text-xs text-muted">{t("Verified")} {fmtWhen(connection.lastVerifiedAt)}{connection.rateLimit ? ` · ${rateLine(connection)}` : ""}</p>
           </div>
@@ -188,7 +214,8 @@ function GitHubSection({ connection, pid, repo, onManage }: { connection?: Conne
             {repo && (
               <div className="flex items-center gap-1.5">
                 {canSee === undefined ? <Badge>{t("not checked")}</Badge> : canSee ? <Badge tone="ok">{t("read ✓")}</Badge> : <Badge tone="err">{t("no access")}</Badge>}
-                {connection.canWrite && <Badge tone="info">{t("write ✓")}</Badge>}
+                {connection.canWrite === true && <Badge tone="info">{t("write ✓")}</Badge>}
+                {connection.canWrite === false && <Badge tone="warn">{t("no write")}</Badge>}
               </div>
             )}
           </div>
@@ -200,7 +227,8 @@ function GitHubSection({ connection, pid, repo, onManage }: { connection?: Conne
                 <span className="rounded border border-line px-1.5 py-0.5 font-mono text-[10px] text-muted" dir="ltr">{repo.branch}</span>
               </div>
               <div className="flex flex-wrap gap-2">
-                <Btn s="sm" icon="check" disabled={busy === "access"} onClick={() => void run("access", async () => { const r = await checkRepoAccess(pid, repo.owner, repo.name); toast(r.read ? t("The account can read this repository") : t("This account cannot read that repository"), r.read ? "ok" : "error"); })}>{busy === "access" ? <Spinner /> : null}{t("Check access")}</Btn>
+                <Btn s="sm" icon="check" disabled={busy === "access"} onClick={() => void run("access", async () => { const r = await checkRepoAccess(pid, repo.owner, repo.name); toast(r.read ? t("The account can read this repository") : t("This account cannot read that repository"), r.read ? "ok" : "error"); })}>{busy === "access" ? <Spinner /> : null}{t("Test read + write")}</Btn>
+                <span className="self-center text-[10.5px] text-muted">{t("Reads permissions.push — no request that changes anything is sent.")}</span>
                 <Btn s="sm" v="ghost" icon="right" onClick={() => patchSettings({ view: "repo" })}>{t("Open Repository")}</Btn>
               </div>
             </div>
@@ -213,7 +241,10 @@ function GitHubSection({ connection, pid, repo, onManage }: { connection?: Conne
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
           <p className="text-[11px] text-muted">{t("Token is scoped to this project only. Never exported.")}</p>
           <div className="flex flex-wrap gap-2">
-            {connection.access !== "write" && <Btn s="sm" v="ghost" icon="git" onClick={() => onManage("write")}>{t("Add PR permission")}</Btn>}
+            {connection.access !== "write" && <Btn s="sm" v="ghost" icon="lock" onClick={() => onManage("write")}>{t("Add write access")}</Btn>}
+            {connection.canWrite === false && connection.access === "write" && (
+              <Btn s="sm" v="ghost" icon="refresh" disabled={busy === "access"} onClick={() => void probeWrite()}>{t("Re-test write")}</Btn>
+            )}
             {dropOpen ? (
               <span className="flex items-center gap-1.5">
                 <span className="text-[11px] text-muted">{t("Also detach the repository?")}</span>
@@ -232,12 +263,49 @@ function GitHubSection({ connection, pid, repo, onManage }: { connection?: Conne
           <h3 className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">{t("What this unlocks")}</h3>
           <ul className="space-y-1 text-[11.5px] text-muted">
             <li className="flex gap-1.5"><Icon n="check" className="mt-0.5 size-3 shrink-0 text-emerald-400" />{t("Repository: add private repositories, browse, search, compare and index them.")}</li>
-            <li className="flex gap-1.5"><Icon n="check" className="mt-0.5 size-3 shrink-0 text-emerald-400" />{t("Agents get repo_search, repo_tree and repo_read_file for this project.")}</li>
-            <li className="flex gap-1.5"><Icon n="check" className="mt-0.5 size-3 shrink-0 text-emerald-400" />{connection.access === "write" ? t("Patching asks for approval; the PR is opened only after you confirm.") : t("Read-only: no branch, commit or pull request can be created.")}</li>
+            <li className="flex gap-1.5"><Icon n="check" className="mt-0.5 size-3 shrink-0 text-emerald-400" />{connection.access === "write"
+              ? t("Write tools on this project's agents: branch, commit, delete file, open/review/merge PR, issue, dispatch, tag, release, gist.")
+              : t("Agents get the read tools: files, search, commits, comparisons, pull request and Action status.")}</li>
+            <li className="flex gap-1.5"><Icon n="check" className="mt-0.5 size-3 shrink-0 text-emerald-400" />{connection.access === "write" ? t("Every write stops at the approval card first; nothing changes on GitHub without a click.") : t("Read-only: every write is refused before a request leaves the page.")}</li>
           </ul>
         </Card>
+        <WriteBlockers pid={pid} />
       </div>
     </div>
+  );
+}
+
+/**
+ * A tool on an agent is not a permission. When a connected write tool is blocked
+ * by the agent's own table, the fix is one click here — and it sets `ask`, not
+ * `auto`, so every write still lands on the approval card.
+ */
+function WriteBlockers({ pid }: { pid: string }) {
+  const t = useT();
+  const tp = useTP();
+  // subscribe so the list disappears the moment an agent is fixed
+  useStore((s) => s.agents);
+  const blockers = githubWriteBlockers(pid);
+  if (!blockers.length) return null;
+  return (
+    <Card className="space-y-2 border-amber-500/25 bg-amber-500/6">
+      <div className="flex items-center gap-2">
+        <Icon n="alert" className="size-4 text-amber-400" />
+        <h3 className="text-sm font-semibold">{t("Write tools are installed but blocked")}</h3>
+      </div>
+      <p className="text-[11.5px] text-muted">
+        {t("These agents carry the GitHub write tools, but their own permissions refuse them. Allowing writes keeps the approval card in front of every change.")}
+      </p>
+      <ul className="divide-y divide-line/60">
+        {blockers.map((b) => (
+          <li key={b.id} className="flex flex-wrap items-center gap-2 py-2 text-xs">
+            <span className="font-medium">{b.name}</span>
+            <Badge tone="warn">{t(b.reason === "readOnly" ? "agent is read-only" : b.reason === "restricted" ? "tool restricted" : "repo.write denied")}</Badge>
+            <Btn s="sm" v="ghost" className="ms-auto" icon="check" onClick={() => { allowGithubWrites(b.id); toast(tp("“{agent}” may now write to GitHub — each change still asks first.", { agent: b.name }), "ok"); }}>{t("Allow with approval")}</Btn>
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }
 

@@ -6,7 +6,7 @@ import { beforeAll, afterEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import App from "../App";
-import { boot, connectGithub, connectionOf, disconnectGithub, getState, githubToken, patchSettings, setSecret, toast } from "../state/store";
+import { boot, connectGithub, connectionOf, disconnectGithub, getState, githubToken, githubWriteBlockers, installGithubTools, patchSettings, setSecret, toast } from "../state/store";
 import { SERVICES, connId, capabilityChips, secretName } from "../core/connections";
 import { prefillTokenUrl, tokenKind } from "../core/githubAccount";
 
@@ -135,7 +135,7 @@ describe("connect lifecycle", () => {
     const pid = getState().settings.activeProjectId;
     const r = await connectGithub(pid, "ghp_abcdefghijklmnopqrstuvwxyz0123456789", "write");
     expect(r.access).toBe("read");
-    expect(r.warn).toMatch(/no write scope/);
+    expect(r.warn).toMatch(/no scope that allows writing/);
   });
 
   it("honours a classic token's real scopes", async () => {
@@ -146,6 +146,85 @@ describe("connect lifecycle", () => {
     expect(r.access).toBe("write");
     const chips = capabilityChips(connectionOf("github", pid)!);
     expect(chips.write).toContain("repository contents · write");
+  });
+
+  it("installs the full write surface on the project's agents when the user asks for full access", async () => {
+    await ensureBooted();
+    mockGithubUser({ scopes: "repo, workflow, gist" });
+    const pid = getState().settings.activeProjectId;
+    if (!Object.values(getState().agents).some((a) => a.projectId === pid)) {
+      await act(async () => { (await import("../state/actions")).createAgent(pid); });
+      await tick();
+    }
+    const r = await connectGithub(pid, "ghp_abcdefghijklmnopqrstuvwxyz0123456789", { access: "write", mode: "classic" });
+    expect(r.access).toBe("write");
+    const agents = Object.values(getState().agents).filter((a) => a.projectId === pid);
+    expect(agents.length).toBeGreaterThan(0);
+    for (const a of agents) {
+      expect(a.tools).toContain("repo_commit_file");
+      expect(a.tools).toContain("pr_merge");
+      expect(a.tools).toContain("issue_create");
+      expect(a.tools).toContain("release_create");
+    }
+    // the record remembers how the credential was minted
+    expect(connectionOf("github", pid)!.mode).toBe("classic");
+    expect(connectionOf("github", pid)!.preset).toBe("write");
+  });
+
+  it("never removes a tool the user explicitly restricted", async () => {
+    await ensureBooted();
+    mockGithubUser({ scopes: "repo" });
+    const pid = getState().settings.activeProjectId;
+    if (!Object.values(getState().agents).some((a) => a.projectId === pid)) {
+      await act(async () => { (await import("../state/actions")).createAgent(pid); });
+      await tick();
+    }
+    const agent = Object.values(getState().agents).find((a) => a.projectId === pid)!;
+    await act(async () => {
+      const { update } = await import("../state/store");
+      update("agents", agent.id, { ...agent, permissions: { ...agent.permissions, restricted: ["gist_create"] } });
+    });
+    installGithubTools(pid, "write");
+    expect(getState().agents[agent.id].tools).not.toContain("gist_create");
+  });
+
+  it("names the agents whose own permissions block GitHub writes instead of widening them silently", async () => {
+    await ensureBooted();
+    mockGithubUser({ scopes: "repo" });
+    const pid = getState().settings.activeProjectId;
+    if (!Object.values(getState().agents).some((a) => a.projectId === pid)) {
+      await act(async () => { (await import("../state/actions")).createAgent(pid); });
+      await tick();
+    }
+    await connectGithub(pid, "ghp_abcdefghijklmnopqrstuvwxyz0123456789", { access: "write", mode: "classic" });
+    const agent = Object.values(getState().agents).find((a) => a.projectId === pid)!;
+    await act(async () => {
+      const { update } = await import("../state/store");
+      update("agents", agent.id, { ...agent, permissions: { ...agent.permissions, readOnly: true } });
+    });
+    const blockers = githubWriteBlockers(pid);
+    expect(blockers.map((b) => b.id)).toContain(agent.id);
+    // a read-only agent is reported, never silently flipped to writable
+    expect(getState().agents[agent.id].permissions.readOnly).toBe(true);
+    await act(async () => { (await import("../state/store")).allowGithubWrites(agent.id); });
+    expect(getState().agents[agent.id].permissions.readOnly).toBe(false);
+    // and the fix still requires approval for every write
+    expect(getState().agents[agent.id].permissions.caps?.["repo.write"]).toBe("ask");
+  });
+
+  it("takes the write tools away again when narrowed back to read-only", async () => {
+    await ensureBooted();
+    mockGithubUser({ scopes: "repo" });
+    const pid = getState().settings.activeProjectId;
+    await connectGithub(pid, "ghp_abcdefghijklmnopqrstuvwxyz0123456789", { access: "write", mode: "classic" });
+    mockGithubUser({ scopes: "" });
+    const r = await connectGithub(pid, "ghp_abcdefghijklmnopqrstuvwxyz0123456789", { access: "read", mode: "classic" });
+    expect(r.access).toBe("read");
+    for (const a of Object.values(getState().agents).filter((x) => x.projectId === pid)) {
+      expect(a.tools).not.toContain("pr_merge");
+      expect(a.tools).not.toContain("repo_commit_file");
+      expect(a.tools).toContain("repo_read_file");
+    }
   });
 
   it("scopes credentials per project and disconnects without leftovers", async () => {

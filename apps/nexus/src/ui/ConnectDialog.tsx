@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { connectGithub, getState, toast, useStore } from "../state/store";
-import { GITHUB_APPS_URL, GITHUB_DEVICE_URL, REPO_SELECTION_TIP, prefillTokenUrl, tokenKind } from "../core/githubAccount";
+import { GITHUB_APPS_URL, GITHUB_DEVICE_URL, REPO_SELECTION_TIP, tokenKind } from "../core/githubAccount";
+import { PRESETS, presetOf, prefillUrl } from "../core/githubPermissions";
 import { SERVICES } from "../core/connections";
 import type { ConnectionAccess } from "../core/types";
 import { Badge, Btn, Icon, Input, Modal, Spinner, useT, useTP } from "../ui/kit";
@@ -46,7 +47,9 @@ export function ConnectDialog({ service, open, onClose, initialAccess, initialSt
   const project = useStore((s) => s.projects[pid]);
   const conns = useStore((s) => s.connections);
   const [step, setStep] = useState<Step>("grant");
-  const [access, setAccess] = useState<ConnectionAccess>("read");
+  const [access, setAccess] = useState<ConnectionAccess>("write");
+  const [mode, setMode] = useState<"fine" | "classic">("fine");
+  const [installed, setInstalled] = useState(0);
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -58,7 +61,7 @@ export function ConnectDialog({ service, open, onClose, initialAccess, initialSt
 
   useEffect(() => {
     if (!open) return;
-    setStep(initialStep ?? "grant"); setToken(""); setErr(""); setWarn(""); setAccess(initialAccess ?? "read"); setBusy(false);
+    setStep(initialStep ?? "grant"); setToken(""); setErr(""); setWarn(""); setAccess(initialAccess ?? "write"); setMode("fine"); setInstalled(0); setBusy(false);
   }, [open, service?.id, initialAccess, initialStep]);
 
   if (!service) return null;
@@ -70,8 +73,10 @@ export function ConnectDialog({ service, open, onClose, initialAccess, initialSt
     if (!looksLikeToken(v)) { setErr(t("That does not look like a GitHub token. Copy the whole value shown after “Generate token”.")); return; }
     setBusy(true); setErr("");
     try {
-      const r = await connectGithub(pid, v, access);
+      const r = await connectGithub(pid, v, { access, mode });
       setWarn(r.warn ?? "");
+      setInstalled(r.installed.length);
+      setAccess(r.access);
       setStep("done");
       toast(t("GitHub connected"), "ok");
     } catch (e) {
@@ -79,7 +84,8 @@ export function ConnectDialog({ service, open, onClose, initialAccess, initialSt
     } finally { setBusy(false); }
   };
 
-  const grantUrl = prefillTokenUrl(access);
+  const preset = presetOf(access);
+  const grantUrl = prefillUrl(access, mode, existing?.account);
   const title = t("Connect GitHub");
 
   return (
@@ -110,14 +116,65 @@ export function ConnectDialog({ service, open, onClose, initialAccess, initialSt
           <div>
             <div className="mb-2 text-xs font-medium text-muted">{t("Access level")}</div>
             <div className="grid gap-2 sm:grid-cols-2">
-              {([["read", "Read-only", "Read repository contents. Every write stays impossible."], ["write", "Read & open pull requests", "Adds one approved write: a branch and a PR for a patch you approve."]] as const).map(([id, label, hint]) => (
-                <button key={id} type="button" onClick={() => setAccess(id)} aria-pressed={access === id}
-                  className={cn("rounded-xl border p-3 text-start transition", access === id ? "border-accent bg-accent/8" : "border-line hover:bg-panel2")}>
-                  <div className="flex items-center gap-2 text-sm font-medium">{id === "read" ? <Icon n="eye" className="size-4" /> : <Icon n="git" className="size-4" />}{t(label)}{access === id && <Badge tone="accent" className="ms-auto">{t("selected")}</Badge>}</div>
-                  <p className="mt-1 text-[11px] text-muted">{t(hint)}</p>
+              {PRESETS.slice().reverse().map((p) => (
+                <button key={p.id} type="button" onClick={() => setAccess(p.id)} aria-pressed={access === p.id}
+                  className={cn("rounded-xl border p-3 text-start transition", access === p.id ? "border-accent bg-accent/8" : "border-line hover:bg-panel2")}>
+                  <div className="flex items-center gap-2 text-sm font-medium">
+                    {p.id === "read" ? <Icon n="eye" className="size-4" /> : <Icon n="lock" className="size-4" />}
+                    {t(p.name)}
+                    {access === p.id && <Badge tone="accent" className="ms-auto">{t("selected")}</Badge>}
+                  </div>
+                  <p className="mt-1 text-[11px] text-muted">{t(p.sentence)}</p>
+                  <p className="mt-1.5 text-[11px] text-muted">{p.tools.length} {t("tools")}</p>
                 </button>
               ))}
             </div>
+          </div>
+
+          {/* The permission table is the honest part: it lists GitHub's own names,
+              not a promise. Everything a link cannot pre-fill is marked as a click. */}
+          <div className="overflow-hidden rounded-xl border border-line">
+            <div className="flex items-center justify-between gap-2 bg-panel2 px-3 py-2">
+              <span className="text-xs font-medium">{t("Permissions GitHub will ask for")}</span>
+              <Badge tone={access === "write" ? "ok" : "neutral"}>{access === "write" ? t("write") : t("read")}</Badge>
+            </div>
+            <ul className="divide-y divide-line text-[11px]">
+              {preset.permissions.map((perm) => (
+                <li key={perm.id} className="flex items-center gap-2 px-3 py-1.5">
+                  <span className="font-mono text-[11px] text-fg">{perm.id}</span>
+                  <span className="ms-auto rounded bg-bg/70 px-1.5 py-0.5 font-mono text-[10px] uppercase text-muted">{perm.level}</span>
+                </li>
+              ))}
+              {preset.manual.map((perm) => (
+                <li key={perm.id} className="flex items-start gap-2 px-3 py-1.5">
+                  <span className="font-mono text-[11px] text-fg">{perm.id}</span>
+                  <span className="ms-auto flex items-center gap-1 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-300">
+                    <Icon n="alert" className="size-3" />{t("tick by hand")}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {preset.manual.length > 0 && (
+              <p className="border-t border-line bg-bg/40 px-3 py-2 text-[11px] text-muted">
+                {t("GitHub has no URL parameter for Gists, so after the page opens tick Account permissions → Gists → Read and write. Without it, gist_create is the one tool that fails.")}
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex rounded-lg border border-line p-0.5" role="tablist" aria-label={t("Token kind")}>
+              {(["fine", "classic"] as const).map((m) => (
+                <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => setMode(m)}
+                  className={cn("rounded-md px-2.5 py-1 text-[11px]", mode === m ? "bg-panel2 font-medium text-fg" : "text-muted hover:text-fg")}>
+                  {m === "fine" ? t("fine-grained (recommended)") : t("classic PAT")}
+                </button>
+              ))}
+            </div>
+            <span className="text-[11px] text-muted">
+              {mode === "fine"
+                ? t("One repository at a time, per-permission, expiring in 90 days.")
+                : t("One token for every repository you can reach, with the repo, workflow and gist scopes.")}
+            </span>
           </div>
 
           <ol className="space-y-2 text-sm">
@@ -155,7 +212,7 @@ export function ConnectDialog({ service, open, onClose, initialAccess, initialSt
             <ul className="mt-1 list-disc space-y-0.5 ps-4">
               <li>{persistent ? t("Encrypted into your vault and saved in this browser.") : t("Kept in memory for this session — enable the encrypted vault in Settings to keep it after a reload.")}</li>
               <li>{t("Never exported; excluded from workspace exports.")}</li>
-              <li>{t("Repository actions still ask for your approval before any write.")}</li>
+              <li>{access === "write" ? t("Repository writes still ask for your approval before anything changes on GitHub.") : t("Read-only: every write is refused before a request leaves the page.")}</li>
             </ul>
           </div>
           <p className="text-[11px] text-muted">{t("Project")}: <span className="text-fg">{project?.name}</span> · {t("the token is scoped to this project only.")}</p>
@@ -174,9 +231,19 @@ export function ConnectDialog({ service, open, onClose, initialAccess, initialSt
           <div className="rounded-lg border border-line bg-bg/60 p-3 text-xs text-muted">
             <p className="font-medium text-fg">{t("What this unlocks")}</p>
             <ul className="mt-1 list-disc space-y-0.5 ps-4">
-              <li>{t("Repository: add private repositories, browse, search, compare and index them.")}</li>
-              <li>{t("Agents get repo_search, repo_tree and repo_read_file for this project.")}</li>
-              <li>{access === "write" ? t("Patching asks for approval; the PR is opened only after you confirm.") : t("Read-only: no branch, commit or pull request can be created.")}</li>
+              {access === "write" ? (
+                <>
+                  <li>{t("Branches, commits, file deletes, pull requests (open, review, merge), issues, tags, releases, workflow runs and gists.")}</li>
+                  <li>{tp("Installed on {n} agent(s) in this project — the tools are on the agents, not only in the catalogue.", { n: installed })}</li>
+                  <li>{t("Every write still stops at the approval card first, showing the exact call and its parameters.")}</li>
+                </>
+              ) : (
+                <>
+                  <li>{t("Repository: browse, search, compare and index private repositories.")}</li>
+                  <li>{t("Read-only: no branch, commit, pull request, issue or release can be created — the client refuses before a request is sent.")}</li>
+                  <li>{t("Widen it any time with “Add write access” in Connections; nothing has to be re-created.")}</li>
+                </>
+              )}
             </ul>
           </div>
         </div>
