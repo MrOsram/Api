@@ -44,7 +44,7 @@ folder:
 
 ```bash
 npm run build            # writes ./site
-npx serve site -l 4173
+node scripts/preview.mjs   # no-store preview on http://localhost:4173
 ```
 
 ## Connecting GitHub without a backend

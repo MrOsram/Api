@@ -347,12 +347,16 @@ export function bindEngine() {
     },
     saveScratch: (name, code) => {
       const file = { name, code, ts: Date.now() };
-      localStorage.setItem(`nexus.scratch.${name}`, JSON.stringify(file));
+      // storage can be blocked outright (private mode, sandboxed iframe):
+      // a tool call must not crash because localStorage threw.
+      try { localStorage.setItem(`nexus.scratch.${name}`, JSON.stringify(file)); } catch { /* best effort */ }
     },
     scheduleRun: (job) => {
-      const at = Number(localStorage.getItem("nexus.scheduled.count") ?? 0);
-      localStorage.setItem(`nexus.scheduled.${job.id}`, JSON.stringify(job));
-      localStorage.setItem("nexus.scheduled.count", String(at + 1));
+      try {
+        const at = Number(localStorage.getItem("nexus.scheduled.count") ?? 0);
+        localStorage.setItem(`nexus.scheduled.${job.id}`, JSON.stringify(job));
+        localStorage.setItem("nexus.scheduled.count", String(at + 1));
+      } catch { /* best effort */ }
     },
   });
 }

@@ -23,10 +23,23 @@
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Vazirmatn:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <!-- Non-blocking: a hung fonts request must never keep the page blank.
+         Falls back to system fonts if the stylesheet never loads. -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Vazirmatn:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+    <noscript>
+      <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Vazirmatn:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    </noscript>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- Boot splash: paints instantly (inline styles, no external CSS) and is
+         replaced by React on its first commit — verified by splash.test.tsx. -->
+    <div id="root">
+      <div style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:#0d0d10;color:#ececf1;font-family:Inter,Vazirmatn,system-ui,sans-serif;text-align:center;-webkit-font-smoothing:antialiased;">
+        <div style="font-size:22px;font-weight:600;letter-spacing:.03em;">Aroman</div>
+        <div style="font-size:13px;color:#8b8b9a;">Loading workspace… · در حال بارگذاری…</div>
+        <noscript><div style="font-size:13px;color:#8b8b9a;">JavaScript is required to run Aroman.</div></noscript>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
