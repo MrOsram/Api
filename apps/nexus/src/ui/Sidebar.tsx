@@ -44,11 +44,11 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const proj = projects[pid];
   const go = (v: string) => { patchSettings({ view: v }); onNavigate?.(); };
   return (
-    <div className="flex h-full min-h-0 flex-col bg-panel">
-      <div className="shrink-0 p-3">
-        <div className="mb-3 flex items-center gap-2.5 px-1">
-          <div className="grid size-8 place-items-center rounded-xl bg-gradient-to-br from-accent via-accent to-sky-500 text-white shadow-md shadow-accent/30 ring-1 ring-white/10"><Icon n="spark" /></div>
-          <div className="text-[15px] font-semibold tracking-tight">Aroman</div>
+    <div className="sidebar-surface flex h-full min-h-0 flex-col">
+      <div className="shrink-0 p-3.5">
+        <div className="mb-3.5 flex items-center gap-2.5 px-1">
+          <div className="grid size-9 place-items-center rounded-2xl bg-gradient-to-br from-accent via-accent to-sky-500 text-white shadow-lg shadow-accent/25 ring-1 ring-white/15"><Icon n="spark" className="size-[17px]" /></div>
+          <div className="text-base font-semibold tracking-tight">Aroman</div>
           <span className="ms-auto rounded-full border border-line bg-panel2 px-2 py-0.5 text-[10px] font-medium text-muted">{t("local-first")}</span>
         </div>
         {/* the language switch belongs where every session sees it, not three
