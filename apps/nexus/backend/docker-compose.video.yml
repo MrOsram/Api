@@ -10,9 +10,11 @@ services:
     environment:
       AROMAN_BACKEND_TOKEN: ${AROMAN_BACKEND_TOKEN:?Set a long random AROMAN_BACKEND_TOKEN}
       AROMAN_ALLOWED_ORIGINS: ${AROMAN_ALLOWED_ORIGINS:-}
+      ALLOW_LOCAL_PROVIDER_URLS: ${ALLOW_LOCAL_PROVIDER_URLS:-false}
       DATA_DIR: /data
       MEDIA_DIR: /data/media
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
+      ENABLE_VIDEO_DOWNLOADS: ${ENABLE_VIDEO_DOWNLOADS:-false}
     volumes:
       - aroman-data:/data
     read_only: true

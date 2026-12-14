@@ -1,9 +1,11 @@
 import http from 'node:http';
+import { unlinkSync } from 'node:fs';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { handleMcp } from './video-tools.mjs';
 import { AccountStore, accountError } from './accounts.mjs';
+import { resolveProviderEndpoint, requestProvider } from './provider-network.mjs';
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -12,9 +14,12 @@ const STORE = path.join(DATA_DIR, 'jobs.json');
 const TOKEN = process.env.AROMAN_BACKEND_TOKEN;
 const ALLOWED_ORIGINS = (process.env.AROMAN_ALLOWED_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean);
 const MAX_BODY = 1024 * 1024;
-// Queue admission is unbounded by default; deployment capacity is governed by disk and provider quotas.
-const MAX_JOBS = Number(process.env.MAX_JOBS || 0);
+// Bound queued and running work by default; set MAX_JOBS=0 only when external admission controls exist.
+const maxJobsSetting = process.env.MAX_JOBS?.trim();
+const configuredMaxJobs = maxJobsSetting ? Number(maxJobsSetting) : 1000;
+const MAX_JOBS = Number.isFinite(configuredMaxJobs) && configuredMaxJobs >= 0 ? configuredMaxJobs : 1000;
 const WORKER_CONCURRENCY = Math.max(1, Number(process.env.WORKER_CONCURRENCY || 4));
+const ALLOW_LOCAL_PROVIDER_URLS = process.env.ALLOW_LOCAL_PROVIDER_URLS === 'true' && process.env.NODE_ENV !== 'production';
 const MAX_MESSAGES_CHARS = 500_000;
 let activeWorkers = 0;
 const RETRY_MS = 5000;
@@ -27,24 +32,77 @@ if (!TOKEN || TOKEN.length < 24) {
 }
 
 await mkdir(DATA_DIR, { recursive: true, mode: 0o700 });
+const instanceLockPath = path.join(DATA_DIR, '.aroman-backend.lock');
+let instanceLock;
+try {
+  instanceLock = await open(instanceLockPath, 'wx', 0o600);
+  await instanceLock.writeFile(JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
+} catch (error) {
+  if (error.code === 'EEXIST') throw new Error(`DATA_DIR is already locked by another backend process (or a stale lock). Verify no process is using this directory, then remove ${instanceLockPath} before restarting.`);
+  throw error;
+}
+process.on('exit', () => { try { unlinkSync(instanceLockPath); } catch {} });
 const accounts = await new AccountStore(DATA_DIR).init();
 try { jobs = JSON.parse(await readFile(STORE, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-for (const job of jobs) if (job.status === 'running') { job.status = 'queued'; job.runAt = Date.now(); }
+if (!Array.isArray(jobs)) throw new Error('Invalid job store: expected an array.');
+let migrateJobStore = false;
+for (const job of jobs) {
+  if (job.status === 'running') { job.status = 'queued'; job.runAt = Date.now(); migrateJobStore = true; }
+  if (job.input?.apiKey) {
+    if (['queued', 'running'].includes(job.status)) job.input.apiKeyEncrypted = accounts.encrypt(job.input.apiKey);
+    delete job.input.apiKey;
+    migrateJobStore = true;
+  }
+  if (job.input?.apiKeyEncrypted) {
+    if (accounts.hasPreviousKey) {
+      const encrypted = accounts.reencryptIfOld(job.input.apiKeyEncrypted);
+      if (encrypted !== job.input.apiKeyEncrypted) { job.input.apiKeyEncrypted = encrypted; migrateJobStore = true; }
+    } else accounts.decrypt(job.input.apiKeyEncrypted);
+  }
+  if (Array.isArray(job.input?.messages)) {
+    job.input.messagesEncrypted = accounts.encrypt(JSON.stringify(job.input.messages));
+    delete job.input.messages;
+    migrateJobStore = true;
+  }
+  if (job.input?.messagesEncrypted) {
+    if (accounts.hasPreviousKey) {
+      const encrypted = accounts.reencryptIfOld(job.input.messagesEncrypted);
+      if (encrypted !== job.input.messagesEncrypted) { job.input.messagesEncrypted = encrypted; migrateJobStore = true; }
+    } else accounts.decrypt(job.input.messagesEncrypted);
+  }
+  if (Object.hasOwn(job, 'result')) {
+    job.resultEncrypted = accounts.encrypt(JSON.stringify(job.result));
+    delete job.result;
+    migrateJobStore = true;
+  }
+  if (job.resultEncrypted) {
+    if (accounts.hasPreviousKey) {
+      const encrypted = accounts.reencryptIfOld(job.resultEncrypted);
+      if (encrypted !== job.resultEncrypted) { job.resultEncrypted = encrypted; migrateJobStore = true; }
+    } else accounts.decrypt(job.resultEncrypted);
+  }
+  if (!['queued', 'running'].includes(job.status) && job.input?.apiKeyEncrypted) {
+    delete job.input.apiKeyEncrypted;
+    migrateJobStore = true;
+  }
+}
 const persist = () => {
-  writing = writing.then(async () => {
+  writing = writing.catch(() => {}).then(async () => {
     const tmp = `${STORE}.${process.pid}.tmp`;
     await writeFile(tmp, JSON.stringify(jobs), { mode: 0o600 });
     await rename(tmp, STORE);
   });
   return writing;
 };
+if (migrateJobStore) await persist();
+if (accounts.hasPreviousKey) await accounts.finishKeyRotation();
 const safeEqual = (a, b) => {
   const x = Buffer.from(a); const y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
 };
 const send = (res, status, payload, origin) => {
   const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,DELETE,OPTIONS', vary: 'Origin' };
-  if (origin && (!ALLOWED_ORIGINS.length || ALLOWED_ORIGINS.includes(origin))) headers['access-control-allow-origin'] = origin;
+  if (origin && ALLOWED_ORIGINS.includes(origin)) headers['access-control-allow-origin'] = origin;
   res.writeHead(status, headers);
   res.end(status === 204 ? '' : JSON.stringify(payload));
 };
@@ -56,9 +114,21 @@ async function body(req, maxBytes = MAX_BODY) {
     return parsed;
   } catch { throw Object.assign(new Error('Invalid JSON object.'), { status: 400 }); }
 }
+function providerHeaders(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+  const headers = {};
+  for (const [name, value] of Object.entries(input)) {
+    if (!/^[!#$%&'*+.^_`|~0-9a-z-]{1,80}$/i.test(name) || typeof value !== 'string' || value.length > 4096) continue;
+    if (['authorization', 'x-api-key', 'host', 'cookie', 'set-cookie', 'content-length', 'connection'].includes(name.toLowerCase())) continue;
+    headers[name] = value;
+  }
+  return headers;
+}
 const worker = async (job) => {
-  const { apiUrl, apiKey, model, messages, protocol = 'openai-chat', maxOutput = 2048 } = job.input;
-  const headers = { 'content-type': 'application/json', ...(job.input.headers || {}) };
+  const { apiUrl, model, protocol = 'openai-chat', maxOutput = 2048 } = job.input;
+  const messages = JSON.parse(accounts.decrypt(job.input.messagesEncrypted));
+  const apiKey = accounts.decrypt(job.input.apiKeyEncrypted);
+  const headers = { 'content-type': 'application/json', ...providerHeaders(job.input.headers) };
   let payload;
   if (protocol === 'anthropic-messages') {
     headers['x-api-key'] = apiKey;
@@ -71,24 +141,30 @@ const worker = async (job) => {
       ? { model, input: messages.filter(m => m.role !== 'system'), ...(messages.some(m => m.role === 'system') ? { instructions: messages.filter(m => m.role === 'system').map(m => m.content).join('\\n\\n') } : {}), max_output_tokens: maxOutput }
       : { model, messages, max_tokens: maxOutput };
   }
-  const response = await fetch(apiUrl, { method: 'POST', headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(120_000) });
-  const text = await response.text();
-  if (!response.ok) throw new Error(`Provider returned HTTP ${response.status}: ${text.slice(0, 500)}`);
-  return JSON.parse(text);
+  const target = await resolveProviderEndpoint(apiUrl, { allowLocal: ALLOW_LOCAL_PROVIDER_URLS });
+  const response = await requestProvider(target, { headers, body: JSON.stringify(payload), timeoutMs: 120_000, maxBytes: 1_500_000 });
+  if (response.status < 200 || response.status >= 300) throw new Error(`Provider returned HTTP ${response.status}.`);
+  return JSON.parse(response.text);
 };
 async function execute(job) {
   job.status = 'running'; job.startedAt = new Date().toISOString(); job.attempts++;
   try {
     await persist();
     const result = await worker(job);
-    job.status = 'completed'; job.result = result; job.completedAt = new Date().toISOString();
+    job.status = 'completed'; job.resultEncrypted = accounts.encrypt(JSON.stringify(result)); job.completedAt = new Date().toISOString();
   } catch (err) {
     job.error = String(err.message || err).slice(0, 1000);
     if (job.attempts < 3 && !job.cancelRequested) { job.status = 'queued'; job.runAt = Date.now() + RETRY_MS * job.attempts; }
     else job.status = job.cancelRequested ? 'cancelled' : 'failed';
   }
-  if (['completed', 'failed', 'cancelled'].includes(job.status) && job.input?.apiKey) job.input.apiKey = '';
+  if (['completed', 'failed', 'cancelled'].includes(job.status) && job.input?.apiKeyEncrypted) delete job.input.apiKeyEncrypted;
   try { await persist(); } catch (err) { console.error('Unable to persist completed job:', err); }
+}
+function publicJob(job) {
+  const { input, ownerId, result, resultEncrypted, ...visible } = job;
+  if (resultEncrypted) visible.result = JSON.parse(accounts.decrypt(resultEncrypted));
+  else if (result !== undefined) visible.result = result;
+  return visible;
 }
 async function runQueue() {
   while (activeWorkers < WORKER_CONCURRENCY) {
@@ -101,6 +177,14 @@ async function runQueue() {
 setInterval(() => runQueue().catch(e => console.error('Queue error:', e)), 250).unref();
 
 const authAttempts = new Map();
+setInterval(() => {
+  const cutoff = Date.now() - 60_000;
+  for (const [ip, attempts] of authAttempts) {
+    const current = attempts.filter((at) => at > cutoff);
+    if (current.length) authAttempts.set(ip, current);
+    else authAttempts.delete(ip);
+  }
+}, 60_000).unref();
 const server = http.createServer(async (req, res) => {
   const reply = (status, payload) => send(res, status, payload, req.headers.origin);
   if (req.method === 'OPTIONS') return reply(204, {});
@@ -167,13 +251,13 @@ const server = http.createServer(async (req, res) => {
       if ((typeof input.apiUrl !== 'string' && !preset) || typeof input.apiKey !== 'string' || typeof input.model !== 'string' || !Array.isArray(input.messages) || input.messages.length < 1 || input.messages.length > 100) return reply(400, { error: 'Expected apiUrl (or supported provider), apiKey, model, and 1–100 messages.' });
       const protocol = input.protocol || preset?.protocol || 'openai-chat';
       if (!['openai-chat', 'openai-responses', 'anthropic-messages'].includes(protocol)) return reply(400, { error: 'Unsupported protocol. Use openai-chat, openai-responses, or anthropic-messages.' });
-      let endpoint; try { endpoint = new URL(input.apiUrl || preset.apiUrl); } catch { return reply(400, { error: 'apiUrl must be an absolute HTTPS URL.' }); }
-      if (endpoint.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(endpoint.hostname)) return reply( 400, { error: 'Provider URL must use HTTPS.' });
+      let endpoint; try { endpoint = await resolveProviderEndpoint(input.apiUrl || preset.apiUrl, { allowLocal: ALLOW_LOCAL_PROVIDER_URLS }); } catch (error) { return reply(400, { error: error.message }); }
       if (!input.apiKey || input.apiKey.length > 4096 || input.model.length > 200) return reply(400, { error: 'Invalid API key or model.' });
-      if (MAX_JOBS > 0 && jobs.length >= MAX_JOBS) return reply(429, { error: 'Configured job capacity reached. Retry later.' });
+      const pendingJobs = jobs.filter(j => j.status === 'queued' || j.status === 'running').length;
+      if (MAX_JOBS > 0 && pendingJobs >= MAX_JOBS) return reply(429, { error: 'Configured pending-job capacity reached. Retry later.' });
       const serializedMessages = JSON.stringify(input.messages);
       if (serializedMessages.length > MAX_MESSAGES_CHARS || input.messages.some(m => !m || !['system', 'user', 'assistant', 'tool'].includes(m.role) || typeof m.content !== 'string')) return reply(400, { error: 'Messages are invalid or exceed the 500 KB limit.' });
-      const job = { id: randomUUID(), ownerId: userAccount?.id || null, status: 'queued', attempts: 0, createdAt: new Date().toISOString(), runAt: Date.now(), input: { apiUrl: endpoint.toString(), apiKey: input.apiKey, model: preset?.modelStyle === 'dash' ? input.model.replace(/\./g, '-').replace(/_/g, '-') : input.model, protocol, maxOutput: Math.min(8192, Math.max(1, Number(input.maxOutput) || 2048)), messages: input.messages, headers: input.headers && typeof input.headers === 'object' && !Array.isArray(input.headers) ? input.headers : {} } };
+      const job = { id: randomUUID(), ownerId: userAccount?.id || null, status: 'queued', attempts: 0, createdAt: new Date().toISOString(), runAt: Date.now(), input: { apiUrl: endpoint.url.toString(), apiKeyEncrypted: accounts.encrypt(input.apiKey), model: preset?.modelStyle === 'dash' ? input.model.replace(/\./g, '-').replace(/_/g, '-') : input.model, protocol, maxOutput: Math.min(8192, Math.max(1, Number(input.maxOutput) || 2048)), messagesEncrypted: accounts.encrypt(JSON.stringify(input.messages)), headers: providerHeaders(input.headers) } };
       jobs.push(job); await persist();
       return reply( 202, { id: job.id, status: job.status });
     }
@@ -181,11 +265,24 @@ const server = http.createServer(async (req, res) => {
     if (match) {
       const job = jobs.find(j => j.id === match[1] && (serviceAccess || j.ownerId === userAccount?.id));
       if (!job) return reply( 404, { error: 'Job not found.' });
-      if (req.method === 'DELETE' && ['queued', 'running'].includes(job.status)) { job.cancelRequested = true; if (job.status === 'queued') job.status = 'cancelled'; await persist(); return reply( 200, { id: job.id, status: job.status }); }
-      if (req.method === 'GET') { const { input, ownerId, ...publicJob } = job; return reply( 200, { ...publicJob, result: job.result }); }
+      if (req.method === 'DELETE' && ['queued', 'running'].includes(job.status)) { job.cancelRequested = true; if (job.status === 'queued') { job.status = 'cancelled'; delete job.input.apiKeyEncrypted; } await persist(); return reply(200, { id: job.id, status: job.status }); }
+      if (req.method === 'DELETE') { jobs = jobs.filter((item) => item.id !== job.id); await persist(); return reply(200, { id: job.id, deleted: true }); }
+      if (req.method === 'GET') return reply(200, publicJob(job));
     }
-    if (url.pathname === '/v1/jobs' && req.method === 'GET') return reply(200, { jobs: jobs.filter(j => serviceAccess || j.ownerId === userAccount?.id).slice(-100).reverse().map(({ input, ownerId, ...j }) => j) });
+    if (url.pathname === '/v1/jobs' && req.method === 'GET') return reply(200, { jobs: jobs.filter(j => serviceAccess || j.ownerId === userAccount?.id).slice(-100).reverse().map(publicJob) });
     return reply( 404, { error: 'Not found.' });
   } catch (error) { return reply( error.status || 500, { error: error.status ? error.message : 'Internal server error.' }); }
 });
+let shuttingDown = false;
+async function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  server.close();
+  server.closeAllConnections?.();
+  await instanceLock.close().catch(() => {});
+  await unlink(instanceLockPath).catch(() => {});
+  process.exit(0);
+}
+process.once('SIGTERM', shutdown);
+process.once('SIGINT', shutdown);
 server.listen(PORT, HOST, () => console.log(`Aroman job backend listening on http://${HOST}:${PORT}`));

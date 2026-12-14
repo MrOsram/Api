@@ -139,6 +139,17 @@ describe("provider catalog & adapters", () => {
     expect(presetById("miarouter")!.baseUrl).toBe("https://miarouter.online/v1");
     expect(presetById("coarena")!.policyNotice).toMatch(/stores/);
   });
+  it("includes gpt-6.3-astra on MiaRouter with gateway-safe chat metadata", () => {
+    const m = seedModels("miarouter", "mia").find((x) => x.id === "gpt-6.3-astra")!;
+    expect(m.protocol).toBe("openai-chat");
+    expect(m.contextWindow).toBe(1_050_000);
+    expect(m.maxOutput).toBe(128_000);
+    expect(m.efforts).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(m.caps).toMatchObject({ streaming: true, tools: true, structured: true, imageInput: true, reasoning: true });
+    expect(m.caps.audioIn).toBeUndefined();
+    expect(m.caps.videoIn).toBeUndefined();
+    expect(presetById("miarouter")?.docs).toBe("https://miarouter.online/keys");
+  });
   it("includes gpt-6.3-astra with verified capabilities", () => {
     const m = seedModels("openai", "o").find((x) => x.id === "gpt-6.3-astra")!;
     expect(m).toBeTruthy();
@@ -218,6 +229,24 @@ describe("adapters with mocked network (not a real provider)", () => {
     expect(deltas.join("")).toBe("Hello");
     expect(r.text).toBe("Hello");
     expect(r.usage).toMatchObject({ input: 20, output: 5, cached: 8, reasoning: 3, estimated: false });
+  });
+
+  it("routes MiaRouter GPT-6.3 Astra through its OpenAI-compatible chat endpoint", async () => {
+    let url = "", body: any, headers: HeadersInit | undefined;
+    vi.stubGlobal("fetch", vi.fn(async (u: string, init: RequestInit) => {
+      url = u; body = JSON.parse(init.body as string); headers = init.headers;
+      return new Response(JSON.stringify({ model: "gpt-6.3-astra", choices: [{ message: { content: "MiaRouter Astra reply" }, finish_reason: "stop" }], usage: { prompt_tokens: 7, completion_tokens: 2 } }), { status: 200 });
+    }));
+    const conn = newConn("miarouter", "mia");
+    const model = seedModels("miarouter", "mia").find((m) => m.id === "gpt-6.3-astra")!;
+    const result = await chat({ conn, apiKey: "mia-test-key", model, messages: [{ role: "user", content: "hello" }], reasoning: "high", maxOutput: 1000 });
+    expect(url).toBe("https://miarouter.online/v1/chat/completions");
+    expect((headers as Record<string, string>).Authorization).toBe("Bearer mia-test-key");
+    expect(body.model).toBe("gpt-6.3-astra");
+    expect(body.reasoning_effort).toBe("high");
+    expect(body.max_tokens).toBe(1000);
+    expect(result.text).toBe("MiaRouter Astra reply");
+    expect(result.protocolUsed).toBe("openai-chat");
   });
 
   it("falls back from Responses to Chat Completions when the endpoint is missing", async () => {

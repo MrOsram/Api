@@ -10,7 +10,8 @@ import { clipText } from "./context";
 import { splitKey } from "./providers/catalog";
 import { generateVideo, transcribe, speak, dataUrlToBlob } from "./media";
 import { buildPlan, selectTools, toCandidate, type SelectionPlan, type TaskAnalysis, type Weights } from "./selection";
-import { activate, activationBlock, DEFAULT_META } from "./skills";
+import { activate, activationBlock, DEFAULT_META, reference as readSkillReference } from "./skills";
+import { runSkill } from "./skillRunner";
 import { DEFAULT_POLICY, POLICIES, looksDestructive } from "./rules";
 import { verify as verifyRun } from "./verify";
 import { toolStats } from "./toolStats";
@@ -111,6 +112,8 @@ export interface ConverseOpts {
   meta: CallOpts["meta"]; retries?: number; cacheable?: boolean;
   /** Context the loop needs to judge risk and to verify the outcome. */
   destructive?: boolean; plan?: TaskAnalysis;
+  /** Optional shared tool budget, also consumed by nested skill steps. */
+  toolBudget?: { remaining: number; perTool: Map<string, number> };
 }
 export interface ConverseResult {
   text: string; transcript: string; usage: Usage; cost: number; toolEvents: ToolEvent[]; warnings: string[]; modelKey: string; modelReported?: string;
@@ -120,7 +123,7 @@ export interface ConverseResult {
 export async function converse(o: ConverseOpts): Promise<ConverseResult> {
   const msgs: ChatMsg[] = [...o.messages];
   let usage = emptyUsage(), cost = 0, calls = 0, committed = "", last = "", modelKey = o.modelKey, reported: string | undefined;
-  const events: ToolEvent[] = [], warnings: string[] = [], perTool = new Map<string, number>();
+  const events: ToolEvent[] = [], warnings: string[] = [], perTool = o.toolBudget?.perTool ?? new Map<string, number>();
   // Rule 9 / dedup: an identical call inside one run reuses its result. Read-only
   // only — repeating a write because the model asked twice is not an optimisation.
   const resultCache = new Map<string, string>();
@@ -149,7 +152,9 @@ export async function converse(o: ConverseOpts): Promise<ConverseResult> {
     calls++;
     if (!tool) { ev.status = "error"; ev.error = `Unknown or unavailable tool: ${call.name}`; out = ev.error; }
     else if (calls > o.limits.maxToolCalls) { ev.status = "denied"; ev.error = "Tool-call limit reached"; out = ev.error; }
+    else if (o.toolBudget && o.toolBudget.remaining <= 0) { ev.status = "denied"; ev.error = "Shared tool-call budget reached"; out = ev.error; }
     else {
+      if (o.toolBudget) o.toolBudget.remaining--;
       const cfg = { ...DEFAULT_TOOL_CONFIG, ...D().toolConfig(tool.id) };
       const count = (perTool.get(tool.id) ?? 0) + 1; perTool.set(tool.id, count);
       const dec = count > cfg.maxCallsPerRun ? { decision: "deny" as const, reason: "Per-run call limit reached" } : checkCapabilities(o.ctx.agent, tool, cfg);
@@ -219,10 +224,10 @@ export function composeSystem(agent: Agent, projectId: string, tools: ToolDef[],
   if (project && (agent.memory === "project" || agent.memory === "persistent" || agent.memory === "custom") && project.memory.length)
     parts.push(`## Project memory${agent.memory === "custom" && agent.memoryRules ? ` (rules: ${agent.memoryRules})` : ""}\n` + project.memory.slice(-12).map((m) => `- ${m}`).join("\n"));
   // Skills arrive at level 2 only: a summary and a playbook, never the full body.
-  // Level 3 (references) and level 4 (steps) are fetched through skill_reference.
+  // Level 3 and level 4 are exposed as per-skill runtime tools only when the skill activates.
   const skills = activeSkills ?? [];
   if (skills.length) {
-    parts.push("## Active skills (guidance only; they grant NO extra permissions)\n" + skills.map((s) => {
+    parts.push("## Active skills (guidance only; they grant NO extra permissions)\nUse the matching `read_skill_reference_*` tool to load a listed reference and `execute_skill_*` to run a declared procedure. Skill execution uses the same tool permissions and confirmations as direct actions; report denied or failed steps honestly.\n" + skills.map((s) => {
       const m = s.meta ?? DEFAULT_META;
       const missing = [...s.requiredTools, ...m.optionalTools].filter((t) => !agent.tools.includes(t));
       if (missing.length) warn?.(`Skill “${s.name}” needs tools not enabled for this agent: ${missing.join(", ")}`);
@@ -243,6 +248,58 @@ export function parseHandoff(text: string): { clean: string; h: Record<string, u
 }
 const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).slice(0, 12) : []);
 
+export function skillExecutionTools(skills: Skill[], onEvent?: AgentRunOpts["onEvent"], toolBudget?: { remaining: number; perTool: Map<string, number> }): ToolDef[] {
+  const defs: ToolDef[] = [];
+  skills.forEach((skill, index) => {
+    const meta = skill.meta ?? DEFAULT_META;
+    if (meta.references.length) defs.push({
+      id: `auto-skill-reference-${index + 1}`, name: `read_skill_reference_${index + 1}`, category: "agents", sensitive: false, readOnly: true,
+      description: `Load a specific reference file belonging to active skill “${skill.name}”. Use the exact path shown in the skill's reference list.`,
+      params: { name: "optional exact reference path; omit to list available references" },
+      async run(args) {
+        const name = typeof args.name === "string" ? args.name.trim() : "";
+        if (!name) return meta.references.map((ref) => ref.name).join("\n") || "No reference files are available.";
+        const result = readSkillReference(skill, name);
+        return result.ok ? `Reference: ${name}\n\n${result.body}` : `Reference not found. Available: ${result.names.join(", ") || "none"}`;
+      },
+    });
+    if (meta.execution.length) defs.push({
+      id: `auto-skill-execute-${index + 1}`, name: `execute_skill_${index + 1}`, category: "agents", sensitive: meta.risk !== "low", readOnly: false,
+      description: `Execute steps of active skill “${skill.name}” through the normal tool-permission and approval gates. Supply an optional JSON array of exact step names to run only relevant steps; otherwise all declared steps run. Provide values as a JSON object mapping step names to argument objects; omitted values are inferred from the step hints.`,
+      params: {
+        steps: "optional JSON array of exact step names; omit to run every declared step",
+        values: "optional JSON object mapping each step name to its tool argument object",
+      },
+      async run(args, ctx) {
+        let stepNames: string[] | undefined;
+        if (typeof args.steps === "string" && args.steps.trim()) {
+          const parsed: unknown = JSON.parse(args.steps);
+          if (!Array.isArray(parsed) || parsed.some((name) => typeof name !== "string")) throw new ApiError("bad_request", "Skill steps must be a JSON array of step names.");
+          if (new Set(parsed).size !== parsed.length) throw new ApiError("bad_request", "Skill step names must not contain duplicates.");
+          const unknown = parsed.filter((name) => !meta.execution.some((step) => step.name === name));
+          if (unknown.length) throw new ApiError("bad_request", `Unknown skill step${unknown.length === 1 ? "" : "s"}: ${unknown.join(", ")}`);
+          stepNames = parsed;
+        }
+        let values: Record<string, Record<string, unknown>> = {};
+        if (typeof args.values === "string" && args.values.trim()) {
+          const parsed: unknown = JSON.parse(args.values);
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new ApiError("bad_request", "Skill values must be a JSON object keyed by step name.");
+          values = parsed as Record<string, Record<string, unknown>>;
+        }
+        const result = await runSkill({
+          skill, agent: ctx.agent, projectId: ctx.projectId, values, stepNames, signal: ctx.signal, toolBudget,
+          toolContext: { askAgent: ctx.askAgent, makeImage: ctx.makeImage, makeVideo: ctx.makeVideo, transcribe: ctx.transcribe, speak: ctx.speak, attachments: ctx.attachments },
+          onReference: (name) => onEvent?.("skill", `loaded ${skill.name} reference ${name}`),
+          onStep: (step) => onEvent?.(step.status === "error" || step.status === "denied" ? "error" : "tool", `${skill.name} / ${step.name}: ${step.status}${step.error ? ` — ${step.error}` : ""}`),
+        });
+        const details = result.steps.map((step) => `- ${step.name} (${step.tool}): ${step.status}${step.output ? `\n  ${clipText(step.output, 700)}` : ""}${step.error ? `\n  ${step.error}` : ""}`).join("\n");
+        return `Skill “${skill.name}” ${result.ok ? "completed" : "finished with incomplete steps"}.\n${details || "No executable steps were declared."}${result.references.length ? `\nLoaded references: ${result.references.join(", ")}` : ""}`;
+      },
+    });
+  });
+  return defs;
+}
+
 export async function runAgent(o: AgentRunOpts): Promise<AgentResult> {
   const d = D(), { agent } = o;
   const warnings: string[] = [];
@@ -254,23 +311,40 @@ export async function runAgent(o: AgentRunOpts): Promise<AgentResult> {
     if ((t.category === "repo" || t.id.startsWith("repo_")) && !project?.repoId) return false;
     return true;
   });
-  // selection happens before the prompt is built: the model only ever sees the tools
-  // that survived classification and ranking, and only the skills that activated.
-  const policy = POLICIES[(d.settings().routingPolicy as keyof typeof POLICIES) ?? DEFAULT_POLICY] ?? POLICIES[DEFAULT_POLICY];
-  const plan = o.skillPlan ?? selectTools(o.objective, allowed, {
-    mode: o.mode, weights: policy.weights as Partial<Weights>,
-    stats: toolStats(), maxTools: d.settings().maxToolsPerRequest ?? 3,
-  });
-  const tools = plan.chosen.map((c) => c.tool);
-  if (plan.chosen.length !== allowed.length) o.onEvent?.("route", `selection → ${plan.rationale} (${allowed.length - plan.chosen.length} tool(s) withheld)`);
+  // Select task-relevant tools, but give auto-generated specialists a wider working
+  // set and pull in tools explicitly required by matching skills.
   const linkedSkillIds = new Set([...agent.skillIds, ...(project?.skillIds ?? [])]);
   const skills = d.skills().filter((s) => (s.scope === "global" || linkedSkillIds.has(s.id)) && (s.meta?.enabled ?? true));
-  const act = activate(o.objective, skills, plan.analysis.classes, 2, tools.map((tool) => tool.id));
+  const isAutoGenerated = agent.templateId === "auto-generated";
+  const policy = POLICIES[(d.settings().routingPolicy as keyof typeof POLICIES) ?? DEFAULT_POLICY] ?? POLICIES[DEFAULT_POLICY];
+  let plan = o.skillPlan ?? selectTools(o.objective, allowed, {
+    mode: o.mode, weights: policy.weights as Partial<Weights>,
+    stats: toolStats(), maxTools: Math.min(32, isAutoGenerated ? Math.max(24, d.settings().maxToolsPerRequest ?? 3) : d.settings().maxToolsPerRequest ?? 3),
+  });
+  if (isAutoGenerated && !o.skillPlan && allowed.length) {
+    const candidateSkills = activate(o.objective, skills, plan.analysis.classes, 6);
+    const chosen = new Set(plan.chosen.map((c) => c.tool.id));
+    const requiredIds = [...new Set(candidateSkills.active.flatMap((s) => s.requiredTools))];
+    const required = requiredIds.map((id) => allowed.find((tool) => tool.id === id)).filter((tool): tool is ToolDef => !!tool && !chosen.has(tool.id)).map(toCandidate);
+    if (required.length) {
+      const requiredSet = new Set(required.map((candidate) => candidate.tool.id));
+      const retained = plan.chosen.filter((candidate) => !requiredSet.has(candidate.tool.id)).slice(0, Math.max(0, 32 - required.length));
+      plan = { ...plan, chosen: [...retained, ...required] };
+    }
+  }
+  const selectedTools = plan.chosen.map((c) => c.tool);
+  if (plan.chosen.length !== allowed.length) o.onEvent?.("route", `selection → ${plan.rationale} (${allowed.length - plan.chosen.length} tool(s) withheld; all enabled tools remain available for future tasks)`);
+  const skillLimit = isAutoGenerated ? 6 : 2;
+  const act = activate(o.objective, skills, plan.analysis.classes, skillLimit, selectedTools.map((tool) => tool.id));
   for (const s of act.skipped) o.onEvent?.("skill", `skill withheld: ${s.name} — ${s.reason}`);
   if (act.active.length) o.onEvent?.("skill", `skills activated: ${act.active.map((s) => s.name).join(", ")} (${act.rows.length} discovered)`);
+  const toolBudget = { remaining: Math.max(0, agent.limits.maxToolCalls), perTool: new Map<string, number>() };
+  const skillTools = isAutoGenerated ? skillExecutionTools(act.active, o.onEvent, toolBudget) : [];
+  const tools = [...selectedTools, ...skillTools];
+  const runtimeAgent = skillTools.length ? { ...agent, tools: [...new Set([...agent.tools, ...skillTools.map((tool) => tool.id)])] } : agent;
   const execPlan = buildPlan({ text: o.objective, plan, model: agent.modelKey, skills: act.active.map((s) => s.name), estimateTokens });
-  o.onEvent?.("plan", `${execPlan.classes.join(" + ")} · ${execPlan.tools.length} tool(s) · ~${execPlan.estimatedTokens} tok · ${execPlan.stages.length} stage(s)`);
-  const system = composeSystem(agent, o.projectId, tools, (w) => warnings.push(w), act.active) + (o.extraSystem ? "\n\n" + o.extraSystem : "");
+  o.onEvent?.("plan", `${execPlan.classes.join(" + ")} · ${tools.length} tool(s) · ${act.active.length} active skill(s) · ~${execPlan.estimatedTokens} tok · ${execPlan.stages.length} stage(s)`);
+  const system = composeSystem(runtimeAgent, o.projectId, tools, (w) => warnings.push(w), act.active) + (o.extraSystem ? "\n\n" + o.extraSystem : "");
   const inputText = o.inputs.map((i) => {
     if (i.mode === "artifacts") return `### Artifacts from ${i.fromName} [ref:${i.taskId}]\n` + (i.artifacts?.map((a) => `#### ${a.name}\n${clipText(a.content, 1500)}`).join("\n") || "(none)");
     return `### From ${i.fromName} [ref:${i.taskId}]\nSummary: ${i.summary}` + (i.decisions?.length ? `\nDecisions: ${i.decisions.join("; ")}` : "") + (i.result ? `\nResult:\n${clipText(i.result, i.mode === "full" ? 2500 : 500)}` : "");
@@ -293,7 +367,7 @@ export async function runAgent(o: AgentRunOpts): Promise<AgentResult> {
   try {
     o.onStatus?.("planning");
     const ctx: ToolCtx = {
-      projectId: o.projectId, agent, signal: ac.signal, depth: o.depth ?? 0, attachments: o.attachments,
+      projectId: o.projectId, agent: runtimeAgent, signal: ac.signal, depth: o.depth ?? 0, attachments: o.attachments,
       makeVideo: async (prompt, seconds) => {
         const model = usableModels("video")[0];
         if (!model) throw new ApiError("invalid_config", "No video model is connected. Add a provider with a video endpoint in Providers.");
@@ -332,7 +406,7 @@ export async function runAgent(o: AgentRunOpts): Promise<AgentResult> {
       temperature: agent.temperature, maxOutput: Math.min(agent.maxOutput, pick.model.maxOutput ?? Infinity), reasoning: agent.reasoning, signal: ac.signal,
       stream: o.stream, onTool: (e) => { o.onTool?.(e); o.onEvent?.("tool", `${e.tool}: ${e.status}${e.error ? " – " + e.error : ""}`); }, onStatus: o.onStatus, retries: agent.limits.maxRetries,
       meta: { kind: "agent", agentId: agent.id, projectId: o.projectId }, cacheable: false,
-      destructive: looksDestructive(o.objective), plan: plan.analysis,
+      destructive: looksDestructive(o.objective), plan: plan.analysis, toolBudget: isAutoGenerated ? toolBudget : undefined,
     });
     for (const v of cr.verification?.checks ?? []) if (v.status !== "pass") o.onEvent?.("verify", `${v.name}: ${v.detail}`);
     const { clean, h } = parseHandoff(cr.text);

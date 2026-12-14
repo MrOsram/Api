@@ -145,7 +145,7 @@ export function AgentsView() {
             <VirtualList className="min-h-0 flex-1" items={filtered} render={(a) => (
               <button onClick={() => setSel(a.id)} className={cn("mx-2 flex h-[52px] w-[calc(100%-1rem)] items-center gap-2.5 rounded-xl px-2.5 text-start transition hover:bg-panel2", cur?.id === a.id && "bg-accent/10")}>
                 <span className="grid size-9 shrink-0 place-items-center rounded-xl text-lg" style={{ background: a.color + "30" }}>{a.avatar}</span>
-                <span className="min-w-0"><span className="block truncate text-sm font-medium">{a.name}</span><span className="block truncate text-xs text-muted">{a.role || a.category}</span></span>
+                <span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-1.5 text-sm font-medium"><span className="truncate">{a.name}</span>{a.templateId === "auto-generated" && <Badge tone="accent">{t("Auto")}</Badge>}</span><span className="block truncate text-xs text-muted">{a.role || a.category}</span></span>
               </button>
             )} />
           )}

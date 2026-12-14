@@ -1,7 +1,6 @@
 # Aroman
 
-A full-stack multi-agent AI workspace: a React frontend paired with an account,
-workspace-sync, encrypted provider-key, and jobs API.
+A full-stack, browser-first multi-agent AI workspace: a React frontend paired with account, workspace-sync, encrypted provider-key, and jobs APIs. Complex chat requests can automatically generate and save specialized agent teams for reuse.
 
 ```
 /                Aroman — dark, dense, chat-first console with instruments
@@ -95,7 +94,7 @@ clicking it flushes the queue immediately.
 ## Test
 
 ```bash
-npm --prefix apps/nexus run test        # 145 unit, implementation, mocked e2e, phone, UX and resilience tests
+npm --prefix apps/nexus run test        # 241 tests across unit, implementation, mocked e2e, phone, UX and resilience suites
 npm --prefix apps/nexus run i18n:check  # fails if any UI string lacks Persian copy
 ```
 

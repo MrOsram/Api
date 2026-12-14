@@ -58,6 +58,12 @@ describe("Aroman responsive layout", () => {
     expect(css).not.toMatch(/overflow-x:\\s*(auto|scroll)/);
   });
 
+  it("keeps the focused composer from drawing a second purple outline", () => {
+    const css = fs.readFileSync(path.resolve(__dirname, "../index.css"), "utf8");
+    expect(css).toContain(".composer-box textarea:focus-visible { outline: none; }");
+    expect(css).toContain(".composer-box:focus-within");
+  });
+
   it("has a touch top bar, a working drawer and a reachable composer", async () => {
     Object.defineProperty(window, "innerWidth", { value: 375, writable: true, configurable: true });
     const el = document.createElement("div");

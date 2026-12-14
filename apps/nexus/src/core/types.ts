@@ -107,6 +107,8 @@ export interface Agent {
   limits: { tokenBudget: number; maxIterations: number; maxToolCalls: number; timeoutSec: number; maxRetries: number; priority: number; concurrency: number };
   permissions: AgentPermissions;
   templateId?: string; createdAt: number;
+  /** Capability profile version for generated agents; permits safe one-time defaults migration. */
+  autoCapabilityVersion?: number;
 }
 
 /**

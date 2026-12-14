@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import worker from "./worker.mjs";
 
 class MemoryD1 {
-  constructor() { this.accounts = []; this.sessions = []; this.workspaces = new Map(); this.providers = new Map(); this.attempts = []; }
+  constructor() { this.accounts = []; this.sessions = []; this.workspaces = new Map(); this.providers = new Map(); this.jobs = new Map(); this.attempts = []; }
   prepare(sql) {
     const db = this;
     return {
@@ -21,6 +21,8 @@ class MemoryD1 {
         if (sql.includes("SELECT workspace_json,version,updated_at FROM workspaces")) return db.workspaces.get(a[0]) || null;
         if (sql.includes("SELECT version FROM workspaces")) return db.workspaces.has(a[0]) ? { version: db.workspaces.get(a[0]).version } : null;
         if (sql.includes("SELECT base_url,protocol,key_iv,key_ciphertext FROM providers")) return db.providers.get(`${a[0]}:${a[1]}`) || null;
+        if (sql.includes("SELECT * FROM jobs WHERE id=?")) return db.jobs.get(a[0]) || null;
+        if (sql.includes("SELECT attempts FROM jobs WHERE id=?")) return db.jobs.has(a[0]) ? { attempts: db.jobs.get(a[0]).attempts } : null;
         if (sql.includes("INSERT INTO workspaces")) {
           const old = db.workspaces.get(a[0]);
           if ((old?.version ?? 0) !== a[4]) return null;
@@ -31,6 +33,22 @@ class MemoryD1 {
       },
       async run() {
         const a = this.args;
+        if (sql.includes("UPDATE workspaces SET workspace_json=?")) {
+          const old = db.workspaces.get(a[1]);
+          if (!old || old.version !== a[2]) return { meta: { changes: 0 } };
+          db.workspaces.set(a[1], { ...old, workspace_json: a[0] });
+          return { meta: { changes: 1 } };
+        }
+        if (sql.includes("INSERT INTO jobs")) {
+          db.jobs.set(a[0], { id: a[0], owner_id: a[1], status: a[2], attempts: a[3], created_at: a[4], run_at: a[5], input_json: a[6], key_iv: a[7], key_ciphertext: a[8] });
+          return { meta: { changes: 1 } };
+        }
+        if (sql.includes("UPDATE jobs SET status='cancelled'")) {
+          const row = db.jobs.get(a[0]); if (row?.status === "queued") { row.status = "cancelled"; row.key_iv = null; row.key_ciphertext = null; }
+          return { meta: { changes: row?.status === "cancelled" ? 1 : 0 } };
+        }
+        if (sql.includes("DELETE FROM jobs WHERE id=?")) { const row = db.jobs.get(a[0]); if (row && ["completed", "failed", "cancelled"].includes(row.status)) db.jobs.delete(a[0]); return { meta: { changes: Number(!db.jobs.has(a[0])) } }; }
+        if (sql.includes("DELETE FROM auth_attempts")) { const before = db.attempts.length; db.attempts = db.attempts.filter((x) => x.ipHash !== a[0] || x.createdAt > a[1]); return { meta: { changes: before - db.attempts.length } }; }
         if (sql.includes("INSERT INTO auth_attempts")) { db.attempts.push({ ipHash: a[0], createdAt: a[1] }); return { meta: { changes: 1 } }; }
         if (sql.includes("INSERT INTO accounts")) {
           if (db.accounts.some((x) => x.email === a[1])) throw new Error("UNIQUE constraint failed");
@@ -59,6 +77,7 @@ const env = () => ({
   DB: new MemoryD1(),
   CORS_ORIGINS: "https://aroman.altiora-ir.workers.dev",
   PROVIDER_ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  JOBS_QUEUE: { send: async () => {} },
 });
 const req = (path, { method = "GET", token, body, origin = "https://aroman.altiora-ir.workers.dev" } = {}) => new Request(`https://api.example${path}`, {
   method,
@@ -82,6 +101,11 @@ const req = (path, { method = "GET", token, body, origin = "https://aroman.altio
     const denied = await worker.fetch(req("/health", { origin: "https://untrusted.invalid" }), bindings);
     assert.equal(denied.status, 403);
     assert.equal(denied.headers.get("access-control-allow-origin"), null);
+    const noOriginConfig = { ...bindings, CORS_ORIGINS: "" };
+    const deniedByDefault = await worker.fetch(req("/health", { origin: "https://untrusted.invalid" }), noOriginConfig);
+    assert.equal(deniedByDefault.status, 403, "cross-origin requests fail closed when no origins are configured");
+    const sameOriginWithoutConfig = await worker.fetch(req("/health", { origin: "https://api.example" }), noOriginConfig);
+    assert.equal(sameOriginWithoutConfig.status, 200, "the combined frontend and API remain same-origin");
   });
 
   it("serves built frontend assets from the same Worker without swallowing API misses", async () => {
@@ -115,11 +139,25 @@ const req = (path, { method = "GET", token, body, origin = "https://aroman.altio
     assert.equal((await session.json()).email, "first@example.com");
     const saved = await worker.fetch(req("/v1/workspace", { method: "PUT", token: first, body: { workspace: { projects: { one: { name: "private" } } }, version: 0 } }), bindings);
     assert.equal((await saved.json()).version, 1);
+    assert.equal(bindings.DB.workspaces.get((await worker.fetch(req("/v1/auth/session", { token: first }), bindings).then((r) => r.json())).id).workspace_json.includes("private"), false, "workspace blobs are encrypted before persistence");
+    assert.deepEqual((await (await worker.fetch(req("/v1/workspace", { token: first }), bindings)).json()).workspace, { projects: { one: { name: "private" } } });
     const stale = await worker.fetch(req("/v1/workspace", { method: "PUT", token: first, body: { workspace: { projects: {} }, version: 0 } }), bindings);
     assert.equal(stale.status, 409);
     const otherWorkspace = await worker.fetch(req("/v1/workspace", { token: second }), bindings);
     assert.equal((await otherWorkspace.json()).workspace, null);
+    const secondId = (await (await worker.fetch(req("/v1/auth/session", { token: second }), bindings)).json()).id;
+    bindings.DB.workspaces.set(secondId, { workspace_json: JSON.stringify({ legacyPrompt: "old plaintext workspace" }), version: 3, updated_at: "2026-01-01T00:00:00.000Z" });
+    const migratedWorkspace = await worker.fetch(req("/v1/workspace", { token: second }), bindings);
+    assert.deepEqual((await migratedWorkspace.json()).workspace, { legacyPrompt: "old plaintext workspace" });
+    assert.equal(bindings.DB.workspaces.get(secondId).workspace_json.includes("old plaintext workspace"), false, "legacy plaintext D1 workspaces migrate on read");
 
+    const localEndpoint = await worker.fetch(req("/v1/account/providers/local", { method: "PUT", token: first, body: { apiKey: "user-owned-secret", baseUrl: "https://127.0.0.1/internal", protocol: "openai-chat" } }), bindings);
+    assert.equal(localEndpoint.status, 400, "private IP literal endpoints are rejected by default");
+    const unapprovedHost = await worker.fetch(req("/v1/account/providers/custom", { method: "PUT", token: first, body: { apiKey: "user-owned-secret", baseUrl: "https://custom-provider.example/v1", protocol: "openai-chat" } }), bindings);
+    assert.equal(unapprovedHost.status, 400, "Cloudflare custom provider hosts must be explicitly approved by deployment operator");
+    bindings.PROVIDER_HOST_ALLOWLIST = "api.openai.com,custom-provider.example,coarena.ai";
+    const approvedHost = await worker.fetch(req("/v1/account/providers/custom", { method: "PUT", token: first, body: { apiKey: "user-owned-secret", baseUrl: "https://custom-provider.example/v1", protocol: "openai-chat" } }), bindings);
+    assert.equal(approvedHost.status, 200);
     const stored = await worker.fetch(req("/v1/account/providers/openai", { method: "PUT", token: first, body: { apiKey: "user-owned-secret", baseUrl: "https://api.openai.com/v1", protocol: "openai-chat" } }), bindings);
     assert.equal(stored.status, 200);
     assert.equal(JSON.stringify(bindings.DB.providers).includes("user-owned-secret"), false);
@@ -127,5 +165,20 @@ const req = (path, { method = "GET", token, body, origin = "https://aroman.altio
     assert.equal((await ownKey.json()).apiKey, "user-owned-secret");
     const foreignKey = await worker.fetch(req("/v1/account/providers/openai/key", { token: second }), bindings);
     assert.equal(foreignKey.status, 404);
+
+    const submitted = await worker.fetch(req("/v1/jobs", { method: "POST", token: first, body: { provider: "coarena", apiKey: "per-user-job-key", model: "test-model", messages: [{ role: "user", content: "private-job-prompt-canary" }] } }), bindings);
+    assert.equal(submitted.status, 202);
+    const jobId = (await submitted.json()).id;
+    const storedJob = bindings.DB.jobs.get(jobId);
+    assert.ok(storedJob.input_json.startsWith("aroman-encrypted:v1:"));
+    assert.equal(storedJob.input_json.includes("private-job-prompt-canary"), false);
+    assert.equal(storedJob.key_ciphertext.includes("per-user-job-key"), false);
+    const ownJob = await worker.fetch(req(`/v1/jobs/${jobId}`, { token: first }), bindings);
+    assert.equal((await ownJob.json()).status, "queued");
+    const cancelled = await worker.fetch(req(`/v1/jobs/${jobId}`, { method: "DELETE", token: first }), bindings);
+    assert.equal((await cancelled.json()).status, "cancelled");
+    const purged = await worker.fetch(req(`/v1/jobs/${jobId}`, { method: "DELETE", token: first }), bindings);
+    assert.equal((await purged.json()).deleted, true, "the owner can explicitly purge terminal job data");
+    assert.equal(bindings.DB.jobs.has(jobId), false);
   });
 });

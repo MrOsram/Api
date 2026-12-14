@@ -1,15 +1,10 @@
 # Aroman — full-stack multi-agent AI workspace
 
-A React + Vite frontend paired with a Node.js backend for user accounts, workspace
-sync, encrypted provider-key storage endpoints, and background jobs. For the
-recommended same-origin production deployment, use
-[`backend/docker-compose.production.yml`](backend/docker-compose.production.yml).
-The static frontend remains useful for demos and development; browser storage is
-used as a working cache, while account sync is provided by the backend.
+A browser-first React + Vite + Tailwind frontend paired with a Node.js backend for user accounts, workspace sync, encrypted provider-key storage, and background jobs. For the recommended same-origin production deployment, use [`backend/docker-compose.production.yml`](backend/docker-compose.production.yml).
 
-Provider inference requests currently go directly from the frontend to the
-configured provider and require that provider to allow browser CORS. The backend
-gateway currently serves app APIs and does not proxy inference requests.
+The app has no telemetry. Workspace data is held in browser storage by default; optional account sync stores workspace snapshots through the backend. API keys stay browser-local unless you explicitly use the encrypted account vault. Provider inference requests go directly from the frontend to the configured provider and require that provider to allow browser CORS; the backend gateway does not proxy inference requests.
+
+Complex chat requests can automatically generate and save specialized agent teams for reuse. Generated specialists can use every enabled, available tool plus relevant project/global skills, including selective execution of named skill steps; writes, external side effects and paid media still pass through the workspace's approval and capability gates. Team runs use a temporary graph so the saved project graph remains unchanged.
 
 ## Run
 ```
@@ -22,11 +17,11 @@ npx vitest run     # unit + mocked end-to-end tests
 ## What is implemented
 | Area | Notes |
 |---|---|
-| Providers | OpenAI, Anthropic, Gemini, DeepSeek, Mistral, xAI, Qwen, OpenRouter, **MiaRouter** (`https://miarouter.online/v1`), **Coarena** (OpenAI `…/api/v1` + Anthropic `…/api`, with mandatory data-policy acknowledgement), local (Ollama/LM Studio), OpenAI-/Anthropic-compatible and fully custom providers. Multiple keys per service = multiple connections. |
+| Providers | OpenAI, Anthropic, Gemini, DeepSeek, Mistral, xAI, Qwen, OpenRouter, **MiaRouter** (`https://miarouter.online/v1`, keys at `https://miarouter.online/keys`; GPT-6.3 Astra uses the OpenAI-compatible Chat Completions route), **Coarena** (OpenAI `…/api/v1` + Anthropic `…/api`, with mandatory data-policy acknowledgement), local (Ollama/LM Studio), OpenAI-/Anthropic-compatible and fully custom providers. Multiple keys per service = multiple connections. |
 | Protocol adapters | OpenAI Chat Completions, OpenAI Responses, Anthropic Messages; SSE streaming, usage + cached/reasoning tokens, timeouts, retries with backoff (only before a response exists), error classification, capability-aware failover. |
 | Models | Model Capability Registry (context, max output, prices, streaming/tools/structured/vision/audio/video/reasoning… with **Unknown** ≠ supported). Live `/models` fetch, editable per model, any custom model ID. **`gpt-6.3-astra`** is built in (1.05 M ctx, 128 k out, $8/$40, reasoning efforts low→max, Responses API); the picker lets you choose any model per chat / agent / research run. Dots are auto-converted for gateways that use dashes (Coarena). |
-| Chat | Streaming, Markdown/tables/code/diff/citations, attachments (text/images, paste, drag&drop), slash commands, @agent mentions, edit/regenerate/stop, 8 modes with real behaviour changes (system prompt, sampling, reasoning, tool access, research pipeline). |
-| Agent Studio | Unlimited agents per project, 18 templates, per-agent model/fallback/reasoning/tools/memory/limits/permissions. |
+| Chat | Streaming, Markdown/tables/code/diff/citations, attachments (text/images, paste, drag&drop), slash commands, @agent mentions, edit/regenerate/stop, 8 modes with real behaviour changes (system prompt, sampling, reasoning, tool access, research pipeline). Complex requests automatically get a model-designed specialist team; simple chat stays direct. |
+| Agent Studio | Unlimited agents per project, 18 templates, per-agent model/fallback/reasoning/tools/memory/limits/permissions. Automatically generated specialists are saved here for reuse and marked Auto. They can access enabled tools and matching skill execution; sensitive actions remain approval-gated. Matching specialists are reused across later team runs to avoid duplicate agents and preserve user edits. |
 | Graph | SVG canvas: drag, connect, pan/zoom, minimap, marquee/multi-select, groups (collapse), duplicate, sub-agents, undo/redo, search/filter, culling for hundreds of nodes. 10 relation types; validation (cycles), parallel scheduler, per-provider/agent concurrency, feedback loops with iteration caps, human approval gates, resume/retry/cancel. |
 | Token engine | Sliding window + recoverable summaries + relevance retrieval + dedupe, budgets (conversation/project/agent/provider/daily), smart routing, prompt caching (Anthropic `cache_control`, OpenAI prefix), result cache, usage dashboard with actual vs estimated. |
 | Tools & skills | Manifest-based registry, per-tool approval/limits/logs, custom HTTP tools, skills import (file / GitHub), versions, untrusted-input handling. Tool calls use a provider-agnostic `<tool_call>` text protocol. |

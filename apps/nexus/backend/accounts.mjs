@@ -1,8 +1,9 @@
 import { createHash, createCipheriv, createDecipheriv, randomBytes, scryptSync, timingSafeEqual, randomUUID } from 'node:crypto';
-import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
+const ALLOW_LOCAL_PROVIDER_URLS = process.env.ALLOW_LOCAL_PROVIDER_URLS === 'true' && process.env.NODE_ENV !== 'production';
 const keyHash = (token) => createHash('sha256').update(token).digest('hex');
 const validId = (value) => typeof value === 'string' && /^[a-zA-Z0-9._-]{1,80}$/.test(value);
 
@@ -21,22 +22,59 @@ export class AccountStore {
     await chmod(this.dir, 0o700);
     try { this.accounts = JSON.parse(await readFile(this.file, 'utf8')); await chmod(this.file, 0o600); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
-    try { this.key = await readFile(this.keyFile); }
-    catch (error) {
-      if (error.code !== 'ENOENT') throw error;
+
+    const externalKeyPath = process.env.AROMAN_ENCRYPTION_KEY_FILE ? path.resolve(process.env.AROMAN_ENCRYPTION_KEY_FILE) : null;
+    if (externalKeyPath) {
+      const relativeKeyPath = path.relative(this.dir, externalKeyPath);
+      if (relativeKeyPath === '' || (relativeKeyPath !== '..' && !relativeKeyPath.startsWith(`..${path.sep}`) && !path.isAbsolute(relativeKeyPath))) {
+        throw new Error('AROMAN_ENCRYPTION_KEY_FILE must be outside DATA_DIR so the encryption key is not stored beside user data.');
+      }
+    }
+    let localKey = null;
+    try { localKey = await readFile(this.keyFile); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (localKey && localKey.length !== 32) throw new Error('Invalid local encryption key.');
+
+    if (externalKeyPath) {
+      let externalHex;
+      try { externalHex = (await readFile(externalKeyPath, 'utf8')).trim(); }
+      catch { throw new Error('AROMAN_ENCRYPTION_KEY_FILE must point to a mounted 32-byte hexadecimal secret file.'); }
+      if (!/^[a-f0-9]{64}$/i.test(externalHex)) throw new Error('AROMAN_ENCRYPTION_KEY_FILE must contain exactly 64 hexadecimal characters.');
+      this.key = Buffer.from(externalHex, 'hex');
+      this.previousKey = localKey;
+    } else if (localKey) {
+      this.key = localKey;
+    } else {
       this.key = randomBytes(32);
       await writeFile(this.keyFile, this.key, { flag: 'wx', mode: 0o600 });
     }
-    await chmod(this.keyFile, 0o600);
-    if (this.key.length !== 32 || !Array.isArray(this.accounts)) throw new Error('Invalid account store or encryption key.');
+    if (localKey) await chmod(this.keyFile, 0o600);
+    if (!Array.isArray(this.accounts)) throw new Error('Invalid account store.');
+
     const now = Date.now();
-    for (const account of this.accounts) account.sessions = (account.sessions || []).filter((s) => s.expiresAt > now);
+    for (const account of this.accounts) {
+      account.sessions = (account.sessions || []).filter((s) => s.expiresAt > now);
+      for (const provider of Object.values(account.providers || {})) {
+        if (!provider.secret) continue;
+        if (this.previousKey) provider.secret = this.reencryptIfOld(provider.secret);
+        else this.decryptWithKey(provider.secret, this.key);
+      }
+      if (account.workspaceEncrypted) {
+        if (this.previousKey) account.workspaceEncrypted = this.reencryptIfOld(account.workspaceEncrypted);
+        else this.decryptWithKey(account.workspaceEncrypted, this.key);
+      }
+      // Encrypt existing plaintext workspace snapshots at startup without changing their version.
+      if (account.workspace && !account.workspaceEncrypted) {
+        account.workspaceEncrypted = this.encrypt(JSON.stringify(account.workspace));
+        delete account.workspace;
+      }
+    }
     await this.persist();
     return this;
   }
 
   persist() {
-    this.writing = this.writing.then(async () => {
+    this.writing = this.writing.catch(() => {}).then(async () => {
       const temp = `${this.file}.${process.pid}.tmp`;
       await writeFile(temp, JSON.stringify(this.accounts), { mode: 0o600 });
       await rename(temp, this.file);
@@ -44,17 +82,42 @@ export class AccountStore {
     return this.writing;
   }
 
-  encrypt(value) {
+  encrypt(value, key = this.key) {
     const iv = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm', this.key, iv);
+    const cipher = createCipheriv('aes-256-gcm', key, iv);
     const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
     return { iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: encrypted.toString('base64') };
   }
 
-  decrypt(record) {
-    const decipher = createDecipheriv('aes-256-gcm', this.key, Buffer.from(record.iv, 'base64'));
+  decryptWithKey(record, key) {
+    const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(record.iv, 'base64'));
     decipher.setAuthTag(Buffer.from(record.tag, 'base64'));
     return Buffer.concat([decipher.update(Buffer.from(record.data, 'base64')), decipher.final()]).toString('utf8');
+  }
+
+  decrypt(record) {
+    try { return this.decryptWithKey(record, this.key); }
+    catch (error) {
+      if (!this.previousKey) throw error;
+      return this.decryptWithKey(record, this.previousKey);
+    }
+  }
+
+  reencrypt(record) {
+    return this.encrypt(this.decrypt(record));
+  }
+
+  reencryptIfOld(record) {
+    try { this.decryptWithKey(record, this.key); return record; }
+    catch { return this.encrypt(this.decryptWithKey(record, this.previousKey)); }
+  }
+
+  get hasPreviousKey() { return !!this.previousKey; }
+
+  async finishKeyRotation() {
+    if (!this.previousKey) return;
+    await unlink(this.keyFile).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+    this.previousKey = null;
   }
 
   async register(email, password) {
@@ -115,8 +178,8 @@ export class AccountStore {
     if (baseUrl) {
       let url;
       try { url = new URL(baseUrl); } catch { throw Object.assign(new Error('Provider endpoint must be an absolute HTTPS URL.'), { status: 400 }); }
-      if (url.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(url.hostname)) throw Object.assign(new Error('Provider endpoint must use HTTPS.'), { status: 400 });
-      if (url.username || url.password) throw Object.assign(new Error('Do not put credentials in the provider URL.'), { status: 400 });
+      const localHttpAllowed = ALLOW_LOCAL_PROVIDER_URLS && ['localhost', '127.0.0.1'].includes(url.hostname) && url.protocol === 'http:';
+      if ((url.protocol !== 'https:' && !localHttpAllowed) || url.username || url.password) throw Object.assign(new Error('Provider endpoint must use HTTPS, without embedded credentials. HTTP localhost is disabled unless explicitly allowed for development.'), { status: 400 });
     }
     const protocol = data.protocol || 'openai-chat';
     if (!['openai-chat', 'openai-responses', 'anthropic-messages'].includes(protocol)) throw Object.assign(new Error('Unsupported provider protocol.'), { status: 400 });
@@ -140,14 +203,18 @@ export class AccountStore {
   }
 
   async getWorkspace(account) {
-    return { workspace: account.workspace, version: account.workspaceVersion, updatedAt: account.workspaceUpdatedAt || null };
+    const workspace = account.workspaceEncrypted
+      ? JSON.parse(this.decrypt(account.workspaceEncrypted))
+      : account.workspace ?? null;
+    return { workspace, version: account.workspaceVersion, updatedAt: account.workspaceUpdatedAt || null };
   }
 
   async putWorkspace(account, workspace, expectedVersion) {
     if (!workspace || typeof workspace !== 'object' || Array.isArray(workspace)) throw Object.assign(new Error('Workspace must be a JSON object.'), { status: 400 });
     if (Buffer.byteLength(JSON.stringify(workspace)) > 5 * 1024 * 1024) throw Object.assign(new Error('Workspace exceeds the 5 MB limit.'), { status: 413 });
     if (expectedVersion !== undefined && expectedVersion !== account.workspaceVersion) throw Object.assign(new Error('Workspace changed on another device; fetch the latest copy before saving.'), { status: 409 });
-    account.workspace = workspace;
+    account.workspaceEncrypted = this.encrypt(JSON.stringify(workspace));
+    delete account.workspace;
     account.workspaceVersion++;
     account.workspaceUpdatedAt = new Date().toISOString();
     await this.persist();

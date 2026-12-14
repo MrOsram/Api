@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { ModelCaps, ModelInfo, ProviderConn } from "../core/types";
-import { patchSettings, saveSecret, toast, useStore } from "../state/store";
+import { flushNow, getState, patchSettings, saveSecret, toast, useStore } from "../state/store";
 import { addCustomModel, addProvider, removeProvider, testModel, testProvider, updateModel, updateProvider } from "../state/actions";
 import { PRESETS, presetById } from "../core/providers/catalog";
 import { describeError, validateEndpoint } from "../core/providers/adapters";
@@ -57,7 +57,7 @@ function ModelEditor({ m, onClose }: { m: ModelInfo; onClose: () => void }) {
 
 function ProviderCard({ p }: { p: ProviderConn }) {
   const t = useT();
-  const models = useStore((s) => s.models), secret = useStore((s) => s.secrets["provider:" + p.id]), usage = useStore((s) => s.usage), persist = useStore((s) => s.settings.persistSecrets);
+  const models = useStore((s) => s.models), secret = useStore((s) => s.secrets["provider:" + p.id]), usage = useStore((s) => s.usage), persist = useStore((s) => s.settings.persistSecrets && s.vault.exists && !s.vault.locked);
   const [open, setOpen] = useState(false), [key, setKey] = useState(""), [busy, setBusy] = useState(""), [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [edit, setEdit] = useState<ModelInfo | null>(null), [policy, setPolicy] = useState(false), [q, setQ] = useState(""), [newId, setNewId] = useState(""), [tm, setTm] = useState("");
   const [hdr, setHdr] = useState(JSON.stringify(p.headers, null, 1));
@@ -102,7 +102,7 @@ function ProviderCard({ p }: { p: ProviderConn }) {
         <Btn s="sm" icon="refresh" disabled={!!busy} onClick={() => run("fetch", () => testProvider(p.id))}>{t("Fetch models")}</Btn>
         <Select aria-label={t("Model to test")} value={tm || p.defaultModel || chatModels[0]?.key || ""} onChange={(e) => setTm(e.target.value)} className="h-7 w-44 text-xs">{chatModels.map((m) => <option key={m.key} value={m.key}>{m.id}</option>)}</Select>
         <Btn s="sm" icon="play" disabled={!!busy || needPolicy || !chatModels.length} onClick={() => run("model", async () => { const r = await testModel(tm || p.defaultModel || chatModels[0].key); return `Model replied “${r.text}” in ${r.ms} ms · ${r.tokens} tokens${r.reported ? ` · served by ${r.reported}` : ""}`; })}>{busy === "model" ? <Spinner /> : null}Test model (sends 1 tiny request)</Btn>
-        <Btn s="sm" v="danger" icon="trash" className="ms-auto" onClick={() => confirm(`Remove ${p.name} and its models?`) && removeProvider(p.id)}>{t("Delete")}</Btn>
+        <Btn s="sm" v="danger" icon="trash" className="ms-auto" onClick={() => { if (confirm(`Remove ${p.name} and its models?`)) void removeProvider(p.id).then(() => toast("Provider removed", "ok")).catch((e) => toast((e as Error).message, "error")); }}>{t("Delete")}</Btn>
       </div>
       {msg && <div role="status" className={cn("rounded-lg border px-3 py-2 text-xs break-words", msg.ok ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300" : "border-red-500/30 bg-red-500/10 text-red-300")}>{msg.t}</div>}
       {open && (
@@ -169,7 +169,7 @@ export function ProvidersView() {
         {list.map((p) => <ProviderCard key={p.id} p={p} />)}
         <div className="flex justify-center"><Btn v="ghost" onClick={() => patchSettings({ view: "chat" })}>{t("← Back to chat")}</Btn></div>
       </div>
-      <Modal open={adding} onClose={() => setAdding(false)} wide title={t("Add provider")} footer={<><Btn v="ghost" onClick={() => setAdding(false)}>{t("Cancel")}</Btn><Btn v="primary" disabled={!!bad || (!url && preset.id.includes("custom"))} onClick={() => { const id = addProvider(pre, { name: name || preset.name, baseUrl: url || preset.baseUrl }, key.trim() || undefined); setAdding(false); setName(""); setKey(""); toast("Provider added" + (preset.policyNotice ? " — review its data policy before use" : ""), "ok"); void id; }}>{t("Add")}</Btn></>}>
+      <Modal open={adding} onClose={() => setAdding(false)} wide title={t("Add provider")} footer={<><Btn v="ghost" onClick={() => setAdding(false)}>{t("Cancel")}</Btn><Btn v="primary" disabled={!!bad || (!url && preset.id.includes("custom"))} onClick={async () => { const id = addProvider(pre, { name: name || preset.name, baseUrl: url || preset.baseUrl }); try { if (key.trim()) await saveSecret("provider:" + id, key.trim()); await flushNow(); if (getState().storageError) throw new Error(getState().storageError); setAdding(false); setName(""); setKey(""); toast("Provider added" + (preset.policyNotice ? " — review its data policy before use" : ""), "ok"); } catch (e) { toast((e as Error).message, "error"); } }}>{t("Add")}</Btn></>}>
         <div className="space-y-4">
           <div className="grid gap-2 sm:grid-cols-3">
             {PRESETS.map((p) => <button key={p.id} onClick={() => { setPre(p.id); setUrl(p.baseUrl); }} className={cn("rounded-xl border p-2.5 text-start text-xs transition hover:bg-panel2", pre === p.id ? "border-accent bg-accent/10" : "border-line")}><div className="text-[13px] font-medium">{p.name}</div><div className="truncate text-muted" dir="ltr">{p.baseUrl || "you choose"}</div></button>)}
