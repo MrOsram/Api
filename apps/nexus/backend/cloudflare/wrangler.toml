@@ -17,16 +17,36 @@ CORS_ORIGINS = "https://aroman.altiora-ir.workers.dev"
 ALLOW_LOCAL_PROVIDER_URLS = "false"
 # Exact HTTPS provider hosts. Add custom hosts only after reviewing their DNS and operator trust.
 PROVIDER_HOST_ALLOWLIST = "miarouter.online,coarena.ai,api.openai.com,api.anthropic.com"
+# Service token for admin operations (set in Cloudflare dashboard secrets)
+AROMAN_BACKEND_TOKEN = ""
 
+# D1 database for runs, tasks, and config
 [[d1_databases]]
 binding = "DB"
 database_name = "aroman-backend-db"
 database_id = "REPLACE_WITH_D1_DATABASE_ID"
 migrations_dir = "migrations"
 
+# Existing jobs queue
 [[queues.producers]]
 binding = "JOBS_QUEUE"
 queue = "aroman-jobs"
+
+# Agent execution queues
+[[queues.producers]]
+binding = "AGENT_RUN_QUEUE"
+queue = "agent-run-queue"
+
+[[queues.producers]]
+binding = "AGENT_TASK_QUEUE"
+queue = "agent-task-queue"
+
+# Queue consumers (for processing runs and tasks)
+[[queues.consumers]]
+queue = "agent-run-queue"
+max_batch_size = 10
+max_concurrency = 1
+retry_delays = [1, 5, 10, 30, 60]
 
 [[queues.consumers]]
 queue = "aroman-jobs"

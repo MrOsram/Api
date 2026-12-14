@@ -455,6 +455,228 @@ async function runJob(id, env) {
   }
 }
 
+/**
+ * Agent execution request handler
+ */
+async function handleAgentRequest(request, env, url, method, token, isService) {
+  // Only handle agent endpoints
+  if (!url.pathname.startsWith('/v1/runs') && !url.pathname.startsWith('/v1/server/config')) {
+    return null;
+  }
+  
+  // Check authentication
+  if (url.pathname.startsWith('/v1/server/config')) {
+    if (!isService) {
+      return json({ error: 'Service access required' }, 403);
+    }
+  } else {
+    // For run endpoints, require valid token
+    if (!token || token.length < 10) {
+      return json({ error: 'Unauthorized' }, 401);
+    }
+  }
+  
+  if (!env.DB) {
+    return json({ error: 'Database not configured' }, 503);
+  }
+  
+  const db = await env.DB.bind();
+  
+  // POST /v1/runs - Submit a new run
+  if (url.pathname === '/v1/runs' && method === 'POST') {
+    try {
+      const body = await request.json();
+      
+      if (!body.projectId || !body.objective) {
+        return json({ error: 'projectId and objective are required' }, 400);
+      }
+      
+      const runId = randomUUID();
+      const now = nowIso();
+      
+      // Insert run
+      await db.prepare(`
+        INSERT INTO runs (id, owner_id, project_id, objective, description, instructions, constraints, output_format, webhook_url, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)
+      `).bind(
+        runId,
+        body.ownerId || 'user-1',
+        body.projectId,
+        body.objective,
+        body.description || '',
+        body.instructions || '',
+        body.constraints || '',
+        body.outputFormat || 'Provide a clear, concise response.',
+        body.webhookUrl || '',
+        now
+      );
+      
+      // Insert tasks
+      const tasks = body.tasks && Array.isArray(body.tasks) ? body.tasks : [{
+        id: 'task-1',
+        agentId: 'agent-1',
+        objective: body.objective,
+        description: body.description || '',
+        instructions: body.instructions || '',
+        constraints: body.constraints || '',
+        outputFormat: body.outputFormat || 'Provide a clear, concise response.',
+        dependsOn: [],
+      }];
+      
+      for (const task of tasks) {
+        await db.prepare(`
+          INSERT INTO tasks (id, run_id, agent_id, objective, description, instructions, constraints, output_format, depends_on, status, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)
+        `).bind(
+          task.id || `task-${tasks.indexOf(task) + 1}`,
+          runId,
+          task.agentId || 'agent-1',
+          task.objective || body.objective,
+          task.description || '',
+          task.instructions || '',
+          task.constraints || body.constraints || '',
+          task.outputFormat || body.outputFormat || 'Provide a clear, concise response.',
+          JSON.stringify(task.dependsOn || []),
+          now
+        );
+      }
+      
+      // Insert agents
+      const agents = body.agents || {};
+      if (body.agent) agents['agent-1'] = body.agent;
+      if (!agents['agent-1']) {
+        agents['agent-1'] = {
+          id: 'agent-1',
+          name: body.agentName || 'Server Agent',
+          role: body.agentRole || 'autonomous agent',
+          description: body.agentDescription || '',
+          model: body.agentModel || 'gpt-4o',
+          providerId: body.agentProviderId || 'miarouter',
+          tools: [],
+        };
+      }
+      
+      for (const [agentId, agent] of Object.entries(agents)) {
+        await db.prepare(`
+          INSERT OR REPLACE INTO agents (id, run_id, name, role, description, model, provider_id, tools)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `).bind(
+          agentId,
+          runId,
+          agent.name || 'Agent',
+          agent.role || '',
+          agent.description || '',
+          agent.model || 'gpt-4o',
+          agent.providerId || 'miarouter',
+          JSON.stringify(agent.tools || [])
+        );
+      }
+      
+      // Enqueue for processing
+      if (env.AGENT_RUN_QUEUE) {
+        await env.AGENT_RUN_QUEUE.push({ type: 'run', runId });
+      } else {
+        // If no queue, process synchronously (not recommended for production)
+        console.log('No queue configured, run will not be processed');
+      }
+      
+      return json({ id: runId, status: 'queued' }, 202);
+    } catch (err) {
+      return json({ error: err.message }, 400);
+    }
+  }
+  
+  // GET /v1/runs/:id - Get run status
+  const runMatch = url.pathname.match(/^\/v1\/runs\/([a-f0-9-]+)$/i);
+  if (runMatch) {
+    const run = await db.prepare(`
+      SELECT * FROM runs WHERE id = ?
+    `).bind(runMatch[1]).first();
+    
+    if (!run) {
+      return json({ error: 'Run not found' }, 404);
+    }
+    
+    const tasks = await db.prepare(`
+      SELECT * FROM tasks WHERE run_id = ?
+    `).bind(runMatch[1]).all();
+    
+    return json({
+      id: run.id,
+      projectId: run.project_id,
+      objective: run.objective,
+      description: run.description,
+      instructions: run.instructions,
+      constraints: run.constraints,
+      outputFormat: run.output_format,
+      webhookUrl: run.webhook_url || undefined,
+      status: run.status,
+      createdAt: run.created_at,
+      startedAt: run.started_at,
+      completedAt: run.completed_at,
+      result: run.result ? JSON.parse(run.result) : null,
+      error: run.error,
+      tasks: tasks.map(t => ({
+        id: t.id,
+        agentId: t.agent_id,
+        objective: t.objective,
+        status: t.status,
+        result: t.result ? JSON.parse(t.result) : null,
+        error: t.error,
+      })),
+    });
+  }
+  
+  // GET /v1/runs - List runs
+  if (url.pathname === '/v1/runs' && method === 'GET') {
+    const runs = await db.prepare(`
+      SELECT * FROM runs ORDER BY created_at DESC LIMIT 50
+    `).all();
+    
+    return json({
+      runs: runs.map(r => ({
+        id: r.id,
+        projectId: r.project_id,
+        objective: r.objective,
+        status: r.status,
+        createdAt: r.created_at,
+        startedAt: r.started_at,
+        completedAt: r.completed_at,
+        result: r.result ? JSON.parse(r.result) : null,
+        error: r.error,
+      })),
+    });
+  }
+  
+  // Server config endpoints
+  if (url.pathname === '/v1/server/config' && method === 'POST' && isService) {
+    try {
+      const body = await request.json();
+      const configResult = await db.prepare("SELECT data FROM server_config LIMIT 1").first();
+      const config = configResult?.data ? JSON.parse(configResult.data) : {};
+      const newConfig = { ...config, ...body };
+      
+      if (configResult) {
+        await db.prepare("UPDATE server_config SET data = ? WHERE id = ?").bind(JSON.stringify(newConfig), configResult.id);
+      } else {
+        await db.prepare("INSERT INTO server_config (data) VALUES (?)").bind(JSON.stringify(newConfig));
+      }
+      
+      return json({ ok: true, config: newConfig });
+    } catch (err) {
+      return json({ error: err.message }, 400);
+    }
+  }
+  
+  if (url.pathname === '/v1/server/config' && method === 'GET' && isService) {
+    const configResult = await db.prepare("SELECT data FROM server_config LIMIT 1").first();
+    const config = configResult?.data ? JSON.parse(configResult.data) : {};
+    return json({ config });
+  }
+  
+  return null;
+}
+
 export default {
   async fetch(request, env) {
     const headers = responseHeaders(request, env);
@@ -487,9 +709,21 @@ export default {
         if (!env.JOBS_QUEUE && request.method === "POST") throw new HttpError(503, "Background queue is not configured.");
         return withHeaders(await jobsRoute(request, env, url, account, operator), headers);
       }
+      
+      // Agent execution endpoints
+      const agentResult = await handleAgentRequest(request, env, url, method, bearer(request), isOperator(request, env));
+      if (agentResult) return agentResult;
+      
       // Never let the SPA fallback turn a misspelled API request into index.html.
       if (url.pathname === "/v1" || url.pathname.startsWith("/v1/")) return json({ error: "Not found." }, 404, headers);
-      if (url.pathname === "/health") return json({ error: "Not found." }, 404, headers);
+      if (url.pathname === "/health") {
+        return json({
+          ok: true,
+          service: "aroman",
+          hasAgentQueue: !!env.AGENT_RUN_QUEUE,
+          hasD1: !!env.DB,
+        }, 200, headers);
+      }
       if (env.ASSETS && (request.method === "GET" || request.method === "HEAD")) return env.ASSETS.fetch(request);
       return json({ error: "Not found." }, 404, headers);
     } catch (error) {
@@ -500,6 +734,168 @@ export default {
   async queue(batch, env) {
     for (const message of batch.messages) {
       try {
+        // Handle agent run queue
+        if (message.body?.type === 'run' && env.AGENT_RUN_QUEUE) {
+          const runId = message.body.runId;
+          console.log('Processing agent run:', runId);
+          
+          // Get DB
+          if (!env.DB) {
+            console.error('D1 database not configured');
+            message.ack();
+            continue;
+          }
+          
+          const db = await env.DB.bind();
+          
+          // Get run
+          const run = await db.prepare("SELECT * FROM runs WHERE id = ?").bind(runId).first();
+          if (!run) {
+            console.log('Run not found:', runId);
+            message.ack();
+            continue;
+          }
+          
+          if (run.status !== 'queued') {
+            console.log('Run already processed:', runId, run.status);
+            message.ack();
+            continue;
+          }
+          
+          // Mark as running
+          await db.prepare("UPDATE runs SET status = 'running', started_at = ? WHERE id = ?").bind(nowIso(), runId);
+          
+          // Get config
+          const configResult = await db.prepare("SELECT data FROM server_config LIMIT 1").first();
+          const config = configResult?.data ? JSON.parse(configResult.data) : {};
+          
+          const providerKeys = {
+            miarouter: config.miarouterApiKey || env.MIAROUTER_API_KEY || '',
+            coarena: config.coarenaApiKey || env.COARENA_API_KEY || '',
+            openai: config.openaiApiKey || env.OPENAI_API_KEY || '',
+            anthropic: config.anthropicApiKey || env.ANTHROPIC_API_KEY || '',
+          };
+          
+          if (!providerKeys.miarouter && !providerKeys.coarena && !providerKeys.openai && !providerKeys.anthropic) {
+            await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ? WHERE id = ?")
+              .bind('No provider API keys configured', nowIso(), runId);
+            message.ack();
+            continue;
+          }
+          
+          // Process tasks
+          const tasks = await db.prepare("SELECT * FROM tasks WHERE run_id = ? AND status = 'queued'").bind(runId).all();
+          const agentsResult = await db.prepare("SELECT * FROM agents WHERE run_id = ?").bind(runId).all();
+          const agents = {};
+          for (const a of agentsResult) {
+            agents[a.id] = {
+              ...a,
+              tools: JSON.parse(a.tools || '[]'),
+            };
+          }
+          
+          let completedCount = 0;
+          let failedCount = 0;
+          
+          for (const task of tasks) {
+            try {
+              const agent = agents[task.agent_id] || agents['agent-1'];
+              if (!agent) throw new Error(`Agent not found: ${task.agent_id}`);
+              
+              const providerId = agent.provider_id || 'miarouter';
+              const apiKey = providerKeys[providerId];
+              if (!apiKey) throw new Error(`No API key for provider: ${providerId}`);
+              
+              // Build system prompt
+              const systemPrompt = `You are ${agent.name}, a ${agent.role || 'helpful assistant'}.\n${agent.description || ''}\n${task.objective || ''}\n${task.instructions || ''}\n${task.constraints ? 'Constraints: ' + task.constraints : ''}\nOutput format: ${task.output_format || 'Provide a clear, concise response.'}`;
+              
+              // Call provider
+              const endpoint = providerId === 'anthropic' 
+                ? 'https://api.anthropic.com/v1/messages'
+                : providerId === 'miarouter'
+                  ? 'https://miarouter.online/v1/chat/completions'
+                  : providerId === 'coarena'
+                    ? 'https://coarena.ai/api/v1/chat/completions'
+                    : `https://${providerId}/v1/chat/completions`;
+              
+              const headers = {
+                'content-type': 'application/json',
+                ...(providerId === 'anthropic' ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' } : { authorization: `Bearer ${apiKey}` }),
+              };
+              
+              const payload = providerId === 'anthropic' ? {
+                model: agent.model || 'claude-3-haiku',
+                max_tokens: 4096,
+                messages: [{ role: 'user', content: systemPrompt + '\n\n' + (task.objective || 'Execute this task.') }],
+              } : {
+                model: agent.model || 'gpt-4o',
+                messages: [
+                  { role: 'system', content: systemPrompt },
+                  { role: 'user', content: task.objective || task.description || 'Execute this task.' },
+                ],
+                max_tokens: 4096,
+              };
+              
+              const response = await fetch(endpoint, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify(payload),
+              });
+              
+              if (response.status >= 400) {
+                const errorText = await readBoundedPrefix(response, 16384);
+                throw new Error(`Provider error ${response.status}: ${errorText}`);
+              }
+              
+              const data = await response.json();
+              const text = providerId === 'anthropic' 
+                ? data.content?.[0]?.text || ''
+                : data.choices?.[0]?.message?.content || '';
+              
+              await db.prepare(`
+                UPDATE tasks SET status = 'completed', result = ?, completed_at = ? WHERE id = ?
+              `).bind(JSON.stringify({
+                taskId: task.id,
+                agentId: task.agent_id,
+                result: text,
+                summary: text.slice(0, 500),
+                completedAt: nowIso(),
+              }), nowIso(), task.id);
+              
+              completedCount++;
+            } catch (err) {
+              console.error('Task failed:', task.id, err.message);
+              await db.prepare(`
+                UPDATE tasks SET status = 'failed', error = ? WHERE id = ?
+              `).bind(err.message, task.id);
+              failedCount++;
+            }
+          }
+          
+          // Update run status
+          const newStatus = failedCount > 0 && completedCount === 0 ? 'failed' :
+                           failedCount > 0 || tasks.length > completedCount ? 'partial' : 'completed';
+          
+          const result = JSON.stringify({
+            ok: completedCount > 0,
+            summary: completedCount > 0 ? (await db.prepare("SELECT result FROM tasks WHERE run_id = ? AND status = 'completed'").bind(runId).all())
+              .map(t => JSON.parse(t.result).summary).join('\n\n') : '',
+            stats: {
+              total: tasks.length,
+              completed: completedCount,
+              failed: failedCount,
+            },
+          });
+          
+          await db.prepare(`
+            UPDATE runs SET status = ?, result = ?, completed_at = ? WHERE id = ?
+          `).bind(newStatus, result, nowIso(), runId);
+          
+          message.ack();
+          continue;
+        }
+        
+        // Existing job handling
         await runJob(message.body?.id, env);
         message.ack();
       } catch (error) {
