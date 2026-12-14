@@ -110,7 +110,7 @@ Node: HTTP server → AccountStore و jobs.json رمز‌شده روی دیسک�
 
 در run شمارهٔ `49299587941` روی `f4fe623`، workflow `Deploy Aroman to Cloudflare Worker` قبل از اجرای تست‌ها و deploy در مرحلهٔ `Typecheck frontend` شکست خورد. اجرای محلی همان فرمان CI (`npx tsc -p tsconfig.json --noEmit`) چهار خطای TS2741 در `apps/nexus/src/core/__tests__/tools.test.ts` نشان داد: چهار fixture که با `blankAgent()` ساخته شده بودند، `createdAt` لازم از نوع `Agent` را نداشتند. علت ریشه‌ای این بود که `blankAgent()` نوع template بدون فیلدهای شناسه/زمان ایجاد برمی‌گرداند، اما fixture آن را مستقیماً به Agent کامل گسترش می‌داد.
 
-**اصلاح کوچک:** در چهار fixture تست، `createdAt: 0` اضافه شد؛ منطق محصول یا دادهٔ کاربر عوض نشد. پس از اصلاح، همان `tsc --noEmit` محلی موفق شد. CI روی commit اصلاح‌شده هنوز اجرا نشده بود هنگام ثبت این گزارش؛ نتیجهٔ نهایی پس از merge باید در GitHub Actions تأیید شود. در نتیجه، خطای قبل از اصلاح واقعاً با شواهد بازتولید شده است؛ ادعای deploy موفق برای نسخهٔ تازه مطرح نمی‌شود.
+**اصلاح کوچک:** در چهار fixture تست، `createdAt: 0` اضافه شد؛ منطق محصول یا دادهٔ کاربر عوض نشد. پس از اصلاح، همان `tsc --noEmit` محلی موفق شد. در لحظهٔ نوشتن اولیهٔ این addendum نتیجهٔ CI هنوز در دسترس نبود؛ نتیجهٔ نهایی پس از merge در بخش «نتیجهٔ نهایی پس از merge» ثبت شده است. خطای قبل از اصلاح واقعاً با شواهد بازتولید شد.
 
 ### بررسی Chat، responsive و گزارش «Jam Play»
 
@@ -133,8 +133,12 @@ Node: HTTP server → AccountStore و jobs.json رمز‌شده روی دیسک�
 | `git diff --check` | موفق. |
 | جست‌وجوی `jam ?play|jamplay` در سورس | بدون match. |
 
-Build و تست‌ها محلی‌اند و provider واقعی، حساب/دیتابیس Cloudflare، secrets، D1/Queue زنده، deployment، axe/screen reader یا Chromium در این اجرای تازه بررسی نشدند. workflow اصلی چون فقط روی push به `main` یا دستی اجرا می‌شود، برای شاخهٔ feature با اجرای محلی جایگزین نمی‌شود.
+Build و تست‌های محلی provider واقعی، axe/screen reader یا مرور با Chromium را پوشش نمی‌دهند. نتیجهٔ D1/deploy زنده پس از merge در بخش زیر آمده است.
 
-### وضعیت و اقدام ادغامی
+### وضعیت و نتیجهٔ نهایی پس از merge
 
-تغییر تازه محدود به چهار fixture تست و همین گزارش ممیزی است. پس از اصلاح، typecheck و تمام suiteهای محلی بالا موفق بودند. تغییرات باید از طریق PR شاخهٔ جاری merge شوند؛ سپس deployment workflow و نتیجهٔ typecheck در GitHub Actions بازبینی شود. هیچ تغییر production یا پاک‌سازی داده/استقرار انجام نشده است.
+PR [#75](https://github.com/MrOsram/Api/pull/75) با merge commit `21e8532ee2f72123315674789316561861915458` در ۱۴ دسامبر ۲۰۲۶ ادغام شد. GitHub Actions run [49301220829](https://github.com/MrOsram/Api/actions/runs/49301220829) با conclusion=`success` تمام مراحل را با موفقیت گذراند: typecheck، translation check، تست‌های frontend/backend، build، آماده‌سازی deployment، **اعمال D1 migrations روی remote** و **deploy Worker و frontend assets**. بنابراین این merge واقعاً deployment را trigger کرد؛ برخلاف برداشت اولیهٔ پیش از نتیجهٔ workflow. هیچ migration جدیدی در تغییر ممیزی اضافه نشده بود، اما اجرای مرحلهٔ remote migration و deploy توسط workflow تأیید شده است.
+
+این نتیجه فقط موفقیت workflow و پذیرش دستور deploy را اثبات می‌کند؛ Chromium smoke test روی URL زنده، مشاهدهٔ نسخهٔ نهایی از browser، تست provider واقعی و اثبات حذف هر artifact قدیمی را انجام‌شده فرض نمی‌کنیم. GitHub Actions یک warning غیرمسدودکننده دربارهٔ انتقال actionهای `checkout@v4` و `setup-node@v4` از Node.js 20 به Node.js 24 نیز ثبت کرد.
+
+PR #75 تغییر کد را merge کرد؛ تغییر گزارش حاضر فقط برای ثبت دقیق نتیجهٔ پس از deploy است.
