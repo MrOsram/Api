@@ -49,7 +49,7 @@ export function CatalogView() {
   const deferred = CAPABILITIES_CATALOG.filter((r) => r.deferred).length;
   return (
     <Page title={t("Tool catalog")} sub={t("Twelve families, with what runs here and what would be needed")}>
-      <div className="mx-auto max-w-5xl space-y-4 p-4 sm:p-7">
+      <div className="mx-auto max-w-5xl space-y-4 page-gutter">
         <Card className="space-y-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-sm font-semibold">{t("Honest capability report")}</span>

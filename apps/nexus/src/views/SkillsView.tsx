@@ -237,7 +237,7 @@ export function SkillsView() {
   const trace = disclosureTrace({ discovered: list.length, active: [], references: [], steps: [] });
   return (
     <Page title={t("Skills library")} sub={t("Self-contained SKILL.md skills with four-level disclosure")}>
-      <div className="mx-auto max-w-5xl space-y-4 p-4 sm:p-7">
+      <div className="mx-auto max-w-5xl space-y-4 page-gutter">
         <Card className="space-y-2">
           <div className="flex flex-wrap items-center gap-1.5"><span className="text-sm font-semibold">{t("Progressive disclosure")}</span><Badge tone="ok">{tokens} {t("tokens at rest")}</Badge></div>
           <LevelLadder active={tokens ? 1 : 0} />

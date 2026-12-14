@@ -79,7 +79,7 @@ export function RepoView() {
 
   return (
     <Page title={t("Repository")} sub={repo ? `${repo.owner}/${repo.name} · ${repo.branch} · ${t("read-only by default")}` : t("Connect GitHub repositories (public, or private with your token)")}>
-      <div className="mx-auto max-w-5xl space-y-4 p-4 sm:p-7">
+      <div className="mx-auto max-w-5xl space-y-4 page-gutter">
         <Card className="space-y-3">
           <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); if (input.trim()) void go("add", async () => { await addRepo(input, pid); const r = getState().repos[getState().projects[pid].repoId!]; if (github) void checkRepoAccess(pid, r.owner, r.name); setInput(""); setBranches((await listBranches(r.owner, r.name, token)).map((b) => b.name)); }); }}>
             <Input dir="ltr" className="min-w-64 flex-1" value={input} onChange={(e) => setInput(e.target.value)} placeholder={t("owner/name or https://github.com/owner/name")} aria-label={t("Repository")} />

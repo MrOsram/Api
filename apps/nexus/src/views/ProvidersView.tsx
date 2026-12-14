@@ -159,7 +159,7 @@ export function ProvidersView() {
   const bad = url ? validateEndpoint(url) : null;
   return (
     <Page title={t("Providers")} sub={t("Bring your own API keys \u00b7 requests go straight from your browser to the provider")} actions={<Btn v="primary" icon="plus" onClick={() => { setAdding(true); setUrl(preset.baseUrl); }}>{t("Add provider")}</Btn>}>
-      <div className="mx-auto max-w-4xl space-y-4 p-4 sm:p-7">
+      <div className="mx-auto max-w-4xl space-y-4 page-gutter">
         <Card className="flex items-start gap-3 border-accent/30 bg-accent/5 text-sm"><span className="text-lg">🔐</span><p className="text-muted">{t("No Aroman server exists: keys and data stay in this browser. Calls are made directly from your browser, so a provider must allow")} <b>CORS</b> {t("for browser clients. If a connection fails with a network/CORS error, that provider does not support direct browser access.")}</p></Card>
         {list.length === 0 && <Empty icon="plug" title={t("No providers yet")} hint={t("Add OpenAI, Anthropic, Gemini, DeepSeek, Mistral, xAI, Qwen, OpenRouter, MiaRouter, Coarena or any compatible endpoint.")} action={<Btn v="primary" icon="plus" onClick={() => { setAdding(true); setUrl(preset.baseUrl); }}>{t("Add provider")}</Btn>} />}
         {list.map((p) => <ProviderCard key={p.id} p={p} />)}
