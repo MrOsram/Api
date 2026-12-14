@@ -89,21 +89,19 @@ export function Composer({ conv }: { conv: Conversation }) {
               <Icon n="clip" /><input type="file" multiple className="sr-only" aria-label={t("Attach files")} onChange={(e) => { if (e.target.files) void add(e.target.files); e.target.value = ""; }} />
             </label>
             <ModelPicker compact up value={conv.modelKey} auto={conv.auto} onChange={(k, a) => updateConversation(conv.id, { modelKey: k, auto: a })} />
-            <Select aria-label={t("Mode")} value={conv.mode} onChange={(e) => updateConversation(conv.id, { mode: e.target.value as ModeId })} className="h-7 w-auto rounded-lg bg-panel2 px-2 text-xs" title={MODES.find((m) => m.id === conv.mode)?.hint}>
+            {busy || isBusy(conv.id)
+              ? <button aria-label={t("Stop")} onClick={() => stopGeneration(conv.id)} className="ms-auto grid size-9 shrink-0 place-items-center rounded-xl bg-red-500/90 text-white shadow-md shadow-red-500/30 transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/60"><Icon n="stop" className="size-4" /></button>
+              : <button aria-label={t("Send")} disabled={!text.trim() && !atts.length} onClick={submit} className="ms-auto grid size-9 shrink-0 place-items-center rounded-xl bg-gradient-to-b from-accent to-accent/85 text-white shadow-md shadow-accent/30 transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:opacity-35 disabled:shadow-none"><Icon n="send" className="size-4 rtl-flip" /></button>}
+            <Select aria-label={t("Mode")} value={conv.mode} onChange={(e) => updateConversation(conv.id, { mode: e.target.value as ModeId })} className="h-8 w-auto min-w-0 rounded-lg bg-panel2 px-2 text-xs max-sm:flex-1 max-sm:basis-[40%]" title={MODES.find((m) => m.id === conv.mode)?.hint}>
               {MODES.map((m) => <option key={m.id} value={m.id}>{t(m.label)}</option>)}
             </Select>
-            <Select aria-label={t("Reasoning")} value={conv.reasoning} disabled={!efforts} onChange={(e) => updateConversation(conv.id, { reasoning: e.target.value as Conversation["reasoning"] })} className="h-7 w-auto rounded-lg bg-panel2 px-2 text-xs" title={efforts ? "Reasoning effort" : "Reasoning: unknown/unsupported for this model"}>
+            <Select aria-label={t("Reasoning")} value={conv.reasoning} disabled={!efforts} onChange={(e) => updateConversation(conv.id, { reasoning: e.target.value as Conversation["reasoning"] })} className="h-8 w-auto min-w-0 rounded-lg bg-panel2 px-2 text-xs max-sm:flex-1 max-sm:basis-[52%]" title={efforts ? "Reasoning effort" : "Reasoning: unknown/unsupported for this model"}>
               <option value="default">{t("Reasoning")}: default</option>
               {efforts?.map((e) => <option key={e} value={e}>{e}</option>)}
             </Select>
             <Select aria-label={t("Token budget")} value={conv.tokenBudget ?? 32000} onChange={(e) => updateConversation(conv.id, { tokenBudget: Number(e.target.value) })} className="hidden h-7 w-auto rounded-lg bg-panel2 px-2 text-xs sm:block" title={t("Context token budget")}>
               {[4000, 8000, 16000, 32000, 64000, 128000, 400000].map((n) => <option key={n} value={n}>ctx ≤ {n / 1000}k</option>)}
             </Select>
-            <div className="ms-auto flex items-center gap-1">
-              {busy || isBusy(conv.id)
-                ? <button aria-label={t("Stop")} onClick={() => stopGeneration(conv.id)} className="grid size-9 place-items-center rounded-xl bg-red-500/90 text-white shadow-md shadow-red-500/30 transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/60"><Icon n="stop" className="size-4" /></button>
-                : <button aria-label={t("Send")} disabled={!text.trim() && !atts.length} onClick={submit} className="grid size-9 place-items-center rounded-xl bg-gradient-to-b from-accent to-accent/85 text-white shadow-md shadow-accent/30 transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:opacity-35 disabled:shadow-none"><Icon n="send" className="size-4 rtl-flip" /></button>}
-            </div>
           </div>
         </div>
         <div className="mt-1.5 flex items-center justify-between px-1 text-[11px] text-muted">
