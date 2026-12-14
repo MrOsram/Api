@@ -53,8 +53,20 @@ export async function runResearch(o: ResearchOpts): Promise<Report> {
   const nSub = o.mode === "deep" ? Math.max(2, Math.min(o.agents, 4)) : Math.max(2, Math.min(o.agents, 8));
   log(`Planning: ${nSub} sub-questions`);
   const planText = await ask(o, o.query, researchSystem("You are a research planner. Reply with JSON only."), `Question: ${o.query}\nSplit it into ${nSub} distinct, answerable sub-questions${o.mode === "comparative" ? " covering each option to compare plus criteria" : ""}. Reply as {"subtasks":[{"q":"...","queries":["search query 1","search query 2"]}]}`, "simple", true, 900);
-  const plan = safeJson<{ subtasks?: { q: string; queries?: string[] }[] }>(planText, {}).subtasks?.slice(0, nSub) ?? [];
-  const subtasks = plan.length ? plan : [{ q: o.query, queries: [o.query] }];
+  const planned = safeJson<{ subtasks?: { q?: unknown; queries?: unknown }[] }>(planText, {}).subtasks ?? [];
+  // Model output is advisory: validate shape, discard blank/oversized entries, and
+  // bound search fan-out before it reaches network calls or prompt construction.
+  const subtasks = planned.slice(0, nSub).flatMap((item) => {
+    if (typeof item?.q !== "string") return [];
+    const q = item.q.trim().slice(0, 500);
+    if (!q) return [];
+    const queries = Array.isArray(item.queries)
+      ? item.queries.filter((value): value is string => typeof value === "string")
+        .map((value) => value.trim().slice(0, 500)).filter(Boolean).slice(0, 2)
+      : [];
+    return [{ q, queries: queries.length ? queries : [q] }];
+  });
+  if (!subtasks.length) subtasks.push({ q: o.query.slice(0, 500), queries: [o.query.slice(0, 500)] });
   subtasks.forEach((t, i) => log(`  ${i + 1}. ${t.q}`));
 
   // 4-6. parallel researchers: search → fetch → extract (cheap model)
