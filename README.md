@@ -1,6 +1,6 @@
 # Aroman
 
-One complete, local-first, browser-only multi-agent AI workspace.
+One complete, local-first, browser-first multi-agent AI workspace with optional account sync.
 
 ```
 /                Aroman — dark, dense, chat-first console with instruments
@@ -98,7 +98,7 @@ clicking it flushes the queue immediately.
 ## Test
 
 ```bash
-npm --prefix apps/nexus run test        # 145 unit, implementation, mocked e2e, phone, UX and resilience tests
+npm --prefix apps/nexus run test        # 229 tests across unit, implementation, mocked e2e, phone, UX and resilience suites
 npm --prefix apps/nexus run i18n:check  # fails if any UI string lacks Persian copy
 ```
 

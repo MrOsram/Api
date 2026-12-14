@@ -187,25 +187,39 @@ export async function loadBranch(repoId: string, branch: string) {
 
 // ---------- runs ----------
 const controllers = new Map<string, AbortController>();
-async function drive(run: Run) {
+async function drive(run: Run, graph: Graph, externalSignal?: AbortSignal): Promise<Run> {
   const s = getState();
-  const graph = graphOf(run.projectId);
   const ac = new AbortController();
+  const abort = () => ac.abort();
+  if (externalSignal?.aborted) ac.abort();
+  else externalSignal?.addEventListener("abort", abort, { once: true });
   controllers.set(run.id, ac);
   const agents = Object.fromEntries(Object.values(s.agents).filter((a) => a.projectId === run.projectId).map((a) => [a.id, a]));
   setState((st) => ({ busy: { ...st.busy, ["run:" + run.id]: true } }));
-  try { await executeRun(run, { graph, agents, signal: ac.signal, maxParallel: graph.maxParallel || s.settings.maxParallelAgents, onChange: (r) => update("runs", r.id, r) }); }
-  finally { controllers.delete(run.id); setState((st) => ({ busy: { ...st.busy, ["run:" + run.id]: false } })); }
+  try {
+    return await executeRun(run, { graph, agents, signal: ac.signal, maxParallel: graph.maxParallel || s.settings.maxParallelAgents, onChange: (r) => update("runs", r.id, r) });
+  } finally {
+    externalSignal?.removeEventListener("abort", abort);
+    controllers.delete(run.id);
+    setState((st) => ({ busy: { ...st.busy, ["run:" + run.id]: false } }));
+  }
 }
 export function startRun(projectId: string, objective: string): string {
-  const run = createRun(projectId, objective, graphOf(projectId));
+  const graph = graphOf(projectId);
+  const run = createRun(projectId, objective, graph);
   update("runs", run.id, run);
-  void drive(run);
+  void drive(run, graph);
   return run.id;
 }
+/** Execute an ephemeral graph (used by automatic teams) without overwriting the user's saved graph. */
+export function startRunWithGraph(projectId: string, objective: string, graph: Graph, signal?: AbortSignal): Promise<Run> {
+  const run = createRun(projectId, objective, graph);
+  update("runs", run.id, run);
+  return drive(run, graph, signal);
+}
 export const cancelRun = (id: string) => controllers.get(id)?.abort();
-export const resumeRun = (id: string) => { const r = getState().runs[id]; if (r && !controllers.has(id)) { const n = prepareResume(r); update("runs", id, n); void drive(n); } };
-export const retryTask = (id: string, taskId: string) => { const r = getState().runs[id]; if (r && !controllers.has(id)) { const n = prepareRetry(r, taskId); update("runs", id, n); void drive(n); } };
+export const resumeRun = (id: string) => { const r = getState().runs[id]; if (r && !controllers.has(id)) { const n = prepareResume(r); update("runs", id, n); void drive(n, graphOf(r.projectId)); } };
+export const retryTask = (id: string, taskId: string) => { const r = getState().runs[id]; if (r && !controllers.has(id)) { const n = prepareRetry(r, taskId); update("runs", id, n); void drive(n, graphOf(r.projectId)); } };
 
 // ---------- data ----------
 const DATA_COLLS = ["projects", "conversations", "agents", "graphs", "providers", "models", "skills", "customTools", "toolConfigs", "media", "runs", "reports", "usage"] as const;
