@@ -56,7 +56,7 @@ export function Composer({ conv }: { conv: Conversation }) {
         <div
           onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
           onDrop={(e) => { e.preventDefault(); setDrag(false); void add(e.dataTransfer.files); }}
-          className={cn("relative rounded-2xl border bg-panel shadow-lg shadow-black/10 transition", drag ? "border-accent ring-2 ring-accent/30" : "border-line focus-within:border-accent/60")}
+          className={cn("composer-box relative rounded-2xl border border-line bg-panel shadow-lg shadow-black/10", drag && "border-accent ring-2 ring-accent/30")}
         >
           {(slashMenu.length > 0 || mentionMenu.length > 0) && (
             <div className="fade-up absolute bottom-full start-0 z-30 mb-2 w-72 max-w-full rounded-xl border border-line bg-panel p-1 shadow-2xl">
@@ -100,13 +100,13 @@ export function Composer({ conv }: { conv: Conversation }) {
             </Select>
             <div className="ms-auto flex items-center gap-1">
               {busy || isBusy(conv.id)
-                ? <button aria-label={t("Stop")} onClick={() => stopGeneration(conv.id)} className="grid size-9 place-items-center rounded-xl bg-red-500/90 text-white transition hover:brightness-110"><Icon n="stop" className="size-4" /></button>
-                : <button aria-label={t("Send")} disabled={!text.trim() && !atts.length} onClick={submit} className="grid size-9 place-items-center rounded-xl bg-accent text-white transition hover:brightness-110 disabled:opacity-40"><Icon n="send" className="size-4 rtl-flip" /></button>}
+                ? <button aria-label={t("Stop")} onClick={() => stopGeneration(conv.id)} className="grid size-9 place-items-center rounded-xl bg-red-500/90 text-white shadow-md shadow-red-500/30 transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/60"><Icon n="stop" className="size-4" /></button>
+                : <button aria-label={t("Send")} disabled={!text.trim() && !atts.length} onClick={submit} className="grid size-9 place-items-center rounded-xl bg-gradient-to-b from-accent to-accent/85 text-white shadow-md shadow-accent/30 transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:opacity-35 disabled:shadow-none"><Icon n="send" className="size-4 rtl-flip" /></button>}
             </div>
           </div>
         </div>
         <div className="mt-1.5 flex items-center justify-between px-1 text-[11px] text-muted">
-          <span>{err ? <span className="text-red-400">{err}</span> : "Enter to send · Shift+Enter for newline · / commands · @ agents"}</span>
+          <span>{err ? <span className="text-red-400">{err}</span> : t("Enter to send · Shift+Enter for newline · / commands · @ agents")}</span>
           <IconBtn n="trash" label={t("Clear conversation")} className="size-6" onClick={() => { if (getState().conversations[conv.id].messages.length && confirm("Clear this conversation?")) updateConversation(conv.id, { messages: [], summary: undefined }); }} />
         </div>
       </div>

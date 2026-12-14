@@ -24,8 +24,10 @@ const fa: Record<string, string> = {
  Settings: "تنظیمات",
 
   Projects: "پروژه‌ها",
- Workspace: "فضای کار",
- Project: "پروژه",
+  Workspace: "فضای کار",
+  Studio: "استودیو",
+  System: "سیستم",
+  Project: "پروژه",
  Main: "اصلی",
  "Skip to content": "پرش به محتوا",
  "Search (Ctrl+K)": "جستجو (Ctrl+K)",
@@ -414,6 +416,7 @@ const fa: Record<string, string> = {
 
   /* ---------------- chat & composer ---------------- */
   "Type a message…": "پیام خود را بنویسید…",
+  "Enter to send · Shift+Enter for newline · / commands · @ agents": "Enter برای ارسال · Shift+Enter برای خط جدید · دستورات با / · ایجنت‌ها با @",
  Message: "پیام",
  "Attach files": "پیوست فایل",
  "Attach files or images": "پیوست فایل یا تصویر",
@@ -423,6 +426,13 @@ const fa: Record<string, string> = {
  "Start the conversation below.": "گفتگو را از پایین شروع کنید.",
 
   "Context": "زمینه",
+  Canvas: "بوم",
+  Image: "تصویر",
+  Video: "ویدیو",
+  Audio: "صدا",
+  Library: "کتابخانه",
+  Reports: "گزارش‌ها",
+  "Execution log": "لاگ اجرا",
  "Context usage": "مصرف زمینه",
  "Context panel": "پنل زمینه",
  "Toggle context panel": "نمایش/پنهان پنل زمینه",

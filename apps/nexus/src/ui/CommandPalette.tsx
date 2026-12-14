@@ -124,7 +124,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     <div className="fixed inset-0 z-[65] flex items-start justify-center bg-black/55 p-3 pt-[max(2.5rem,10vh)] backdrop-blur-sm sm:p-6 sm:pt-[12vh]"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()} role="dialog" aria-modal="true" aria-label={t("Command palette")}>
       <div ref={box} onKeyDown={onKey}
-        className="fade-up flex w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-2xl">
+        className="dialog-in flex w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-[0_24px_64px_-16px_rgba(0,0,0,.55)]">
         <div className="flex items-center gap-2.5 border-b border-line px-4">
           <Icon n="search" className="size-4 shrink-0 text-muted" />
           <input
@@ -145,7 +145,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
               <li key={c.id} role="option" aria-selected={n === i}>
                 {head && <div className="px-2.5 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-muted">{head}</div>}
                 <button onMouseEnter={() => setI(n)} onClick={() => run(c)}
-                  className={cn("flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-start text-sm transition", n === i ? "bg-accent/12 text-fg" : "text-muted hover:bg-panel2")}>
+                  className={cn("relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-start text-sm transition", n === i ? "bg-accent/10 font-medium text-fg" : "text-muted hover:bg-panel2")}>
                   {c.icon && <Icon n={c.icon} className={cn("size-4 shrink-0", n === i ? "text-accent" : "opacity-70")} />}
                   <span className="min-w-0 flex-1 truncate">{c.label}</span>
                   {c.hint && <span className="shrink-0 text-[11px] text-muted">{c.hint}</span>}

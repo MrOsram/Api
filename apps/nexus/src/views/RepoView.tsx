@@ -103,7 +103,7 @@ export function RepoView() {
               {prog && <span className="text-xs text-muted">{prog}</span>}
             </div>
             {stats && <div className="text-xs text-muted">{stats}</div>}
-            <Tabs value={tab} onChange={setTab} items={[{ id: "files", label: "Files", icon: "folder" }, { id: "search", label: "Search", icon: "search" }, { id: "compare", label: "Compare", icon: "branch" }, { id: "ai", label: "Agents", icon: "bot" }]} />
+            <Tabs value={tab} onChange={setTab} items={[{ id: "files", label: t("Files"), icon: "folder" }, { id: "search", label: t("Search"), icon: "search" }, { id: "compare", label: t("Compare"), icon: "branch" }, { id: "ai", label: t("Agents"), icon: "bot" }]} />
             {tab === "files" && (
               <div className="grid gap-3 lg:grid-cols-[18rem_1fr]">
                 <Card className="p-2"><Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t("Filter files…")} className="mb-2 h-8 text-xs" aria-label={t("Filter files")} />

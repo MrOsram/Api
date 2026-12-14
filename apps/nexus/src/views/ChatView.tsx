@@ -10,11 +10,11 @@ import { digits, activeLangOf, seededName } from "../core/i18n";
 import { fmtNum, fmtUsd } from "../core/tokens";
 import { cn } from "../utils/cn";
 
-const SUGGEST = [
-  ["Plan a product launch", "/plan Plan the launch of a developer tool in 6 weeks"],
-  ["Explain a concept", "Explain how CRDTs work, with a short example"],
-  ["Deep research", "/research What are the trade-offs of local-first software?"],
-  ["Review my code", "/code Review this function for bugs:\n```ts\n\n```"],
+const SUGGEST: [string, string, string][] = [
+  ["Plan a product launch", "/plan Plan the launch of a developer tool in 6 weeks", "route"],
+  ["Explain a concept", "Explain how CRDTs work, with a short example", "brain"],
+  ["Deep research", "/research What are the trade-offs of local-first software?", "search"],
+  ["Review my code", "/code Review this function for bugs:\n```ts\n\n```", "code"],
 ];
 
 function ToolEvents({ m }: { m: Message }) {
@@ -118,10 +118,10 @@ function MessageView({ m, conv, last }: { m: Message; conv: Conversation; last: 
   if (m.notice === "system") return <div className="fade-up mx-auto my-2 max-w-3xl rounded-lg border border-dashed border-line px-3 py-2 text-center text-xs text-muted"><Markdown text={m.content} /></div>;
   return (
     <div className={cn("fade-up group mx-auto w-full max-w-3xl px-4 py-2.5 sm:px-6", user && "flex justify-end")}>
-      <div className={cn("min-w-0", user ? "max-w-[88%] rounded-2xl rounded-ee-md bg-panel2 px-4 py-2.5" : "w-full")}>
+      <div className={cn("min-w-0", user ? "max-w-[88%] rounded-2xl rounded-ee-md bg-accent/10 px-4 py-2.5 ring-1 ring-accent/20" : "w-full")}>
         {!user && (
           <div className="mb-1 flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
-            <span className="grid size-5 place-items-center rounded-md bg-accent/15 text-[11px]">{agent?.avatar ?? <Icon n="spark" className="size-3 text-accent" />}</span>
+            <span className="grid size-5 place-items-center rounded-md bg-accent/15 text-[11px] ring-1 ring-accent/25">{agent?.avatar ?? <Icon n="spark" className="size-3 text-accent" />}</span>
             <span className="font-medium text-fg">{agent?.name ?? "Assistant"}</span>
             {model && <span>· {model.name}</span>}
             {m.mode && m.mode !== "ask" && <Badge tone="accent">{m.mode}</Badge>}
@@ -151,13 +151,13 @@ function MessageView({ m, conv, last }: { m: Message; conv: Conversation; last: 
         )}
         {m.notice && m.notice !== "system" && <div className="mt-1.5 text-[11px] text-muted">{m.notice}</div>}
         {!user && !m.streaming && (m.usage || m.content) && (
-          <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px] text-muted opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
+          <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px] text-muted opacity-0 transition group-hover:opacity-100 focus-within:opacity-100 max-sm:opacity-100">
             <IconBtn n={copied ? "check" : "copy"} label={t("Copy")} className="size-7" onClick={() => { void navigator.clipboard?.writeText(m.content); setCopied(true); setTimeout(() => setCopied(false), 1200); }} />
             {last && <IconBtn n="refresh" label={t("Regenerate")} className="size-7" onClick={() => void sendMessage(conv.id, { text: "", regenerate: true })} />}
             {m.usage && <span title={m.usage.estimated ? "Estimated by Aroman (provider reported no usage)" : "Reported by the provider"}>{fmtNum(m.usage.input)} in{m.usage.cached ? ` (${fmtNum(m.usage.cached)} cached)` : ""} · {fmtNum(m.usage.output)} out{m.usage.estimated ? " ~est" : ""} · {fmtUsd(m.cost ?? 0)}</span>}
           </div>
         )}
-        {user && !edit && <div className="mt-1 flex justify-end opacity-0 transition group-hover:opacity-100 focus-within:opacity-100"><IconBtn n="edit" label={t("Edit")} className="size-7" onClick={() => { setDraft(m.content); setEdit(true); }} /></div>}
+        {user && !edit && <div className="mt-1 flex justify-end opacity-0 transition group-hover:opacity-100 focus-within:opacity-100 max-sm:opacity-100"><IconBtn n="edit" label={t("Edit")} className="size-7" onClick={() => { setDraft(m.content); setEdit(true); }} /></div>}
       </div>
     </div>
   );
@@ -190,19 +190,28 @@ export function ChatView() {
         <div className="grid flex-1 place-items-center overflow-y-auto px-5 py-10">
           <div className="fade-up w-full max-w-2xl space-y-8 text-center">
             <div>
-              <div className="mx-auto mb-4 grid size-14 place-items-center rounded-2xl bg-gradient-to-br from-accent to-sky-500 text-white shadow-xl shadow-accent/20"><Icon n="spark" className="size-7" /></div>
-              <h1 className="text-3xl font-semibold tracking-tight">{t("Welcome")} <span className="text-accent">Aroman</span></h1>
-              <p className="mt-2 text-muted">{t("Local-first multi-agent workspace")} · {project ? seededName(activeLangOf(), project.name) : ""}. {t("Bring your own API keys; nothing leaves your browser except calls to the providers you choose.")}</p>
+              <div className="mx-auto mb-4 grid size-14 place-items-center rounded-2xl bg-gradient-to-br from-accent via-accent to-sky-500 text-white shadow-2xl shadow-accent/30 ring-1 ring-white/10"><Icon n="spark" className="size-7" /></div>
+              <h1 className="text-3xl font-semibold tracking-tight">{t("Welcome")} <span className="bg-gradient-to-r from-accent to-sky-400 bg-clip-text text-transparent">Aroman</span></h1>
+              <p className="mx-auto mt-2 max-w-lg text-balance text-muted">{t("Local-first multi-agent workspace")} · {project ? seededName(activeLangOf(), project.name) : ""}. {t("Bring your own API keys; nothing leaves your browser except calls to the providers you choose.")}</p>
             </div>
             {noProv ? (
-              <div className="rounded-2xl border border-line bg-panel p-5 text-start">
+              <div className="rounded-2xl border border-line bg-panel p-5 text-start shadow-sm shadow-black/5">
                 <div className="mb-1 font-semibold">{t("Add your first provider to start chatting")}</div>
                 <p className="mb-3 text-sm text-muted">{t("OpenAI, Anthropic, Gemini, DeepSeek, Mistral, xAI, Qwen, OpenRouter, MiaRouter, Coarena, local models, or any custom endpoint.")}</p>
                 <Btn v="primary" icon="plug" onClick={() => patchSettings({ view: "providers" })}>{t("Add provider")}</Btn>
               </div>
             ) : (
-              <div className="grid gap-2 sm:grid-cols-2">
-                {SUGGEST.map(([l, p]) => <button key={l} onClick={() => { const id = createConversation(); setTimeout(() => void sendMessage(id, { text: p }), 0); }} className="rounded-xl border border-line bg-panel p-3.5 text-start text-sm transition hover:border-accent/50 hover:bg-panel2"><div className="font-medium">{t(l)}</div><div className="mt-0.5 line-clamp-1 text-xs text-muted">{t(p)}</div></button>)}
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                {SUGGEST.map(([l, p, ic]) => (
+                  <button key={l} onClick={() => { const id = createConversation(); setTimeout(() => void sendMessage(id, { text: p }), 0); }}
+                    className="lift group flex items-start gap-3 rounded-xl border border-line bg-panel p-3.5 text-start text-sm hover:border-accent/40 hover:shadow-lg hover:shadow-accent/10">
+                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent/10 text-accent transition group-hover:bg-accent group-hover:text-white group-hover:shadow-md group-hover:shadow-accent/40"><Icon n={ic} className="size-4" /></span>
+                    <span className="min-w-0">
+                      <span className="block font-medium">{t(l)}</span>
+                      <span className="mt-0.5 line-clamp-1 text-xs text-muted">{t(p)}</span>
+                    </span>
+                  </button>
+                ))}
               </div>
             )}
             <Btn v="soft" icon="plus" onClick={() => createConversation()}>{t("New chat")}</Btn>
@@ -214,7 +223,7 @@ export function ChatView() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center gap-2 border-b border-line px-4 py-2 sm:px-6">
-        <input aria-label={t("Conversation title")} value={conv.title} onChange={(e) => updateConversation(conv.id, { title: e.target.value })} className="min-w-0 flex-1 truncate bg-transparent text-sm font-medium outline-none" />
+        <input aria-label={t("Conversation title")} value={conv.title} onChange={(e) => updateConversation(conv.id, { title: e.target.value })} className="-mx-2 min-w-0 flex-1 truncate rounded-lg bg-transparent px-2 py-1 text-sm font-medium outline-none transition hover:bg-panel2/70 focus:bg-panel2" />
         {conv.summary && <Badge tone="info" className="shrink-0" >{t("summary active")}</Badge>}
       </div>
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto py-3" onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120; }}>

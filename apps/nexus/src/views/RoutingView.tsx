@@ -41,7 +41,7 @@ export function RoutingView() {
 
   return (
     <Page title={t("Routing & selection")} sub={t("Seven stages, ten rules, and the weights that decide")} actions={
-      <Tabs value={tab} onChange={setTab} items={[{ id: "policy", label: "Policy", icon: "route" }, { id: "tester", label: "Tester", icon: "search" }, { id: "rules", label: "Rules", icon: "check" }]} />
+      <Tabs value={tab} onChange={setTab} items={[{ id: "policy", label: t("Policy"), icon: "route" }, { id: "tester", label: t("Tester"), icon: "search" }, { id: "rules", label: t("Rules"), icon: "check" }]} />
     }>
       <div className="mx-auto max-w-4xl space-y-4 p-4 sm:p-7">
         {tab === "policy" && (

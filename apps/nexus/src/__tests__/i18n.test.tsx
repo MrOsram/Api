@@ -110,6 +110,9 @@ describe("persian shell", () => {
     // navigation is Persian …
     expect(text).toContain("گفتگو");
     expect(text).toContain("تنظیمات");
+    // … including the sidebar's group headers
+    expect(text).toContain("فضای کار");
+    expect(text).toContain("سیستم");
     // … and the raw English labels are gone
     expect(text).not.toMatch(/\bSettings\b/);
     await act(async () => root.unmount());

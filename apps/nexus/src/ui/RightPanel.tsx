@@ -77,7 +77,7 @@ export function RightPanel() {
   const gh = connections[`github:${pid}`];
   return (
     <div className="flex h-full min-h-0 flex-col bg-panel">
-      <div className="border-b border-line p-2.5"><Tabs value={tab} onChange={setTab} items={[{ id: "ctx", label: "Context", icon: "layers" }, { id: "act", label: "Activity", icon: "zap" }, { id: "tools", label: "Tools", icon: "tool" }]} /></div>
+      <div className="border-b border-line p-2.5"><Tabs value={tab} onChange={setTab} items={[{ id: "ctx", label: t("Context"), icon: "layers" }, { id: "act", label: t("Activity"), icon: "zap" }, { id: "tools", label: t("Tools"), icon: "tool" }]} /></div>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
         {tab === "ctx" && (
           <>

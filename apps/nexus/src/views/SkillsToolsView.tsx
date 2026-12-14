@@ -140,7 +140,7 @@ export function SkillsToolsView() {
     } catch (e) { toast((e as Error).message, "error"); } finally { setBusy(false); }
   };
   return (
-    <Page title={t("Skills & Tools")} sub={t("Extend agents with reusable instructions and governed tools")} actions={<Tabs value={tab} onChange={setTab} items={[{ id: "skills", label: "Skills", icon: "spark" }, { id: "tools", label: "Tools", icon: "tool" }, { id: "logs", label: "Execution log", icon: "code" }]} />}>
+    <Page title={t("Skills & Tools")} sub={t("Extend agents with reusable instructions and governed tools")} actions={<Tabs value={tab} onChange={setTab} items={[{ id: "skills", label: t("Skills"), icon: "spark" }, { id: "tools", label: t("Tools"), icon: "tool" }, { id: "logs", label: t("Execution log"), icon: "code" }]} />}>
       <div className="mx-auto max-w-4xl space-y-4 p-4 sm:p-7">
         {tab === "skills" && (
           <>
