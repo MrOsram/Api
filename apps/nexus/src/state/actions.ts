@@ -1,6 +1,6 @@
 import type { Agent, Conversation, Graph, ModelCaps, ModelInfo, Project, ProviderConn, RepoRef, Run, Skill } from "../core/types";
 import { parseSkillMd } from "../core/skills";
-import { getState, githubToken, patchSettings, remove, setSecret, setState, toast, toastT, uid, update } from "./store";
+import { getState, githubToken, patchSettings, remove, saveSecret, setState, toast, toastT, uid, update } from "./store";
 import { clearAll } from "../core/storage";
 import { newConn, mergeLive, modelKey, seedModels, inferKind, knownRef } from "../core/providers/catalog";
 import { ApiError, describeError, listModels, validateEndpoint } from "../core/providers/adapters";
@@ -93,12 +93,12 @@ export function addProvider(presetId: string, over: Partial<ProviderConn> = {}, 
   const conn = newConn(presetId, id, over);
   update("providers", id, conn);
   seedModels(presetId, id).forEach((m) => update("models", m.key, m));
-  if (apiKey) setSecret("provider:" + id, apiKey);
+  if (apiKey) void saveSecret("provider:" + id, apiKey).catch((e) => toast((e as Error).message, "error"));
   return id;
 }
 export const updateProvider = (id: string, p: Partial<ProviderConn>) => update("providers", id, (o) => ({ ...o!, ...p }));
 export function removeProvider(id: string) {
-  remove("providers", id); setSecret("provider:" + id, undefined);
+  remove("providers", id); void saveSecret("provider:" + id, undefined).catch((e) => toast((e as Error).message, "error"));
   Object.values(getState().models).filter((m) => m.providerId === id).forEach((m) => remove("models", m.key));
 }
 

@@ -23,6 +23,8 @@ export function InstrumentStrip() {
   const conversations = useStore((s) => s.conversations);
   const saving = useStore((s) => s.saving);
   const savedAt = useStore((s) => s.savedAt);
+  const storageError = useStore((s) => s.storageError);
+  const storageDurable = useStore((s) => s.storageDurable);
   const backendSync = useStore((s) => s.backendSync);
   const [clock, setClock] = useState(() => new Date());
 
@@ -66,13 +68,13 @@ export function InstrumentStrip() {
     <footer aria-label={t("Status")} className="z-20 flex min-h-9 shrink-0 flex-wrap items-stretch border-t border-line bg-panel2/95 text-fg shadow-[0_-4px_18px_-16px_rgba(0,0,0,.5)] max-sm:min-h-10">
       <button
         onClick={() => void flushNow()}
-        title={t("Writes to this browser only. Click to flush now.")}
-        aria-label={saving ? t("SAVING") : savedAt ? t("SAVED") : t("LOCAL")}
+        title={storageError ? `${t("Local save failed — tap to retry")}: ${storageError}` : storageDurable ? t("Writes to this browser only. Click to flush now.") : t("This browser has no durable local storage; changes will be lost when the page reloads.")}
+        aria-label={storageError ? t("SAVE ERROR") : saving ? t("SAVING") : storageDurable && savedAt ? t("SAVED") : t("LOCAL")}
         className="flex min-h-9 shrink-0 items-center gap-2 border-e border-line px-3 transition hover:bg-panel focus-visible:z-10 max-sm:min-h-10"
       >
-        <span className={cn("size-2 rounded-full ring-2 ring-current/10", saving ? "bg-amber-400 dot" : savedAt ? "bg-emerald-400" : "bg-muted")} />
-        <span className="text-[10px] font-semibold uppercase tracking-wide text-muted">
-          {saving ? t("SAVING") : savedAt ? t("SAVED") : t("LOCAL")}
+        <span className={cn("size-2 rounded-full ring-2 ring-current/10", storageError ? "bg-red-400" : saving ? "bg-amber-400 dot" : storageDurable && savedAt ? "bg-emerald-400" : "bg-muted")} />
+        <span className={cn("text-[10px] font-semibold uppercase tracking-wide", storageError ? "text-red-400" : "text-muted") }>
+          {storageError ? t("SAVE ERROR") : saving ? t("SAVING") : storageDurable && savedAt ? t("SAVED") : t("LOCAL")}
         </span>
       </button>
       {cell(t("TOK IN"), fmtNum(totals.input), undefined, true)}

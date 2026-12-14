@@ -22,6 +22,9 @@ function open(): Promise<IDBDatabase | null> {
   return dbp;
 }
 
+/** True only when workspace writes can survive a reload in IndexedDB. */
+export async function hasDurableStorage(): Promise<boolean> { return !!(await open()); }
+
 function wrap<T>(r: IDBRequest<T>): Promise<T> {
   return new Promise((res, rej) => {
     r.onsuccess = () => res(r.result);
