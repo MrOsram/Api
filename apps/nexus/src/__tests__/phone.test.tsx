@@ -72,7 +72,9 @@ describe("Aroman responsive layout", () => {
     const root = createRoot(el);
     await act(async () => { root.render(createElement(App)); });
     for (let i = 0; i < 80 && !getState().ready; i++) await tick();
-    await act(async () => { patchSettings({ view: "chat" }); });
+    // Pin the language: an earlier test in this file switches to Persian at a
+    // narrow width, and the persisted setting can hydrate back as `fa`.
+    await act(async () => { patchSettings({ view: "chat", lang: "en" }); });
     await tick();
     expect(el.querySelector('[data-testid="app-header-title"]')?.textContent).toBe("Chat");
     const status = el.querySelector('footer[aria-label="Status"]');

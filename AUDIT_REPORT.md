@@ -252,3 +252,9 @@ PR [#80](https://github.com/MrOsram/Api/pull/80) ادغام شد. اجرای ا�
 - تست‌ها: در `core.test.ts` سه تست جدید — افزودن `json` به پرامپت فقط وقتی لازم است (بدون تغییر پرامپت دارای `json` و بدون افکت وقتی JSON mode خواسته نشده)، دسته‌بندی 500 اعتبارسنجی به‌عنوان `bad_request` و تلاش دوباره بدون JSON mode، و تلاش دوباره بدون پرچم‌های اختیاری (`reasoning_effort`).
 
 **اعتبارسنجی:** frontend **۲۷ فایل / ۲۷۸ تست موفق**؛ backend ۹ تست موفق؛ `tsc --noEmit`، `i18n:check` (۹۹۸ کلید) و `npm run build` موفق.
+
+## تعمیر بک‌اند پس از ادغام «اجرای سمت‌سرور ایجنت» (۱۴ دسامبر ۲۰۲۶)
+
+PR جداگانه‌ای که روی main ادغام شد (`Complete server-side agent execution`) فایل `apps/nexus/backend/server.mjs` را خراب گذاشته بود: بلوک‌های مسیر `/v1/server/config` و `/health` همراه با `return` در سطح ماژول (خارج از هندلر HTTP) قرار گرفته بودند، تعریف `serverConfig`/`loadServerConfig` بعد از اولین استفاده آمده بود و دو regex با اسلش دوبار-escape شده (`SyntaxError: Invalid regular expression flags`) بودند. نتیجه: بک‌اند حتی parse نمی‌شد و استقرار Cloudflare Worker شکست می‌خورد.
+
+**اصلاح:** تعریف `SERVER_CONFIG_FILE`/`serverConfig`/`loadServerConfig`/`persistServerConfig` به کنار سایر state ماژول منتقل شد و مسیر `/v1/server/config` (فقط با توکن سرویس) داخل هندلر `http.createServer` قرار گرفت؛ مسیر `/health` تکراری حذف شد (نسخهٔ داخل هندلر که تست‌ها انتظارش را دارند باقی است)؛ regexهای `/v1/runs/:id` و `/v1/server/config` اصلاح شدند. تست‌های بک‌اند دوباره ۹/۹ سبز شد.

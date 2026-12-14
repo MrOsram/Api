@@ -35,6 +35,28 @@ let runsWriting = Promise.resolve();
 const RUN_QUEUE = [];
 let runWorkerActive = false;
 
+// ---------- server configuration ----------
+const SERVER_CONFIG_FILE = path.join(DATA_DIR, 'server-config.json');
+let serverConfig = {};
+let serverConfigWriting = Promise.resolve();
+
+async function loadServerConfig() {
+  try { serverConfig = JSON.parse(await readFile(SERVER_CONFIG_FILE, 'utf8')); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+}
+
+function persistServerConfig() {
+  serverConfigWriting = serverConfigWriting.catch(() => {}).then(async () => {
+    const writeSecure = async (file, value) => {
+      const temp = `${file}.${process.pid}.tmp`;
+      await writeFile(temp, JSON.stringify(value), { mode: 0o600 });
+      await rename(temp, file);
+    };
+    await writeSecure(SERVER_CONFIG_FILE, serverConfig);
+  });
+  return serverConfigWriting;
+}
+
 async function loadRuns() {
   try { runs = JSON.parse(await readFile(RUNS_STORE, 'utf8')); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -673,6 +695,31 @@ const server = http.createServer(async (req, res) => {
   const userAccount = accounts.authenticate(accountToken);
   if (!serviceAccess && !userAccount) return reply(401, { error: 'Unauthorized' });
   if (requestUrl.pathname === '/mcp' && req.method === 'POST') return handleMcp(req, res, send, body);
+  // Server config endpoints (service-token only)
+  const configMatch = requestUrl.pathname.match(/^\/v1\/server\/config$/);
+  if (configMatch) {
+    if (serviceAccess) {
+      if (req.method === 'POST') {
+        const input = await body(req);
+        if (typeof input !== 'object' || input === null) return reply(400, { error: 'Expected a JSON object.' });
+        serverConfig = { ...serverConfig, ...input };
+        await persistServerConfig();
+        return reply(200, { ok: true, config: serverConfig });
+      }
+      if (req.method === 'GET') return reply(200, { config: serverConfig });
+      if (req.method === 'DELETE') {
+        const input = await body(req);
+        if (input && typeof input === 'object') {
+          for (const key of Object.keys(input)) {
+            delete serverConfig[key];
+          }
+          await persistServerConfig();
+        }
+        return reply(200, { ok: true, config: serverConfig });
+      }
+    }
+    return reply(403, { error: 'Service access required.' });
+  }
   try {
     const url = new URL(req.url, 'http://backend');
     if (url.pathname === '/v1/jobs' && req.method === 'POST') {
@@ -803,7 +850,7 @@ const server = http.createServer(async (req, res) => {
       queueRun(run.id);
       return reply(202, { id: run.id, status: run.status });
     }
-    const runMatch = url.pathname.match(/^\\/v1\\/runs\\/([0-9a-f-]+)$/i);
+    const runMatch = url.pathname.match(/^\/v1\/runs\/([0-9a-f-]+)$/i);
     if (runMatch) {
       const run = runs.find(r => r.id === runMatch[1] && (serviceAccess || r.ownerId === userAccount?.id));
       if (!run) return reply(404, { error: 'Run not found.' });
@@ -847,65 +894,6 @@ const server = http.createServer(async (req, res) => {
     return reply( 404, { error: 'Not found.' });
   } catch (error) { return reply( error.status || 500, { error: error.status ? error.message : 'Internal server error.' }); }
 });
-
-// ---------- server configuration ----------
-const SERVER_CONFIG_FILE = path.join(DATA_DIR, 'server-config.json');
-let serverConfig = {};
-let serverConfigWriting = Promise.resolve();
-
-async function loadServerConfig() {
-  try { serverConfig = JSON.parse(await readFile(SERVER_CONFIG_FILE, 'utf8')); }
-  catch (error) { if (error.code !== 'ENOENT') throw error; }
-}
-
-function persistServerConfig() {
-  serverConfigWriting = serverConfigWriting.catch(() => {}).then(async () => {
-    const writeSecure = async (file, value) => {
-      const temp = `${file}.${process.pid}.tmp`;
-      await writeFile(temp, JSON.stringify(value), { mode: 0o600 });
-      await rename(temp, file);
-    };
-    await writeSecure(SERVER_CONFIG_FILE, serverConfig);
-  });
-  return serverConfigWriting;
-}
-
-// Server config endpoints
-const configMatch = requestUrl.pathname.match(/^\\/v1\\/server\\/config$/);
-if (configMatch) {
-  if (serviceAccess) {
-    if (req.method === 'POST') {
-      const input = await body(req);
-      if (typeof input !== 'object' || input === null) return reply(400, { error: 'Expected a JSON object.' });
-      serverConfig = { ...serverConfig, ...input };
-      await persistServerConfig();
-      return reply(200, { ok: true, config: serverConfig });
-    }
-    if (req.method === 'GET') return reply(200, { config: serverConfig });
-    if (req.method === 'DELETE') {
-      const input = await body(req);
-      if (input && typeof input === 'object') {
-        for (const key of Object.keys(input)) {
-          delete serverConfig[key];
-        }
-        await persistServerConfig();
-      }
-      return reply(200, { ok: true, config: serverConfig });
-    }
-  }
-  return reply(403, { error: 'Service access required.' });
-}
-
-// Health check with server status
-if (requestUrl.pathname === '/health' && req.method === 'GET') {
-  return reply(200, { 
-    ok: true, 
-    service: 'aroman-job-backend',
-    runsQueue: RUN_QUEUE.length,
-    activeRuns: runs.filter(r => r.status === 'running').length,
-    completedRuns: runs.filter(r => r.status === 'completed').length,
-  });
-}
 
 let shuttingDown = false;
 async function shutdown() {
