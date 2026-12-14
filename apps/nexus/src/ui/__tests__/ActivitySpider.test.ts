@@ -9,7 +9,7 @@ describe("spider startle response", () => {
     expect(flee.direction.x).toBeLessThan(0);
     expect(flee.target.x).toBeLessThan(120);
     expect(flee.target.y).toBeCloseTo(160);
-    expect(flee.target.x).toBeGreaterThanOrEqual(30);
+    expect(flee.target.x).toBeGreaterThanOrEqual(36);
   });
 
   it("chooses the opposite heading if touched at the spider's center", () => {
