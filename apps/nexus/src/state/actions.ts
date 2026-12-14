@@ -1,4 +1,5 @@
 import type { Agent, Conversation, Graph, ModelCaps, ModelInfo, Project, ProviderConn, RepoRef, Run, Skill } from "../core/types";
+import { parseSkillMd } from "../core/skills";
 import { getState, githubToken, patchSettings, remove, setSecret, setState, toast, toastT, uid, update } from "./store";
 import { clearAll } from "../core/storage";
 import { newConn, mergeLive, modelKey, seedModels, inferKind, knownRef } from "../core/providers/catalog";
@@ -135,18 +136,26 @@ export function addCustomModel(providerId: string, id: string, caps: ModelCaps =
 export const updateModel = (key: string, p: Partial<ModelInfo>) => update("models", key, (o) => ({ ...o!, ...p }));
 
 // ---------- skills ----------
-export function parseSkill(text: string, origin: string): Omit<Skill, "id" | "createdAt"> {
-  const clean = text.replace(/<\/?(script|style|iframe)[^>]*>/gi, "").slice(0, 24_000);
-  let meta: Record<string, string> = {}, body = clean;
-  if (clean.trim().startsWith("{")) {
-    try { const j = JSON.parse(clean); meta = { name: j.name, description: j.description, version: j.version, tools: (j.requiredTools ?? []).join(","), dependencies: (j.dependencies ?? []).join(",") }; body = String(j.instructions ?? ""); } catch { /* treat as text */ }
-  } else {
-    const m = /^---\s*\n([\s\S]*?)\n---\s*\n?([\s\S]*)$/.exec(clean);
-    if (m) { m[1].split("\n").forEach((l) => { const i = l.indexOf(":"); if (i > 0) meta[l.slice(0, i).trim().toLowerCase()] = l.slice(i + 1).trim(); }); body = m[2]; }
+/**
+ * SKILL.md is the canonical format. A skill directory (SKILL.md + references/)
+ * is passed as `files`; a single file is passed as `text`. HTML is stripped
+ * before anything reaches the prompt — an imported skill is text, never markup.
+ */
+export function parseSkill(text: string, origin: string, files: { path: string; text: string }[] = []): Omit<Skill, "id" | "createdAt"> {
+  const clean = (s: string) => s.replace(/<\/?(script|style|iframe)[^>]*>/gi, "").slice(0, 24_000);
+  if (!files.length && text.trim().startsWith("{")) {
+    try {
+      const j = JSON.parse(text);
+      return { name: String(j.name ?? origin).slice(0, 80), description: String(j.description ?? "").slice(0, 300), instructions: clean(String(j.instructions ?? "")).trim(), requiredTools: j.requiredTools ?? [], permissions: j.permissions ?? [], dependencies: j.dependencies ?? [], version: String(j.version ?? "1.0.0"), scope: "global", versions: [{ version: String(j.version ?? "1.0.0"), instructions: clean(String(j.instructions ?? "")).trim(), ts: Date.now() }], origin, trusted: false };
+    } catch { /* fall through to SKILL.md parsing */ }
   }
-  const list = (v?: string) => (v ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-  const version = meta.version || "1.0.0";
-  return { name: (meta.name || origin.replace(/\.[a-z]+$/i, "") || "Imported skill").slice(0, 80), description: (meta.description ?? "").slice(0, 300), instructions: body.trim(), requiredTools: list(meta.tools), permissions: list(meta.permissions), dependencies: list(meta.dependencies), version, scope: "global", versions: [{ version, instructions: body.trim(), ts: Date.now() }], origin, trusted: false };
+  const parsed = parseSkillMd(clean(text), files.map((f) => ({ path: f.path, text: clean(f.text) })));
+  return {
+    name: parsed.name.slice(0, 80), description: parsed.description.slice(0, 300), instructions: parsed.instructions,
+    requiredTools: parsed.requiredTools, permissions: parsed.permissions, dependencies: parsed.dependencies,
+    version: parsed.version, meta: { ...parsed.meta, enabled: false },
+    scope: "global", versions: [{ version: parsed.version, instructions: parsed.instructions, ts: Date.now() }], origin, trusted: false,
+  };
 }
 export function saveSkill(s: Omit<Skill, "id" | "createdAt"> & { id?: string }): string {
   const id = s.id ?? uid();
