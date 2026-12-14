@@ -24,11 +24,15 @@ npx vitest run     # unit + mocked end-to-end tests
 | Tools & skills | Manifest-based registry, per-tool approval/limits/logs, custom HTTP tools, skills import (file / GitHub), versions, untrusted-input handling. Tool calls use a provider-agnostic `<tool_call>` text protocol. |
 | Research | Quick / web / deep / multi-source / comparative / report, source credibility, conflict check, citations. Search: Wikipedia (keyless) or Tavily (your key). |
 | Repository | GitHub REST: public/private (PAT), branches, tree, files, compare, commits, incremental local index in a Web Worker, agent analysis with retrieved chunks only, patch proposals with diff, branch+PR creation **only after approval**. |
+| Connections | One click opens GitHub's token page **pre-filled** with name, 90-day expiry and exactly `contents: read` (or `+ pull_requests: write`). The token is verified against `api.github.com` *before* it is stored, kept per project in `secrets`, and its public half (account, token kind, scopes, rate limit, proven repo access) is its own record. Re-check, per-repository access proof, one-click disconnect. Service catalog lists GitLab/Bitbucket/Notion/Slack/Linear/Vercel as **needs relay** with the measured reason (no CORS headers), instead of a button that fails halfway. |
 | Media | Image generation / editing (`/images/*`), async video jobs with polling & cancel (`/videos`), transcription, TTS, library. |
 | Security | Keys in memory by default; optional AES-GCM vault (PBKDF2 310k); never exported or logged; strict endpoint validation; no `dangerouslySetInnerHTML`; untrusted web/repo/agent data cannot grant permissions; sensitive tools always ask. |
 | i18n / a11y | English + Persian with full RTL; keyboard navigation, ARIA roles, reduced motion. |
 
 ## Honest limitations
+* **“Sign in with GitHub” cannot happen in the page.** GitHub's `/login/device/code` and `/login/oauth/access_token` send no CORS headers (a preflight answers 404), so the code exchange needs a server and a client secret. The device flow and the OAuth web flow are documented in the connect dialog and *not* faked. `api.github.com` does send `Access-Control-Allow-Origin: *`, which is why the pre-filled token grant works from a static page and why GitHub is the only service in the catalog whose state is “supported”.
+* **Fine-grained token permissions are not reported in headers.** The connect record says so, proves read access per repository with a real call, and every write still passes through the approval gate.
+* **Memory-only by default.** A credential disappears on reload unless the encrypted vault is enabled; the Connections view says which state it is in instead of leaving a dead “connected” badge.
 * **CORS**: a provider must allow browser calls. No proxy is bundled on purpose; a blocked provider will report a network/CORS error.
 * **Browser automation** (CDP, screenshots, clicking, forms) is **unavailable** in a static web app. Page *reading* works via `fetch` (CORS-limited) or an opt-in third-party reader.
 * **No sync**: move data with Export/Import (keys are never exported).

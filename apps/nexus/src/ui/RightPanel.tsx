@@ -73,6 +73,8 @@ export function RightPanel() {
   const tools = useMemo(() => { try { return allTools(); } catch { return []; } }, [customTools]); // eslint-disable-line react-hooks/exhaustive-deps
   const budget = conv?.tokenBudget ?? 32000;
   const toolEvents = conv?.messages.flatMap((m) => m.toolEvents ?? []).slice(-8) ?? [];
+  const connections = useStore((s) => s.connections);
+  const gh = connections[`github:${pid}`];
   return (
     <div className="flex h-full min-h-0 flex-col bg-panel">
       <div className="border-b border-line p-2.5"><Tabs value={tab} onChange={setTab} items={[{ id: "ctx", label: "Context", icon: "layers" }, { id: "act", label: "Activity", icon: "zap" }, { id: "tools", label: "Tools", icon: "tool" }]} /></div>
@@ -111,6 +113,13 @@ export function RightPanel() {
                 <div><div className="font-semibold">{fmtUsd(cu.$)}</div><div className="text-[10px] text-muted">{t("cost")}</div></div>
               </div>
               {project?.tokenBudget ? <><div className="flex justify-between pt-1 text-xs"><span>{t("Project budget")}</span><span>{fmtNum(pu)} / {fmtNum(project.tokenBudget)}</span></div><Meter value={pu} max={project.tokenBudget} /></> : <div className="text-[11px] text-muted">{tp("Project usage: {count} tokens (no budget set)", { count: fmtNum(pu) })}</div>}
+            </Card>
+            <Card className="space-y-1.5 p-3">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">{t("Connections")}</div>
+              {gh
+                ? <div className="flex items-center gap-2 text-sm"><Icon n="git" className="size-4 text-muted" /><span className="min-w-0 flex-1 truncate">@{gh.account}</span><Badge tone="ok">{t("connected")}</Badge></div>
+                : <div className="text-xs text-muted">{t("No account connected")}</div>}
+              <button type="button" onClick={() => patchSettings({ view: "connections" })} className="inline-flex items-center gap-1 text-xs text-accent hover:underline"><Icon n="link" className="size-3.5" />{gh ? t("Manage") : t("Connect GitHub")}</button>
             </Card>
             {conv && conv.messages.some((m) => m.attachments?.length) && (
               <Card className="space-y-1 p-3"><div className="text-[11px] font-semibold uppercase tracking-wide text-muted">{t("Attached files")}</div>

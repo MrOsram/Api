@@ -27,7 +27,7 @@ directly (EN / FA switch lives in the sidebar).
 
 | Path | What it is |
 |---|---|
-| `apps/nexus/` | Aroman — 20+ providers, Agent Studio, graph orchestrator, token budgeting, research, media, repo index, instrument strip |
+| `apps/nexus/` | Aroman — 20+ providers, Agent Studio, graph orchestrator, token budgeting, research, media, repo index, connections, instrument strip |
 | `scripts/build-site.mjs` | Builds `site/` = Aroman at the root + a `404.html` redirect |
 | `.github/workflows/deploy-pages.yml` | Typecheck → test → build → deploy to GitHub Pages on every push to `main` |
 
@@ -46,6 +46,24 @@ folder:
 npm run build            # writes ./site
 npx serve site -l 4173
 ```
+
+## Connecting GitHub without a backend
+
+**Connections** (sidebar, or `Ctrl K` → *Connect GitHub*) is the account surface the
+Repository view used to lack. One click opens GitHub's fine-grained token form
+**pre-filled** with the name, a 90-day expiry and exactly the permissions Aroman
+uses (`contents: read`, optionally `+ pull_requests: write`). The pasted token is
+verified against `api.github.com` before it is stored, recorded per project
+(account, token kind, scopes, live rate limit, proven repository access), and can
+be re-checked or revoked in place. Every write still goes through the approval
+gate.
+
+What is deliberately *not* offered is a “Sign in with GitHub” button that cannot
+work: GitHub's OAuth endpoints send no CORS headers, so the code exchange needs a
+server and a client secret — both of which this app does not have, on purpose. The
+dialog explains that, links the OAuth app page, and lists GitLab, Bitbucket,
+Notion, Slack, Linear and Vercel as **needs relay** with the measured reason,
+instead of hiding them or shipping a button that fails halfway.
 
 ## Using it
 

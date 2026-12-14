@@ -1,6 +1,6 @@
 import type { Agent, Conversation, Graph, ModelCaps, ModelInfo, Project, ProviderConn, RepoRef, Run, Skill } from "../core/types";
 import { parseSkillMd } from "../core/skills";
-import { getState, patchSettings, remove, setSecret, setState, toast, toastT, uid, update } from "./store";
+import { getState, githubToken, patchSettings, remove, setSecret, setState, toast, toastT, uid, update } from "./store";
 import { clearAll } from "../core/storage";
 import { newConn, mergeLive, modelKey, seedModels, inferKind, knownRef } from "../core/providers/catalog";
 import { ApiError, describeError, listModels, validateEndpoint } from "../core/providers/adapters";
@@ -170,18 +170,18 @@ export function saveSkill(s: Omit<Skill, "id" | "createdAt"> & { id?: string }):
 export async function addRepo(input: string, projectId: string): Promise<string> {
   const p = parseRepo(input);
   if (!p) throw new ApiError("invalid_config", "Use owner/name or a GitHub URL.");
-  const token = getState().secrets.github;
+  const token = githubToken(projectId);
   const info = await getRepo(p.owner, p.name, token);
   const { tree, truncated } = await getTree(p.owner, p.name, info.default_branch, token);
   const id = uid();
-  const repo: RepoRef = { id, owner: p.owner, name: p.name, branch: info.default_branch, defaultBranch: info.default_branch, addedAt: Date.now(), tree, truncated };
+  const repo: RepoRef = { id, owner: p.owner, name: p.name, branch: info.default_branch, defaultBranch: info.default_branch, addedAt: Date.now(), projectId, tree, truncated };
   update("repos", id, repo);
   updateProject(projectId, { repoId: id });
   return id;
 }
 export async function loadBranch(repoId: string, branch: string) {
   const r = getState().repos[repoId];
-  const { tree, truncated } = await getTree(r.owner, r.name, branch, getState().secrets.github);
+  const { tree, truncated } = await getTree(r.owner, r.name, branch, githubToken(r.projectId));
   update("repos", repoId, { ...r, branch, tree, truncated, indexedAt: undefined });
 }
 

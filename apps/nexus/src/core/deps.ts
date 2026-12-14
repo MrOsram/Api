@@ -4,7 +4,8 @@ import type { Agent, CustomTool, MediaItem, ModelInfo, Project, ProviderConn, Re
 export interface EngineDeps {
   models(): ModelInfo[];
   conns(): ProviderConn[];
-  secret(name: string): string | undefined;
+  /** A credential by name; `projectId` scopes per-project connections (GitHub). */
+  secret(name: string, projectId?: string): string | undefined;
   usageRecords(): UsageRecord[];
   recordUsage(r: UsageRecord): void;
   settings(): Settings;

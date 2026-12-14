@@ -191,7 +191,28 @@ export interface CustomTool { id: string; name: string; description: string; met
 export interface ToolConfig { enabled: boolean; requireApproval: boolean; maxCallsPerRun: number }
 export interface ToolLog { id: string; ts: number; tool: string; agentId?: string; args: string; output: string; error?: string; ms: number }
 
-export interface RepoRef { id: string; owner: string; name: string; branch: string; defaultBranch: string; addedAt: number; tree?: { path: string; type: string; size?: number; sha?: string }[]; indexedAt?: number; truncated?: boolean }
+export interface RepoRef { id: string; owner: string; name: string; branch: string; defaultBranch: string; addedAt: number; /** Project that attached it — decides which account's token is used. */ projectId?: string; tree?: { path: string; type: string; size?: number; sha?: string }[]; indexedAt?: number; truncated?: boolean }
+
+export type ConnectionService = "github" | "gitlab" | "bitbucket" | "notion" | "slack" | "linear" | "vercel";
+export type ConnectionAccess = "read" | "write";
+/** Public half of a verified external account; the credential stays in `secrets`. */
+export interface Connection {
+  id: string; // `${service}:${projectId}`
+  service: ConnectionService;
+  projectId: string;
+  account: string; // login / handle
+  displayName?: string;
+  avatar?: string;
+  tokenKind: "classic" | "fine-grained" | "oauth" | "unknown";
+  access: ConnectionAccess;
+  scopes: string[];
+  rateLimit?: { limit: number; remaining: number; resetAt: number };
+  /** Can the connected account see this repository? undefined = not known yet. */
+  canRead?: boolean;
+  canWrite?: boolean;
+  connectedAt: number;
+  lastVerifiedAt: number;
+}
 export interface MediaItem { id: string; kind: "image" | "video" | "audio" | "transcript"; prompt: string; modelKey: string; url?: string; text?: string; ts: number; projectId?: string; status: "pending" | "done" | "failed"; progress?: number; error?: string }
 export interface ResearchSource { n: number; title: string; url: string; snippet: string; credibility: "high" | "medium" | "low"; note?: string; year?: number }
 export interface Report { id: string; query: string; mode: string; markdown: string; sources: ResearchSource[]; ts: number; log: string[] }
