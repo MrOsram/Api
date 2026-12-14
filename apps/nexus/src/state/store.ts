@@ -84,37 +84,55 @@ function track(prev: State, next: State) {
   }
   if (dirty.size && !timer) timer = setTimeout(flush, 500);
 }
-async function flush() {
-  if (state.saving) return;
+let activeFlush: Promise<void> | undefined;
+async function flush(forceRetry = false): Promise<void> {
+  clearTimeout(timer);
   timer = undefined;
+  if (activeFlush) {
+    await activeFlush;
+    // A manual flush requested during an in-flight write must not silently
+    // return early. Retry once after that write settles, including settings-only
+    // failures; automatic timer calls simply let the active writer reschedule.
+    if (forceRetry) await flush(false);
+    return;
+  }
+
   const jobs = [...dirty.entries()];
   dirty.clear();
-  setState({ saving: true, storageError: undefined, persistenceError: undefined, storageMode: getStorageMode(), storageDurable: getStorageMode() === "indexeddb" || getStorageMode() === "localStorage" });
-  const failures: string[] = [];
-  clearTimeout(settingsTimer);
-  settingsTimer = undefined;
-  try { await setDoc("meta/settings", state.settings); }
-  catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
-  for (const [c, d] of jobs) {
-    const cur = state[c] as M<unknown>;
-    try {
-      await putMany(c, [...d.put].filter((k) => k in cur).map((id) => ({ id, value: cur[id] })), [...d.del]);
-    } catch (e) {
-      failures.push(e instanceof Error ? e.message : String(e));
-      const retry = dirty.get(c) ?? { put: new Set<string>(), del: new Set<string>() };
-      const latest = state[c] as M<unknown>;
-      for (const id of d.put) if (id in latest) { retry.put.add(id); retry.del.delete(id); }
-      for (const id of d.del) if (!(id in latest)) { retry.del.add(id); retry.put.delete(id); }
-      dirty.set(c, retry);
+  const task = (async () => {
+    const initialMode = getStorageMode();
+    setState({ saving: true, storageError: undefined, persistenceError: undefined, storageMode: initialMode, storageDurable: initialMode === "indexeddb" || initialMode === "localStorage" });
+    const failures: string[] = [];
+    clearTimeout(settingsTimer);
+    settingsTimer = undefined;
+    try { await setDoc("meta/settings", state.settings); }
+    catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
+    for (const [c, d] of jobs) {
+      const cur = state[c] as M<unknown>;
+      try {
+        await putMany(c, [...d.put].filter((k) => k in cur).map((id) => ({ id, value: cur[id] })), [...d.del]);
+      } catch (e) {
+        failures.push(e instanceof Error ? e.message : String(e));
+        const retry = dirty.get(c) ?? { put: new Set<string>(), del: new Set<string>() };
+        const latest = state[c] as M<unknown>;
+        for (const id of d.put) if (id in latest) { retry.put.add(id); retry.del.delete(id); }
+        for (const id of d.del) if (!(id in latest)) { retry.del.add(id); retry.put.delete(id); }
+        dirty.set(c, retry);
+      }
     }
+    // Only a confirmed write earns the SAVED indicator; failed changes remain queued for retry.
+    const storageError = failures.length ? failures.join("; ") : undefined;
+    const storageMode = getStorageMode();
+    setState({ saving: false, savedAt: failures.length ? state.savedAt : Date.now(), storageError, persistenceError: storageError, storageMode, storageDurable: storageMode === "indexeddb" || storageMode === "localStorage" });
+  })();
+  activeFlush = task;
+  try { await task; }
+  finally {
+    activeFlush = undefined;
+    if (dirty.size && !state.storageError && !timer) timer = setTimeout(() => { void flush(); }, 500);
   }
-  // Only a confirmed write earns the SAVED indicator; failed changes remain queued for retry.
-  const storageError = failures.length ? failures.join("; ") : undefined;
-  const storageMode = getStorageMode();
-  setState({ saving: false, savedAt: failures.length ? state.savedAt : Date.now(), storageError, persistenceError: storageError, storageMode, storageDurable: storageMode === "indexeddb" || storageMode === "localStorage" });
-  if (dirty.size && !failures.length && !timer) timer = setTimeout(flush, 500);
 }
-export const flushNow = () => flush();
+export const flushNow = () => flush(true);
 
 export function setState(p: Partial<State> | ((s: State) => Partial<State>)) {
   const prev = state;
@@ -150,40 +168,60 @@ export function toastT(template: string, values: Record<string, string | number>
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-3);
 
 // ---- vault (encrypted secrets) ----
-async function saveVault() {
-  if (!vaultPass) return;
+async function saveVault(secrets = state.secrets) {
+  const pass = vaultPass;
+  if (!pass) return;
   if (!await hasDurableStorage()) throw new Error("IndexedDB is unavailable; encrypted credentials cannot survive a reload in this browser.");
   const prev = await getDoc<VaultBlob>("meta/vault");
-  await setDoc("meta/vault", await encryptSecrets(state.secrets, vaultPass, prev?.salt));
+  await setDoc("meta/vault", await encryptSecrets(secrets, pass, prev?.salt));
   const storageMode = getStorageMode();
   setState({ storageMode, storageDurable: storageMode === "indexeddb" || storageMode === "localStorage", savedAt: Date.now() });
 }
-export async function enableVault(pass: string) {
-  if (!await hasDurableStorage()) throw new Error("IndexedDB is unavailable; encrypted credentials cannot survive a reload in this browser.");
-  const previousPass = vaultPass;
-  vaultPass = pass;
-  try { await setDoc("meta/vault", await encryptSecrets(state.secrets, pass)); }
-  catch (e) { vaultPass = previousPass; throw e; }
-  patchSettings({ persistSecrets: true });
-  setState({ vault: { exists: true, locked: false } });
+async function persistSettingsNow() {
   clearTimeout(settingsTimer);
   settingsTimer = undefined;
-  try { await setDoc("meta/settings", state.settings); }
-  catch (error) {
+  try {
+    await setDoc("meta/settings", state.settings);
+    const storageMode = getStorageMode();
+    setState({ storageMode, storageDurable: storageMode === "indexeddb" || storageMode === "localStorage", savedAt: Date.now() });
+  } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     setState({ storageError: message, persistenceError: message, storageMode: getStorageMode() });
     throw error;
   }
 }
-export async function disableVault() {
-  await delDoc("meta/vault");
+export function enableVault(pass: string): Promise<void> {
+  return enqueueVaultChange(async () => {
+    if (!await hasDurableStorage()) throw new Error("IndexedDB is unavailable; encrypted credentials cannot survive a reload in this browser.");
+    const previousPass = vaultPass;
+    vaultPass = pass;
+    try { await setDoc("meta/vault", await encryptSecrets(state.secrets, pass)); }
+    catch (error) {
+      vaultPass = previousPass;
+      const message = error instanceof Error ? error.message : String(error);
+      setState({ storageError: message, persistenceError: message, storageMode: getStorageMode() });
+      throw error;
+    }
+    patchSettings({ persistSecrets: true });
+    setState({ vault: { exists: true, locked: false } });
+    // The vault itself is already durable. Keep it unlocked if saving the setting
+    // fails, and surface the error so the user can retry without losing the key.
+    await persistSettingsNow();
+  });
+}
+async function disableVaultNow() {
+  try { await delDoc("meta/vault"); }
+  catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    setState({ storageError: message, persistenceError: message, storageMode: getStorageMode() });
+    throw error;
+  }
   vaultPass = null;
   patchSettings({ persistSecrets: false });
   setState({ vault: { exists: false, locked: false } });
-  clearTimeout(settingsTimer);
-  settingsTimer = undefined;
-  await setDoc("meta/settings", state.settings);
+  await persistSettingsNow();
 }
+export function disableVault(): Promise<void> { return enqueueVaultChange(disableVaultNow); }
 export function lockVault() { if (!state.vault.exists) return; vaultPass = null; setState({ secrets: {}, vault: { exists: true, locked: true } }); }
 export async function unlockVault(pass: string) {
   const blob = await getDoc<VaultBlob>("meta/vault");
@@ -196,27 +234,49 @@ export function setSecret(name: string, value: string | undefined) {
   setState((s) => { const n = { ...s.secrets }; if (value) n[name] = value; else delete n[name]; return { secrets: n }; });
 }
 /** Set a credential and wait for encrypted persistence when the vault is enabled. */
-export async function saveSecret(name: string, value: string | undefined) {
-  const persistNow = state.settings.persistSecrets && state.vault.exists;
-  if (persistNow && (!vaultPass || state.vault.locked)) {
-    throw new Error("The encrypted vault is not unlocked. Unlock it before saving credentials.");
-  }
-  const previous = state.secrets[name];
-  setSecret(name, value);
-  if (!persistNow) return;
-  clearTimeout(vaultTimer);
-  try { await saveVault(); }
-  catch (e) {
-    setSecret(name, previous);
+let secretSaveQueue: Promise<void> = Promise.resolve();
+function enqueueVaultChange<T>(change: () => Promise<T>): Promise<T> {
+  const operation = secretSaveQueue.then(change);
+  secretSaveQueue = operation.then(() => undefined, () => undefined);
+  return operation;
+}
+export function saveSecrets(next: Record<string, string> | ((previous: Record<string, string>) => Record<string, string>)): Promise<void> {
+  return enqueueVaultChange(async () => {
+    const previous = state.secrets;
+    const updated = typeof next === "function" ? next(previous) : next;
+    const persistNow = state.settings.persistSecrets && state.vault.exists;
+    if (persistNow && (!vaultPass || state.vault.locked)) {
+      throw new Error("The encrypted vault is not unlocked. Unlock it before changing credentials.");
+    }
+    setState({ secrets: updated });
+    if (!persistNow) return;
     clearTimeout(vaultTimer);
-    const message = e instanceof Error ? e.message : String(e);
-    setState({ storageError: message, persistenceError: message, storageMode: getStorageMode() });
-    throw new Error(`The credential could not be saved to the encrypted vault: ${message}`);
-  }
+    try { await saveVault(updated); }
+    catch (e) {
+      if (state.secrets === updated) setState({ secrets: previous });
+      clearTimeout(vaultTimer);
+      const message = e instanceof Error ? e.message : String(e);
+      setState({ storageError: message, persistenceError: message, storageMode: getStorageMode() });
+      throw new Error(`The credentials could not be saved to the encrypted vault: ${message}`);
+    }
+  });
+}
+export function saveSecret(name: string, value: string | undefined): Promise<void> {
+  return saveSecrets((previous) => {
+    const next = { ...previous };
+    if (value) next[name] = value;
+    else delete next[name];
+    return next;
+  }).catch((e) => { throw new Error(`The credential could not be saved: ${(e as Error).message}`); });
 }
 export const connectionOf = (service: ConnectionService, projectId?: string) =>
   projectId ? findConnection(state.connections, service, projectId) : undefined;
-export async function deleteAllKeys() { setState({ secrets: {} }); if (state.vault.exists) await disableVault(); }
+export function deleteAllKeys(): Promise<void> {
+  return enqueueVaultChange(async () => {
+    if (state.vault.exists) await disableVaultNow();
+    setState({ secrets: {} });
+  });
+}
 
 // ---- connections (verified external accounts) ----
 /**
@@ -416,16 +476,25 @@ export async function checkRepoAccess(projectId: string, owner: string, name: st
 }
 
 export async function disconnectGithub(projectId: string) {
+  const scopedName = secretName("github", projectId);
+  const remainingOtherConnections = Object.values(state.connections).some((c) => c.service === "github" && c.projectId !== projectId);
+  // Persist credential removal before changing the visible connection/tools;
+  // a locked or full vault must not leave a disconnected token behind on disk.
+  await saveSecrets((previous) => {
+    const next = { ...previous };
+    const hadScoped = !!next[scopedName];
+    delete next[scopedName];
+    // A legacy workspace credential must not become an invisible fallback after
+    // its last owning connection is removed.
+    if (!hadScoped || !remainingOtherConnections) delete next.github;
+    return next;
+  });
   uninstallGithubWriteTools(projectId);
-  const hadScoped = !!state.secrets[secretName("github", projectId)];
   remove("connections", connId("github", projectId));
-  setSecret(secretName("github", projectId), undefined);
-  // any remaining workspace-level key was adopted only through this connection;
-  // dropping the connection must not leave a hidden credential behind
-  const remaining = Object.values(state.connections).some((c) => c.service === "github");
-  if (!hadScoped || !remaining) setSecret("github", undefined);
   const proj = state.projects[projectId];
   if (proj?.repoId) update("projects", projectId, { ...proj, repoId: undefined });
+  await flushNow();
+  if (state.storageError) throw new Error(`Credential removed, but connection metadata could not be saved locally: ${state.storageError}`);
 }
 
 // ---- boot ----
