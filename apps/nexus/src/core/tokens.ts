@@ -1,4 +1,6 @@
 import type { ModelInfo, Usage } from "./types";
+import { digits } from "./i18n";
+import type { Lang } from "./types";
 
 /** Heuristic estimate (no tokenizer dependency). Always flagged `estimated` in usage records. */
 export function estimateTokens(text: string): number {
@@ -31,5 +33,5 @@ export function planBudget(inputTokens: number, reserveOut: number, window: numb
   return { status: "ok", inputTokens, window: win, remaining: remainingBudget };
 }
 
-export const fmtNum = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(2) + "M" : n >= 1e4 ? (n / 1e3).toFixed(1) + "k" : String(Math.round(n)));
-export const fmtUsd = (n: number) => (n === 0 ? "$0" : n < 0.01 ? "$" + n.toFixed(5) : "$" + n.toFixed(n < 1 ? 4 : 2));
+export const fmtNum = (n: number, lang?: Lang) => digits(n >= 1e6 ? (n / 1e6).toFixed(2) + "M" : n >= 1e4 ? (n / 1e3).toFixed(1) + "k" : String(Math.round(n)), lang);
+export const fmtUsd = (n: number, lang?: Lang) => digits(n === 0 ? "$0" : n < 0.01 ? "$" + n.toFixed(5) : "$" + n.toFixed(n < 1 ? 4 : 2), lang);

@@ -130,7 +130,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
             placeholder={t("Search views, chats, agents, actions…")}
             className="h-12 w-full min-w-0 bg-transparent text-[15px] outline-none placeholder:text-muted/70"
           />
-          <kbd className="hidden shrink-0 rounded border border-line px-1.5 py-0.5 text-[10px] text-muted sm:block">ESC</kbd>
+          <kbd className="hidden shrink-0 rounded border border-line px-1.5 py-0.5 text-[10px] text-muted sm:block">{t("ESC")}</kbd>
         </div>
         <ul role="listbox" className="max-h-[min(58vh,25rem)] overflow-y-auto p-1.5">
           {list.length === 0 && (

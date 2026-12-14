@@ -4,6 +4,7 @@ import { delDoc, getAll, getDoc, putMany, setDoc } from "../core/storage";
 import { decryptSecrets, encryptSecrets, type VaultBlob } from "../core/crypto";
 import { setDeps } from "../core/deps";
 import { requestApproval } from "../core/permissions";
+import { tp, translate } from "../core/i18n";
 
 export const COLLS = ["projects", "conversations", "agents", "graphs", "providers", "models", "skills", "customTools", "toolConfigs", "toolLogs", "usage", "media", "runs", "repos", "reports"] as const;
 type Coll = (typeof COLLS)[number];
@@ -84,8 +85,11 @@ export const patchSettings = (p: Partial<Settings>) => setState((s) => ({ settin
 let toastId = 0;
 export function toast(text: string, kind: "info" | "error" | "ok" = "info") {
   const id = ++toastId;
-  setState({ toast: { id, text, kind } });
+  setState({ toast: { id, text: translate(state.settings.lang, text), kind } });
   setTimeout(() => { if (state.toast?.id === id) setState({ toast: undefined }); }, kind === "error" ? 7000 : 3500);
+}
+export function toastT(template: string, values: Record<string, string | number>, kind: "info" | "error" | "ok" = "info") {
+  toast(tp(state.settings.lang, template, values), kind);
 }
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-3);
 

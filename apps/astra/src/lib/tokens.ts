@@ -1,4 +1,5 @@
 import type { Message, ModelSpec, RunMode } from './types';
+import { activeLangOf, type Lang } from './i18n';
 import type { WireMessage } from './api';
 
 /* Token estimation — deliberately conservative and always flagged as estimated
@@ -30,10 +31,15 @@ export function costOf(model: ModelSpec | undefined, input: number, output: numb
   return ((ip ?? 0) * billableIn + (op ?? 0) * output) / 1_000_000;
 }
 
-export const fmtTokens = (n: number) =>
-  n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}K` : `${n}`;
+/* Readouts follow the language of the chrome: Persian gets Persian digits, so a
+   dashboard full of Latin numerals does not look like a half-finished translation. */
+const digits = (s: string, lang: Lang) => (lang === 'fa' ? s.replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]) : s);
 
-export const fmtUsd = (n: number) => (n === 0 ? '$0.00' : n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`);
+export const fmtTokens = (n: number, lang: Lang = activeLangOf()) =>
+  digits(n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}K` : `${n}`, lang);
+
+export const fmtUsd = (n: number, lang: Lang = activeLangOf()) =>
+  digits(n === 0 ? '$0.00' : n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`, lang);
 
 /* --------------------------- context window engine -------------------------- */
 

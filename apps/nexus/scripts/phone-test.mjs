@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 const nexus = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const astraSrc = join(nexus, "..", "astra", "src");
 const mirror = join(nexus, "src", "_astra");
-const suites = ["src/__tests__/phone.test.tsx", "src/__tests__/phone.astra.test.tsx"];
+const suites = ["src/__tests__/phone.test.tsx", "src/__tests__/phone.astra.test.tsx", "src/__tests__/i18n.astra.test.tsx"];
 
 const run = (label) => {
   process.stdout.write(`\n▸ phone layout — ${label}\n`);

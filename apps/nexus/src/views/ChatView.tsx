@@ -17,6 +17,7 @@ const SUGGEST = [
 ];
 
 function ToolEvents({ m }: { m: Message }) {
+  const t = useT();
   if (!m.toolEvents?.length) return null;
   return (
     <div className="my-2 space-y-1.5">
@@ -30,7 +31,7 @@ function ToolEvents({ m }: { m: Message }) {
             {e.ms !== undefined && <span className="text-muted">{e.ms}ms</span>}
           </summary>
           <div className="space-y-1 border-t border-line p-2.5 font-mono text-[11px] text-muted" dir="ltr">
-            <div><b>args</b> {JSON.stringify(e.args, null, 1)}</div>
+            <div><b>{t("args")}</b> {JSON.stringify(e.args, null, 1)}</div>
             {(e.result || e.error) && <div className={e.error ? "text-red-400" : ""}><b>{e.error ? "error" : "result"}</b> {(e.error ?? e.result)!.slice(0, 1200)}</div>}
           </div>
         </details>
@@ -61,7 +62,7 @@ function MessageView({ m, conv, last }: { m: Message; conv: Conversation; last: 
         {m.attachments?.length ? <div className="mb-2 flex flex-wrap gap-2">{m.attachments.map((a) => a.kind === "image" ? <img key={a.id} src={a.dataUrl} alt={a.name} className="max-h-40 rounded-lg border border-line" /> : <Badge key={a.id}><Icon n="file" className="size-3" />{a.name}</Badge>)}</div> : null}
         {edit ? (
           <div className="space-y-2"><Textarea value={draft} rows={4} onChange={(e) => setDraft(e.target.value)} dir="auto" />
-            <div className="flex gap-2"><Btn s="sm" v="primary" onClick={() => { setEdit(false); void editAndResend(conv.id, m.id, draft); }}>Save & resend</Btn><Btn s="sm" v="ghost" onClick={() => setEdit(false)}>Cancel</Btn></div></div>
+            <div className="flex gap-2"><Btn s="sm" v="primary" onClick={() => { setEdit(false); void editAndResend(conv.id, m.id, draft); }}>{t("Save & resend")}</Btn><Btn s="sm" v="ghost" onClick={() => setEdit(false)}>{t("Cancel")}</Btn></div></div>
         ) : user ? <div dir="auto" className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{m.content}</div>
           : m.content ? <Markdown text={m.content} citations={m.citations} /> : m.streaming && !m.toolEvents?.length ? <Dots /> : null}
         {!user && <ToolEvents m={m} />}
@@ -80,12 +81,12 @@ function MessageView({ m, conv, last }: { m: Message; conv: Conversation; last: 
         {m.notice && m.notice !== "system" && <div className="mt-1.5 text-[11px] text-muted">{m.notice}</div>}
         {!user && !m.streaming && (m.usage || m.content) && (
           <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px] text-muted opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
-            <IconBtn n={copied ? "check" : "copy"} label="Copy" className="size-7" onClick={() => { void navigator.clipboard?.writeText(m.content); setCopied(true); setTimeout(() => setCopied(false), 1200); }} />
-            {last && <IconBtn n="refresh" label="Regenerate" className="size-7" onClick={() => void sendMessage(conv.id, { text: "", regenerate: true })} />}
+            <IconBtn n={copied ? "check" : "copy"} label={t("Copy")} className="size-7" onClick={() => { void navigator.clipboard?.writeText(m.content); setCopied(true); setTimeout(() => setCopied(false), 1200); }} />
+            {last && <IconBtn n="refresh" label={t("Regenerate")} className="size-7" onClick={() => void sendMessage(conv.id, { text: "", regenerate: true })} />}
             {m.usage && <span title={m.usage.estimated ? "Estimated by Nexus (provider reported no usage)" : "Reported by the provider"}>{fmtNum(m.usage.input)} in{m.usage.cached ? ` (${fmtNum(m.usage.cached)} cached)` : ""} · {fmtNum(m.usage.output)} out{m.usage.estimated ? " ~est" : ""} · {fmtUsd(m.cost ?? 0)}</span>}
           </div>
         )}
-        {user && !edit && <div className="mt-1 flex justify-end opacity-0 transition group-hover:opacity-100 focus-within:opacity-100"><IconBtn n="edit" label="Edit" className="size-7" onClick={() => { setDraft(m.content); setEdit(true); }} /></div>}
+        {user && !edit && <div className="mt-1 flex justify-end opacity-0 transition group-hover:opacity-100 focus-within:opacity-100"><IconBtn n="edit" label={t("Edit")} className="size-7" onClick={() => { setDraft(m.content); setEdit(true); }} /></div>}
       </div>
     </div>
   );
@@ -140,11 +141,11 @@ export function ChatView() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center gap-2 border-b border-line px-4 py-2 sm:px-6">
-        <input aria-label="Conversation title" value={conv.title} onChange={(e) => updateConversation(conv.id, { title: e.target.value })} className="min-w-0 flex-1 truncate bg-transparent text-sm font-medium outline-none" />
-        {conv.summary && <Badge tone="info" className="shrink-0" >summary active</Badge>}
+        <input aria-label={t("Conversation title")} value={conv.title} onChange={(e) => updateConversation(conv.id, { title: e.target.value })} className="min-w-0 flex-1 truncate bg-transparent text-sm font-medium outline-none" />
+        {conv.summary && <Badge tone="info" className="shrink-0" >{t("summary active")}</Badge>}
       </div>
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto py-3" onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120; }}>
-        {conv.messages.length === 0 && <div className="grid h-full place-items-center px-6 text-center text-sm text-muted"><div><Icon n="chat" className="mx-auto mb-2 size-8 opacity-40" />Start the conversation below.<br />Try <code className="text-accent">/research</code>, <code className="text-accent">/plan</code> or <code className="text-accent">@agent</code>.</div></div>}
+        {conv.messages.length === 0 && <div className="grid h-full place-items-center px-6 text-center text-sm text-muted"><div><Icon n="chat" className="mx-auto mb-2 size-8 opacity-40" />{t("Start the conversation below.")}<br />{t("Try")} <code className="text-accent">/research</code>, <code className="text-accent">/plan</code> {t("or")} <code className="text-accent">@agent</code>.</div></div>}
         {conv.messages.length > limit && <div className="mb-2 text-center"><Btn s="sm" v="ghost" onClick={() => setLimit(limit + 60)}>Show {Math.min(60, conv.messages.length - limit)} earlier messages</Btn></div>}
         {shown.map((m, i) => <MessageView key={m.id} m={m} conv={conv} last={i === shown.length - 1 && m.role === "assistant"} />)}
       </div>

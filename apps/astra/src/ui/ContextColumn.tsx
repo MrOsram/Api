@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useT } from '../lib/useT';
 import { useWorkspace } from '../store';
 import { cx, Btn, Chip, Icon, ICONS, Label } from './primitives';
 import { TEMPLATES } from '../lib/agents';
@@ -8,6 +9,7 @@ import { fmtTokens } from '../lib/tokens';
 import { notify } from './feedback';
 
 export default function ContextColumn({ onClose }: { onClose?: () => void } = {}) {
+  const T = useT();
   const { s, set, newConversation, removeConversation, addFromTemplate } = useWorkspace();
   const lang = s.settings.lang;
   const t = (k: string) => tr(lang, k);
@@ -28,11 +30,11 @@ export default function ContextColumn({ onClose }: { onClose?: () => void } = {}
   const head = (
     <div className="border-b border-rule px-3 py-2.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="mlabel">PROJECT</span>
-        <button onClick={() => onClose?.()} aria-label="Close"
+        <span className="mlabel">{T("PROJECT")}</span>
+        <button onClick={() => onClose?.()} aria-label={T("Close")}
           className="mlabel ms-auto border border-rule px-1.5 py-0.5 hover:border-signal hover:text-signal lg:hidden">✕</button>
         <select
-          value={s.activeProjectId} aria-label="Active project"
+          value={s.activeProjectId} aria-label={T("Active project")}
           onChange={(e) => set((p) => ({ ...p, activeProjectId: e.target.value }))}
           className="mono max-w-[140px] truncate border border-rule bg-panel2 px-1 py-0.5 text-[0.66rem] focus:border-blue focus:outline-none"
         >
@@ -43,10 +45,10 @@ export default function ContextColumn({ onClose }: { onClose?: () => void } = {}
             const pr = { id: `prj-${Date.now().toString(36)}`, name: `Project ${p.projects.length + 1}`, instructions: '', memory: [], budgetTokens: 200_000, budgetUsd: 20, createdAt: Date.now() };
             return { ...p, projects: [...p.projects, pr], activeProjectId: pr.id };
           })}
-          className="mlabel border border-rule px-1.5 py-0.5 hover:border-blue hover:text-blue" title="New project">＋</button>
+          className="mlabel border border-rule px-1.5 py-0.5 hover:border-blue hover:text-blue" title={T("New project")}>＋</button>
       </div>
       <div className="cond mt-1 truncate text-[0.95rem] font-bold uppercase tracking-[0.04em]">{project?.name}</div>
-      <div className="mlabel mt-1">{s.agents.length} AGENTS · {s.graphs.length} GRAPHS · {s.conversations.length} SESSIONS</div>
+      <div className="mlabel mt-1">{s.agents.length} {T("AGENTS")} · {s.graphs.length} {T("GRAPHS")} · {s.conversations.length} {T("SESSIONS")}</div>
       {project?.instructions && <div className="mt-1.5 border-s-2 border-blue ps-2 text-[0.7rem] leading-snug text-inks">{project.instructions.slice(0, 140)}</div>}
     </div>
   );
@@ -56,8 +58,8 @@ export default function ContextColumn({ onClose }: { onClose?: () => void } = {}
       <div className="flex items-center gap-2 border border-rule bg-panel px-2 py-1.5 focus-within:border-blue">
         <Icon d={ICONS.search} size={14} className="text-inkf" />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('ui.search')}
-          className="w-full bg-transparent text-[0.8rem] placeholder:text-inkf focus:outline-none" aria-label="Search" />
-        {q && <button onClick={() => setQ('')} className="mlabel hover:text-signal">CLR</button>}
+          className="w-full bg-transparent text-[0.8rem] placeholder:text-inkf focus:outline-none" aria-label={T("Search")} />
+        {q && <button onClick={() => setQ('')} className="mlabel hover:text-signal">{T("CLR")}</button>}
       </div>
     </div>
   );
@@ -90,19 +92,19 @@ export default function ContextColumn({ onClose }: { onClose?: () => void } = {}
                     const snapshot = s.conversations;
                     const wasActive = s.ui.activeConversationId === c.id;
                     removeConversation(c.id);
-                    notify(`Session “${c.title}” deleted`, 'info', () => set((p) => ({
+                    notify('Session “{title}” deleted'.replace('{title}', c.title), 'info', () => set((p) => ({
                       ...p,
                       conversations: snapshot,
                       ui: { ...p.ui, activeConversationId: wasActive ? c.id : p.ui.activeConversationId },
                     })));
                   }}
-                    className="p-1 opacity-100 transition-opacity hover:text-signal lg:opacity-0 lg:group-hover:opacity-100" role="button" aria-label="Delete">
+                    className="p-1 opacity-100 transition-opacity hover:text-signal lg:opacity-0 lg:group-hover:opacity-100" role="button" aria-label={T("Delete")}>
                     <Icon d={ICONS.trash} size={13} className="text-signal" />
                   </span>
                 </button>
               </li>
             ))}
-            {!conversations.length && <li className="px-3 py-6 text-center text-[0.78rem] text-inkf">No sessions match.</li>}
+            {!conversations.length && <li className="px-3 py-6 text-center text-[0.78rem] text-inkf">{T("No sessions match.")}</li>}
           </ul>
         </>
       )}
@@ -110,11 +112,11 @@ export default function ContextColumn({ onClose }: { onClose?: () => void } = {}
       {view === 'agents' && (
         <>
           <div className="grid grid-cols-2 gap-1.5 border-b border-rule px-3 py-2">
-            <Btn variant="primary" onClick={() => addFromTemplate('coding')}>FROM TEMPLATE</Btn>
-            <Btn onClick={() => set((p) => ({ ...p, ui: { ...p.ui, view: 'agents', editingAgentId: '__new__' } }))}>BLANK</Btn>
+            <Btn variant="primary" onClick={() => addFromTemplate('coding')}>{T("FROM TEMPLATE")}</Btn>
+            <Btn onClick={() => set((p) => ({ ...p, ui: { ...p.ui, view: 'agents', editingAgentId: '__new__' } }))}>{T("BLANK")}</Btn>
           </div>
           <div className="border-b border-rule px-3 py-2">
-            <Label className="mb-1.5">Templates</Label>
+            <Label className="mb-1.5">{T("Templates")}</Label>
             <div className="flex flex-wrap gap-1">
               {TEMPLATES.map((tp) => (
                 <button key={tp.id} onClick={() => addFromTemplate(tp.id)} title={tp.description}
@@ -132,13 +134,13 @@ export default function ContextColumn({ onClose }: { onClose?: () => void } = {}
                     s.ui.editingAgentId === a.id && 'bg-bluep')}>
                   <span className="mono flex h-6 w-6 shrink-0 items-center justify-center text-[0.58rem] font-semibold text-white" style={{ background: a.color }}>{a.avatar}</span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[0.79rem]">{a.name}</span>
+                    <span className="block truncate text-[0.79rem]">{T(a.name)}</span>
                     <span className="mlabel block">{a.role} · {a.modelId}</span>
                   </span>
                 </button>
               </li>
             ))}
-            {!agents.length && <li className="px-3 py-6 text-center text-[0.78rem] text-inkf">No agents match.</li>}
+            {!agents.length && <li className="px-3 py-6 text-center text-[0.78rem] text-inkf">{T("No agents match.")}</li>}
           </ul>
           {agents.length > 300 && <div className="mlabel border-t border-rule px-3 py-2">SHOWING 300 OF {agents.length} — NARROW THE SEARCH</div>}
         </>
@@ -165,7 +167,7 @@ export default function ContextColumn({ onClose }: { onClose?: () => void } = {}
             })}
           </ul>
           <div className="px-3 py-2">
-            <Label className="mb-1.5">Add node</Label>
+            <Label className="mb-1.5">{T("Add node")}</Label>
             <div className="max-h-64 space-y-1 overflow-y-auto">
               {s.agents.slice(0, 120).map((a) => (
                 <button key={a.id}
@@ -178,7 +180,7 @@ export default function ContextColumn({ onClose }: { onClose?: () => void } = {}
                   }}
                   className="flex w-full items-center gap-2 border border-rule px-2 py-1 text-start hover:border-blue">
                   <span className="h-2 w-2 shrink-0" style={{ background: a.color }} />
-                  <span className="truncate text-[0.74rem]">{a.name}</span>
+                  <span className="truncate text-[0.74rem]">{T(a.name)}</span>
                   <span className="mlabel ms-auto">{a.category.slice(0, 8).toUpperCase()}</span>
                 </button>
               ))}
@@ -210,15 +212,15 @@ export default function ContextColumn({ onClose }: { onClose?: () => void } = {}
       {view === 'ops' && (
         <div className="space-y-3 px-3 py-3">
           <div className="border border-rule bg-panel2 p-2.5">
-            <Label className="mb-1.5">Session usage</Label>
+            <Label className="mb-1.5">{T("Session usage")}</Label>
             <div className="mono space-y-1 text-[0.74rem]">
-              <div className="flex justify-between"><span className="mlabel">RECORDS</span><span>{s.usage.length}</span></div>
-              <div className="flex justify-between"><span className="mlabel">TOOLS</span><span>{s.tools.filter((x) => x.enabled).length}/{s.tools.length}</span></div>
-              <div className="flex justify-between"><span className="mlabel">SKILLS</span><span>{s.skills.length}</span></div>
+              <div className="flex justify-between"><span className="mlabel">{T("RECORDS")}</span><span>{s.usage.length}</span></div>
+              <div className="flex justify-between"><span className="mlabel">{T("TOOLS")}</span><span>{s.tools.filter((x) => x.enabled).length}/{s.tools.length}</span></div>
+              <div className="flex justify-between"><span className="mlabel">{T("SKILLS")}</span><span>{s.skills.length}</span></div>
             </div>
           </div>
           <div className="border border-rule bg-panel2 p-2.5">
-            <Label className="mb-1.5">Honest availability</Label>
+            <Label className="mb-1.5">{T("Honest availability")}</Label>
             <ul className="space-y-1.5">
               {s.tools.filter((x) => x.availability !== 'native').slice(0, 8).map((tool) => (
                 <li key={tool.id} className="text-[0.7rem] leading-snug">
@@ -238,12 +240,12 @@ export default function ContextColumn({ onClose }: { onClose?: () => void } = {}
             <p className="text-[0.72rem] leading-snug text-inks">{t('cn.ro')} Uses your personal access token against api.github.com, read-only by default.</p>
           </div>
           <div className="border border-rule bg-panel2 p-2.5">
-            <Label className="mb-1.5">Browser automation</Label>
-            <p className="text-[0.72rem] leading-snug text-inks">A web page cannot reach Chromium tabs or CDP. Shown as unavailable until an extension or automation provider is connected.</p>
+            <Label className="mb-1.5">{T("Browser automation")}</Label>
+            <p className="text-[0.72rem] leading-snug text-inks">{T("A web page cannot reach Chromium tabs or CDP. Shown as unavailable until an extension or automation provider is connected.")}</p>
           </div>
           <div className="border border-rule bg-panel2 p-2.5">
-            <Label className="mb-1.5">Research</Label>
-            <p className="text-[0.72rem] leading-snug text-inks">Runs through your model’s native web-search tool or your own search API key. No fabricated results.</p>
+            <Label className="mb-1.5">{T("Research")}</Label>
+            <p className="text-[0.72rem] leading-snug text-inks">{T("Runs through your model’s native web-search tool or your own search API key. No fabricated results.")}</p>
           </div>
         </div>
       )}
@@ -251,25 +253,25 @@ export default function ContextColumn({ onClose }: { onClose?: () => void } = {}
       {view === 'settings' && (
         <div className="space-y-3 px-3 py-3">
           <div className="flex items-center justify-between border border-rule bg-panel2 px-2.5 py-2">
-            <span className="mlabel">THEME</span>
+            <span className="mlabel">{T("THEME")}</span>
             <button onClick={() => set((p) => ({ ...p, settings: { ...p.settings, theme: p.settings.theme === 'vellum' ? 'board' : 'vellum' } }))}
               className="mono border border-rule px-2 py-0.5 text-[0.68rem] hover:border-blue hover:text-blue">
               {s.settings.theme.toUpperCase()}
             </button>
           </div>
           <div className="flex items-center justify-between border border-rule bg-panel2 px-2.5 py-2">
-            <span className="mlabel">LANGUAGE</span>
+            <span className="mlabel">{T("LANGUAGE")}</span>
             <button onClick={() => set((p) => ({ ...p, settings: { ...p.settings, lang: p.settings.lang === 'en' ? 'fa' : 'en' } }))}
               className="mono border border-rule px-2 py-0.5 text-[0.68rem] hover:border-blue hover:text-blue">
               {s.settings.lang === 'en' ? 'ENGLISH' : 'فارسی'}
             </button>
           </div>
           <div className="border border-rule bg-panel2 p-2.5">
-            <Label className="mb-1.5">Security status</Label>
+            <Label className="mb-1.5">{T("Security status")}</Label>
             <div className="space-y-1.5">
               <Chip tone={s.settings.persistKeys ? 'warn' : 'ok'}>{s.settings.persistKeys ? 'KEYS ENCRYPTED AT REST' : 'KEYS SESSION-ONLY'}</Chip>
-              <Chip tone="ok">NO TELEMETRY</Chip>
-              <Chip tone="ok">NO BACKEND</Chip>
+              <Chip tone="ok">{T("NO TELEMETRY")}</Chip>
+              <Chip tone="ok">{T("NO BACKEND")}</Chip>
             </div>
           </div>
         </div>

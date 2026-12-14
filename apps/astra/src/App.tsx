@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { useT } from './lib/useT';
 import { WorkspaceProvider, useWorkspace, type ViewId } from './store';
 import { Rail, MobileBar, Ticker, InstrumentStrip, MobileNav, NavDrawer, usePaletteActions } from './ui/Shell';
 import { CommandPalette, Toasts, usePaletteHotkey, useUndoShortcut } from './ui/feedback';
@@ -11,7 +12,7 @@ import OpsView from './ui/OpsView';
 import ConnectView from './ui/ConnectView';
 import SettingsView from './ui/SettingsView';
 import { cx, Icon, ICONS } from './ui/primitives';
-import { dirOf } from './lib/i18n';
+import { dirOf, setActiveLang } from './lib/i18n';
 
 const VIEWS_MAP: Record<ViewId, () => ReactNode> = {
   chat: ChatView, agents: AgentsView, graph: GraphView,
@@ -22,6 +23,7 @@ type Sheet = null | 'context' | 'strip';
 
 
 function Body() {
+  const T = useT();
   const { s, set, ready, newConversation, undo, redo } = useWorkspace();
   const [sheet, setSheet] = useState<Sheet>(null);
   const [nav, setNav] = useState(false);
@@ -48,6 +50,7 @@ function Body() {
   /* theme, direction, density and font scale are applied at the document root */
   useEffect(() => {
     const root = document.documentElement;
+    setActiveLang(s.settings.lang);
     root.lang = s.settings.lang;
     root.dir = dirOf(s.settings.lang);
     root.style.setProperty('--fs', String(s.settings.fontScale));
@@ -85,7 +88,7 @@ function Body() {
   if (!ready) {
     return (
       <div className="flex h-full items-center justify-center bg-paper">
-        <div className="mono text-[0.8rem] tracking-[0.2em] text-inks">OPENING WORKSPACE…</div>
+        <div className="mono text-[0.8rem] tracking-[0.2em] text-inks">{T("OPENING WORKSPACE…")}</div>
       </div>
     );
   }
@@ -134,8 +137,8 @@ function Body() {
             {showLeft && (
               <button
                 onClick={() => set((p) => ({ ...p, ui: { ...p.ui, leftOpen: !p.ui.leftOpen } }))}
-                title="Toggle context column"
-                aria-label="Toggle context column"
+                title={T("Toggle context column")}
+                aria-label={T("Toggle context column")}
                 aria-expanded={s.ui.leftOpen}
                 className="mlabel sticky top-0 z-10 hidden h-full w-6 shrink-0 items-start justify-center border-e border-rule bg-panel2 pt-3 hover:text-blue lg:flex"
               >{s.ui.leftOpen ? '‹' : '›'}</button>
@@ -171,8 +174,8 @@ function Body() {
               <span className="cond text-[0.9rem] font-bold uppercase tracking-[0.08em]">
                 {sheet === 'context' ? 'Context' : 'Instrument strip'}
               </span>
-              <button onClick={() => setSheet(null)} className="mlabel flex items-center gap-1.5 border border-rule px-2 py-1 hover:border-signal hover:text-signal" aria-label="Close">
-                CLOSE <Icon d={ICONS.close} size={11} />
+              <button onClick={() => setSheet(null)} className="mlabel flex items-center gap-1.5 border border-rule px-2 py-1 hover:border-signal hover:text-signal" aria-label={T("Close")}>
+                {T("CLOSE")} <Icon d={ICONS.close} size={11} />
               </button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">

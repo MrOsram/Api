@@ -94,7 +94,7 @@ export default function App() {
 
   return (
     <div className="flex h-full overflow-hidden bg-bg text-fg">
-      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-[80] focus:m-2 focus:rounded focus:bg-accent focus:px-3 focus:py-1 focus:text-white">Skip to content</a>
+      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-[80] focus:m-2 focus:rounded focus:bg-accent focus:px-3 focus:py-1 focus:text-white">{t("Skip to content")}</a>
       {desktop && st.leftOpen && <aside style={{ width: st.leftW }} className="hidden shrink-0 md:block"><Sidebar /></aside>}
       {desktop && st.leftOpen && <Resizer side="left" onDrag={(dx) => patchSettings({ leftW: Math.max(220, Math.min(420, st.leftW + dx)) })} />}
       {drawer === "left" && (
@@ -102,20 +102,20 @@ export default function App() {
       )}
       <main id="main" className="relative flex min-w-0 flex-1 flex-col">
         <div className="flex h-11 shrink-0 items-center gap-1 border-b border-line px-2 pt-[env(safe-area-inset-top)] md:hidden" style={{ height: "calc(2.75rem + env(safe-area-inset-top))" }}>
-          <IconBtn n="menu" label="Open menu" onClick={() => setDrawer("left")} />
+          <IconBtn n="menu" label={t("Open menu")} onClick={() => setDrawer("left")} />
           <span className="flex-1 truncate text-center text-sm font-semibold">Nexus</span>
-          <IconBtn n="search" label="Search (Ctrl+K)" onClick={() => setPalette(true)} />
-          <IconBtn n="layers" label="Context panel" onClick={() => setDrawer("right")} className={cn(st.view !== "chat" && "invisible")} />
+          <IconBtn n="search" label={t("Search (Ctrl+K)")} onClick={() => setPalette(true)} />
+          <IconBtn n="layers" label={t("Context panel")} onClick={() => setDrawer("right")} className={cn(st.view !== "chat" && "invisible")} />
         </div>
         <div className="hidden h-11 shrink-0 items-center gap-2 border-b border-line px-3 md:flex">
-          <IconBtn n="panelL" label="Toggle sidebar (Ctrl+B)" active={st.leftOpen} onClick={() => patchSettings({ leftOpen: !st.leftOpen })} />
+          <IconBtn n="panelL" label={t("Toggle sidebar (Ctrl+B)")} active={st.leftOpen} onClick={() => patchSettings({ leftOpen: !st.leftOpen })} />
           <button onClick={() => setPalette(true)}
             className="group flex h-7 w-full max-w-sm items-center gap-2 rounded-lg border border-line bg-panel2 px-2.5 text-xs text-muted transition hover:border-accent/40 hover:text-fg">
             <Icon n="search" className="size-3.5" />
             <span className="flex-1 truncate text-start">{t("Search or jump to…")}</span>
             <kbd className="rounded border border-line bg-bg px-1 py-0.5 text-[10px] text-muted">Ctrl K</kbd>
           </button>
-          <IconBtn n="panelR" label="Toggle context panel" active={st.rightOpen} onClick={() => patchSettings({ rightOpen: !st.rightOpen })} className={cn(st.view !== "chat" && "invisible")} />
+          <IconBtn n="panelR" label={t("Toggle context panel")} active={st.rightOpen} onClick={() => patchSettings({ rightOpen: !st.rightOpen })} className={cn(st.view !== "chat" && "invisible")} />
         </div>
         <div className="min-h-0 flex-1"><View id={st.view} /></div>
       </main>

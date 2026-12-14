@@ -1,4 +1,5 @@
 import React from 'react';
+import { useT } from '../lib/useT';
 import { clsx } from 'clsx';
 
 export const cx = clsx;
@@ -71,7 +72,7 @@ export function TextArea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement
 }
 
 export function Select(props: React.SelectHTMLAttributes<HTMLSelectElement>) {
-  return <select {...props} className={cx(inputCls, 'appearance-none pr-7', props.className)} />;
+  return <select {...props} className={cx(inputCls, 'appearance-none pe-7', props.className)} />;
 }
 
 export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label?: string }) {
@@ -122,7 +123,7 @@ export function Tabs<T extends string>({ tabs, active, onChange }: { tabs: { id:
             active === t.id ? 'border-signal text-ink' : 'border-transparent text-inkf hover:text-ink')}
         >
           {t.label}
-          {t.badge && <span className="mono ml-1.5 text-[0.62rem] text-inkf">{t.badge}</span>}
+          {t.badge && <span className="mono ms-1.5 text-[0.62rem] text-inkf">{t.badge}</span>}
         </button>
       ))}
     </div>
@@ -130,6 +131,7 @@ export function Tabs<T extends string>({ tabs, active, onChange }: { tabs: { id:
 }
 
 export function Modal({ open, onClose, title, code, children, width = 'max-w-lg' }: { open: boolean; onClose: () => void; title: string; code?: string; children: React.ReactNode; width?: string }) {
+  const T = useT();
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink/35 p-2 pt-[max(0.5rem,env(safe-area-inset-top))] backdrop-blur-[1px] sm:p-4 sm:pt-[8vh]" onClick={onClose}>
@@ -139,7 +141,7 @@ export function Modal({ open, onClose, title, code, children, width = 'max-w-lg'
             <h2 className="cond text-base font-bold uppercase tracking-[0.05em]">{title}</h2>
             {code && <span className="mlabel">{code}</span>}
           </div>
-          <button onClick={onClose} className="mlabel hover:text-signal" aria-label="Close">ESC ✕</button>
+          <button onClick={onClose} className="mlabel hover:text-signal" aria-label={T("Close")}>ESC ✕</button>
         </header>
         <div className="max-h-[calc(100dvh-8rem)] overflow-y-auto overscroll-contain p-4 sm:max-h-[72vh]">{children}</div>
       </div>
@@ -148,8 +150,9 @@ export function Modal({ open, onClose, title, code, children, width = 'max-w-lg'
 }
 
 export function Bool3({ v }: { v: true | false | 'unknown' }) {
-  if (v === true) return <span className="mono text-ok">YES</span>;
-  if (v === false) return <span className="mono text-inkf">NO</span>;
+  const T = useT();
+  if (v === true) return <span className="mono text-ok">{T("YES")}</span>;
+  if (v === false) return <span className="mono text-inkf">{T("NO")}</span>;
   return <span className="mono text-warn">?</span>;
 }
 

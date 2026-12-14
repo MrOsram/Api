@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useT } from '../lib/useT';
 import { useWorkspace, type ViewId } from '../store';
 import { cx, Icon, ICONS, Label, Chip } from './primitives';
-import { tr } from '../lib/i18n';
+import { tp, tr } from '../lib/i18n';
 import { KeyVault } from '../lib/storage';
 import { fmtTokens, fmtUsd } from '../lib/tokens';
 import type { PaletteAction } from './feedback';
@@ -31,12 +32,13 @@ export function Mark({ size = 26, className }: { size?: number; className?: stri
 }
 
 export function Rail() {
+  const T = useT();
   const { s, set, updateSettings } = useWorkspace();
   const lang = s.settings.lang;
   const t = (k: string) => tr(lang, k);
   return (
-    <nav className="z-30 flex w-14 shrink-0 flex-col items-center border-e border-rule bg-panel2 py-2" aria-label="Primary">
-      <div className="mb-3 text-blue" title="Astra Workbench"><Mark /></div>
+    <nav className="z-30 flex w-14 shrink-0 flex-col items-center border-e border-rule bg-panel2 py-2" aria-label={T("Primary")}>
+      <div className="mb-3 text-blue" title={T("Astra Workbench")}><Mark /></div>
       <div className="flex flex-1 flex-col gap-0.5">
         {VIEWS.map((v) => (
           <button
@@ -56,7 +58,7 @@ export function Rail() {
         className="mono mb-1 flex h-9 w-10 items-center justify-center border border-rule text-[0.68rem] text-inks hover:border-blue hover:text-blue"
       >{s.settings.lang === 'en' ? 'فا' : 'EN'}</button>
       <button
-        title="Toggle theme"
+        title={T("Toggle theme")}
         onClick={() => updateSettings({ theme: s.settings.theme === 'vellum' ? 'board' : 'vellum' })}
         className="flex h-9 w-10 items-center justify-center border border-rule text-inks hover:border-blue hover:text-blue"
       ><Icon d={s.settings.theme === 'vellum' ? ICONS.sun : ICONS.lock} size={15} /></button>
@@ -67,6 +69,7 @@ export function Rail() {
 /* ------------------------------ bottom ticker ----------------------------- */
 
 export function Ticker() {
+  const T = useT();
   const { s } = useWorkspace();
   const [clock, setClock] = useState(() => new Date());
   useEffect(() => {
@@ -93,25 +96,25 @@ export function Ticker() {
   );
 
   return (
-    <footer className="z-30 flex h-8 shrink-0 items-stretch overflow-x-auto border-t border-rule bg-panel2" aria-label="Status">
+    <footer className="z-30 flex h-8 shrink-0 items-stretch overflow-x-auto border-t border-rule bg-panel2" aria-label={T("Status")}>
       <div className="flex shrink-0 items-center gap-2 border-e border-rule px-3">
         <span className={cx('h-1.5 w-1.5 rounded-full', totals.fails ? 'bg-signal blink' : 'bg-ok')} />
-        <span className="mlabel text-inks">{totals.fails ? `${totals.fails} FAILED` : 'NOMINAL'}</span>
+        <span className="mlabel text-inks">{totals.fails ? `${totals.fails} ${T("FAILED")}` : T("NOMINAL")}</span>
       </div>
-      {cell('TOK IN', fmtTokens(totals.input))}
-      {cell('TOK OUT', fmtTokens(totals.output), 'text-blue')}
-      {cell('CACHED', fmtTokens(totals.cached), 'text-ok')}
-      {cell('COST', fmtUsd(totals.cost), 'text-signal')}
-      {cell('CTX', `${ctxPct}%`, ctxPct > 85 ? 'text-warn' : undefined)}
-      {cell('AGENTS', s.agents.length)}
-      {cell('GRAPH NODES', s.graphs.reduce((a, g) => a + g.nodes.length, 0))}
-      {cell('PROVIDERS LIVE', `${providersOk}/${s.providers.length}`, providersOk ? 'text-ok' : 'text-warn')}
-      {cell('KEYS IN RAM', keysInMemory, keysInMemory ? 'text-warn' : 'text-inkf')}
-      {cell('MODE', (conv?.mode || 'ask').toUpperCase())}
+      {cell(T('TOK IN'), fmtTokens(totals.input))}
+      {cell(T('TOK OUT'), fmtTokens(totals.output), 'text-blue')}
+      {cell(T('CACHED'), fmtTokens(totals.cached), 'text-ok')}
+      {cell(T('COST'), fmtUsd(totals.cost), 'text-signal')}
+      {cell(T('CTX'), `${ctxPct}%`, ctxPct > 85 ? 'text-warn' : undefined)}
+      {cell(T('AGENTS'), s.agents.length)}
+      {cell(T('GRAPH NODES'), s.graphs.reduce((a, g) => a + g.nodes.length, 0))}
+      {cell(T('PROVIDERS LIVE'), `${providersOk}/${s.providers.length}`, providersOk ? 'text-ok' : 'text-warn')}
+      {cell(T('KEYS IN RAM'), keysInMemory, keysInMemory ? 'text-warn' : 'text-inkf')}
+      {cell(T('MODE'), (conv?.mode || 'ask').toUpperCase())}
       <div className="flex-1" />
       <div className="flex shrink-0 items-center gap-3 border-s border-rule px-3">
         <SaveState />
-        <span className="mlabel hidden xl:inline">LOCAL-FIRST · NO BACKEND</span>
+        <span className="mlabel hidden xl:inline">{T("LOCAL-FIRST · NO BACKEND")}</span>
         <span className="mono text-[0.72rem]">{clock.toTimeString().slice(0, 8)}</span>
       </div>
     </footer>
@@ -121,6 +124,7 @@ export function Ticker() {
 /* --------------------------- right instrument strip ------------------------ */
 
 export function InstrumentStrip() {
+  const T = useT();
   const { s, stop, regenerate } = useWorkspace();
   const lang = s.settings.lang;
   const t = (k: string) => tr(lang, k);
@@ -144,15 +148,15 @@ export function InstrumentStrip() {
   ] as const) : [];
 
   return (
-    <aside className="flex w-full flex-col gap-2 overflow-y-auto border-s border-rule bg-panel2 p-3" aria-label="Instruments">
+    <aside className="flex w-full flex-col gap-2 overflow-y-auto border-s border-rule bg-panel2 p-3" aria-label={T("Instruments")}>
       <div className="flex items-baseline justify-between">
-        <span className="cond text-[0.82rem] font-bold uppercase tracking-[0.08em]">Instrument strip</span>
-        <span className="mlabel">PNL-01</span>
+        <span className="cond text-[0.82rem] font-bold uppercase tracking-[0.08em]">{T("Instrument strip")}</span>
+        <span className="mlabel">{T("PNL-01")}</span>
       </div>
 
       <section className="border border-rule bg-panel p-2.5">
-        <Label className="mb-1.5">Selected model</Label>
-        <div className="mono truncate text-[0.82rem] font-medium">{model?.id || '— none —'}</div>
+        <Label className="mb-1.5">{T("Selected model")}</Label>
+        <div className="mono truncate text-[0.82rem] font-medium">{model?.id || T("— none —")}</div>
         <div className="mt-0.5 truncate text-[0.7rem] text-inks">{provider?.name}{model?.source === 'unknown' ? ' · specs unverified' : ''}</div>
         <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1">
           {caps.map(([k, v]) => (
@@ -166,17 +170,17 @@ export function InstrumentStrip() {
 
       <section className="border border-rule bg-panel p-2.5">
         <div className="mb-1.5 flex items-baseline justify-between">
-          <Label>Context budget</Label>
+          <Label>{T("Context budget")}</Label>
           <span className="mono text-[0.7rem]">{conv?.contextTokens.toLocaleString() ?? 0} / {(conv?.budgetTokens ?? 0).toLocaleString()}</span>
         </div>
         <div className="h-2 w-full border border-rule bg-panel2">
           <div className={cx('h-full transition-[width] duration-300', pct > 85 ? 'bg-signal' : 'bg-blue')} style={{ width: `${pct}%` }} />
         </div>
-        <div className="mlabel mt-1.5">{pct > 85 ? 'OVER BUDGET — CONTEXT WILL BE PRUNED' : 'SLIDING WINDOW ACTIVE'}</div>
+        <div className="mlabel mt-1.5">{pct > 85 ? T("OVER BUDGET — CONTEXT WILL BE PRUNED") : T("SLIDING WINDOW ACTIVE")}</div>
       </section>
 
       <section className="border border-rule bg-panel p-2.5">
-        <Label className="mb-1.5">Active agent</Label>
+        <Label className="mb-1.5">{T("Active agent")}</Label>
         {agent ? (
           <div className="flex items-center gap-2">
             <span className="mono flex h-7 w-7 items-center justify-center text-[0.62rem] font-semibold text-white" style={{ background: agent.color }}>{agent.avatar}</span>
@@ -185,7 +189,7 @@ export function InstrumentStrip() {
               <div className="mlabel">{agent.role} · {agent.permissions}</div>
             </div>
           </div>
-        ) : <div className="text-[0.75rem] text-inkf">Direct chat — no agent bound. Pick one from Agents.</div>}
+        ) : <div className="text-[0.75rem] text-inkf">{T("Direct chat — no agent bound. Pick one from Agents.")}</div>}
         <div className="mt-2 flex flex-wrap gap-1">
           {agent?.tools.slice(0, 6).map((tl) => <Chip key={tl}>{tl}</Chip>)}
           {agent && agent.tools.length > 6 && <Chip>+{agent.tools.length - 6}</Chip>}
@@ -193,14 +197,14 @@ export function InstrumentStrip() {
       </section>
 
       <section className="border border-rule bg-panel p-2.5">
-        <Label className="mb-1.5">Last exchange</Label>
+        <Label className="mb-1.5">{T("Last exchange")}</Label>
         {last?.usage ? (
           <div className="grid grid-cols-3 gap-2">
-            <div><div className="mlabel">IN</div><div className="mono text-[0.8rem]">{last.usage.input || '≈'}{last.usage.estimated ? '~' : ''}</div></div>
-            <div><div className="mlabel">OUT</div><div className="mono text-[0.8rem]">{last.usage.output || '≈'}{last.usage.estimated ? '~' : ''}</div></div>
-            <div><div className="mlabel">CACHE</div><div className="mono text-[0.8rem]">{last.usage.cached}</div></div>
+            <div><div className="mlabel">{T("IN")}</div><div className="mono text-[0.8rem]">{last.usage.input || '≈'}{last.usage.estimated ? '~' : ''}</div></div>
+            <div><div className="mlabel">{T("OUT")}</div><div className="mono text-[0.8rem]">{last.usage.output || '≈'}{last.usage.estimated ? '~' : ''}</div></div>
+            <div><div className="mlabel">{T("CACHE")}</div><div className="mono text-[0.8rem]">{last.usage.cached}</div></div>
           </div>
-        ) : <div className="text-[0.75rem] text-inkf">No completion yet.</div>}
+        ) : <div className="text-[0.75rem] text-inkf">{T("No completion yet.")}</div>}
         {last?.error && <div className="mt-2 border border-signal/50 bg-signal/8 p-2 text-[0.72rem] leading-snug text-signal">{last.error}</div>}
         <div className="mt-2 flex gap-1.5">
           <button onClick={() => void regenerate()} disabled={!conv?.messages.length} className="mlabel border border-rule px-2 py-1 hover:border-blue hover:text-blue disabled:opacity-40">{t('chat.regenerate')}</button>
@@ -209,7 +213,7 @@ export function InstrumentStrip() {
       </section>
 
       <section className="border border-rule bg-panel p-2.5">
-        <Label className="mb-1.5">Provider health</Label>
+        <Label className="mb-1.5">{T("Provider health")}</Label>
         <ul className="space-y-1">
           {s.providers.slice(0, 6).map((p) => (
             <li key={p.id} className="flex items-center justify-between gap-2">
@@ -236,6 +240,7 @@ export function MobileBar({ onMenu, onContext, onStrip, showContext, showStrip }
   showContext: boolean;
   showStrip: boolean;
 }) {
+  const T = useT();
   const { s, set } = useWorkspace();
   const lang = s.settings.lang;
   const t = (k: string) => tr(lang, k);
@@ -244,25 +249,25 @@ export function MobileBar({ onMenu, onContext, onStrip, showContext, showStrip }
 
   return (
     <header className="z-20 flex shrink-0 items-center gap-1 border-b border-rule bg-panel2 px-2 py-1.5 pt-[calc(0.375rem+env(safe-area-inset-top))] lg:hidden">
-      <button onClick={onMenu} aria-label="Open navigation" aria-haspopup="dialog"
+      <button onClick={onMenu} aria-label={T("Open navigation")} aria-haspopup="dialog"
         className="flex h-9 w-9 items-center justify-center border border-rule text-inks active:bg-panel">
         <Icon d={ICONS.menu} size={16} />
       </button>
       <div className="min-w-0 flex-1 ps-1">
         <div className="mlabel truncate">{current ? t(current.key) : 'ASTRA'}</div>
         <div className="truncate text-[0.78rem] leading-tight">
-          {s.ui.view === 'chat' ? (conv?.title || 'Untitled session') : 'Astra Workbench'}
+          {s.ui.view === 'chat' ? (conv?.title || T("Untitled session")) : 'Astra Workbench'}
         </div>
       </div>
 
       {showContext && (
-        <button onClick={onContext} aria-label="Open context column"
+        <button onClick={onContext} aria-label={T("Open context column")}
           className="flex h-9 w-9 items-center justify-center border border-rule text-inks active:bg-panel">
           <Icon d={ICONS.chat} size={16} />
         </button>
       )}
       {showStrip && (
-        <button onClick={onStrip} aria-label="Open instrument strip"
+        <button onClick={onStrip} aria-label={T("Open instrument strip")}
           className="flex h-9 w-9 items-center justify-center border border-rule text-inks active:bg-panel">
           <Icon d={ICONS.ops} size={16} />
         </button>
@@ -279,12 +284,13 @@ export function MobileBar({ onMenu, onContext, onStrip, showContext, showStrip }
 }
 
 export function MobileNav() {
+  const T = useT();
   const { s, set } = useWorkspace();
   const lang = s.settings.lang;
   const t = (k: string) => tr(lang, k);
   const items = VIEWS.filter((v) => v.id !== 'settings');
   return (
-    <nav className="z-20 flex shrink-0 items-stretch border-t border-rule bg-panel2 pb-[env(safe-area-inset-bottom)] lg:hidden" aria-label="Primary">
+    <nav className="z-20 flex shrink-0 items-stretch border-t border-rule bg-panel2 pb-[env(safe-area-inset-bottom)] lg:hidden" aria-label={T("Primary")}>
       {items.map((v) => {
         const active = s.ui.view === v.id;
         return (
@@ -293,7 +299,7 @@ export function MobileNav() {
             className={cx('relative flex flex-1 flex-col items-center gap-1 py-2 transition-colors duration-150 active:bg-panel',
               active ? 'text-blue' : 'text-inks')}>
             <Icon d={v.icon} size={19} />
-            <span className="mono text-[0.56rem] uppercase tracking-[0.08em]">{v.short}</span>
+            <span className="mono text-[0.56rem] uppercase tracking-[0.08em]">{T(v.short)}</span>
             {active && <span className="absolute inset-x-3 top-0 h-[2px] bg-signal" />}
           </button>
         );
@@ -306,19 +312,21 @@ export function MobileNav() {
 
 export function usePaletteActions(open: () => void): PaletteAction[] {
   const { s, set, newConversation, undo, redo, pushUsage: _p } = useWorkspace();
+  const lang = s.settings.lang;
   void _p;
   return useMemo(() => {
     const go = (view: ViewId) => set((p) => ({ ...p, ui: { ...p.ui, view } }));
+    const tr2 = (k: string) => tp(lang, k, {});
     const out: PaletteAction[] = [
-      { id: 'new-session', group: 'Action', label: 'New session', hint: '⌘⏎', run: () => { newConversation(); go('chat'); } },
-      { id: 'undo', group: 'Action', label: 'Undo graph edit', hint: '⌘Z', run: () => undo() },
-      { id: 'redo', group: 'Action', label: 'Redo graph edit', hint: '⇧⌘Z', run: () => redo() },
-      { id: 'theme', group: 'Action', label: `Switch to ${s.settings.theme === 'board' ? 'vellum' : 'ink board'} theme`, run: () => set((p) => ({ ...p, settings: { ...p.settings, theme: p.settings.theme === 'board' ? 'vellum' : 'board' } })) },
-      { id: 'lang', group: 'Action', label: s.settings.lang === 'en' ? 'Switch language to فارسی' : 'Switch language to English', run: () => set((p) => ({ ...p, settings: { ...p.settings, lang: p.settings.lang === 'en' ? 'fa' : 'en' } })) },
+      { id: 'new-session', group: tr2('Action'), label: tr2('New session'), hint: '⌘⏎', run: () => { newConversation(); go('chat'); } },
+      { id: 'undo', group: tr2('Action'), label: tr2('Undo graph edit'), hint: '⌘Z', run: () => undo() },
+      { id: 'redo', group: tr2('Action'), label: tr2('Redo graph edit'), hint: '⇧⌘Z', run: () => redo() },
+      { id: 'theme', group: tr2('Action'), label: tr2(s.settings.theme === 'board' ? 'Switch to vellum theme' : 'Switch to ink board theme'), run: () => set((p) => ({ ...p, settings: { ...p.settings, theme: p.settings.theme === 'board' ? 'vellum' : 'board' } })) },
+      { id: 'lang', group: tr2('Action'), label: s.settings.lang === 'en' ? 'تغییر زبان به فارسی' : tr2('Switch language to English'), run: () => set((p) => ({ ...p, settings: { ...p.settings, lang: p.settings.lang === 'en' ? 'fa' : 'en' } })) },
     ];
-    for (const v of VIEWS) out.push({ id: `view-${v.id}`, group: 'View', label: tr(s.settings.lang, v.key), hint: v.short, run: () => go(v.id) });
-    for (const c of s.conversations.slice(0, 60)) out.push({ id: `conv-${c.id}`, group: 'Session', label: c.title, hint: `${c.messages.length} MSG`, run: () => set((p) => ({ ...p, ui: { ...p.ui, view: 'chat', activeConversationId: c.id } })) });
-    for (const a of s.agents.slice(0, 60)) out.push({ id: `agent-${a.id}`, group: 'Agent', label: a.name, hint: a.role, run: () => set((p) => ({ ...p, ui: { ...p.ui, view: 'agents', editingAgentId: a.id } })) });
+    for (const v of VIEWS) out.push({ id: `view-${v.id}`, group: tr2('View'), label: tr(lang, v.key), hint: tr2(v.short), run: () => go(v.id) });
+    for (const c of s.conversations.slice(0, 60)) out.push({ id: `conv-${c.id}`, group: tr2('Session'), label: c.title, hint: `${c.messages.length} ${tr2('MSG')}`, run: () => set((p) => ({ ...p, ui: { ...p.ui, view: 'chat', activeConversationId: c.id } })) });
+    for (const a of s.agents.slice(0, 60)) out.push({ id: `agent-${a.id}`, group: tr2('Agent'), label: tp(lang, a.name, {}), hint: tr2(a.role), run: () => set((p) => ({ ...p, ui: { ...p.ui, view: 'agents', editingAgentId: a.id } })) });
     return out;
   }, [s.settings.theme, s.settings.lang, s.conversations, s.agents, set, newConversation, undo, redo, open]);
 }
@@ -328,24 +336,25 @@ export function usePaletteActions(open: () => void): PaletteAction[] {
    five tabs and this drawer holds the rest plus search. */
 
 export function NavDrawer({ open, onClose, onPalette }: { open: boolean; onClose: () => void; onPalette: () => void }) {
+  const T = useT();
   const { s, set, updateSettings } = useWorkspace();
   const lang = s.settings.lang;
   const t = (k: string) => tr(lang, k);
   useEffect(() => { if (!open) return; const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose(); window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [open, onClose]);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Navigation">
+    <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label={T("Navigation")}>
       <div className="absolute inset-0 bg-ink/40 backdrop-blur-[2px]" onClick={onClose} />
       <div className="rise absolute inset-y-0 start-0 flex w-[84vw] max-w-xs flex-col border-e border-rule2 bg-panel2 pb-[env(safe-area-inset-bottom)] shadow-2xl">
         <div className="flex items-center justify-between border-b border-rule px-3 py-2.5">
-          <span className="flex items-center gap-2"><span className="text-blue"><Mark size={18} /></span><span className="cond text-[0.9rem] font-bold uppercase tracking-[0.08em]">Workspace</span></span>
-          <button onClick={onClose} aria-label="Close" className="mlabel border border-rule px-2 py-1 hover:border-signal hover:text-signal">CLOSE</button>
+          <span className="flex items-center gap-2"><span className="text-blue"><Mark size={18} /></span><span className="cond text-[0.9rem] font-bold uppercase tracking-[0.08em]">{T("Workspace")}</span></span>
+          <button onClick={onClose} aria-label={T("Close")} className="mlabel border border-rule px-2 py-1 hover:border-signal hover:text-signal">{T("CLOSE")}</button>
         </div>
         <button onClick={() => { onClose(); onPalette(); }}
           className="mx-3 mt-3 flex items-center gap-2 border border-rule bg-panel px-2.5 py-2 text-start text-[0.8rem] text-inks hover:border-blue hover:text-blue">
-          <Icon d={ICONS.search} size={14} /><span className="flex-1">Search everything</span><kbd className="mono border border-rule px-1 text-[0.6rem]">⌘K</kbd>
+          <Icon d={ICONS.search} size={14} /><span className="flex-1">{T("Search everything")}</span><kbd className="mono border border-rule px-1 text-[0.6rem]">⌘K</kbd>
         </button>
-        <nav className="mt-2 min-h-0 flex-1 overflow-y-auto px-2 py-1" aria-label="All views">
+        <nav className="mt-2 min-h-0 flex-1 overflow-y-auto px-2 py-1" aria-label={T("All views")}>
           {VIEWS.map((v) => {
             const active = s.ui.view === v.id;
             return (
@@ -373,6 +382,7 @@ export function NavDrawer({ open, onClose, onPalette }: { open: boolean; onClose
    saved and reload defensively. This is a one-word answer to that worry. */
 
 export function SaveState() {
+  const T = useT();
   const { s } = useWorkspace();
   const [flash, setFlash] = useState(false);
   const prev = React.useRef(s);
@@ -384,9 +394,9 @@ export function SaveState() {
     return () => window.clearTimeout(id);
   }, [s]);
   return (
-    <span className="mlabel inline-flex items-center gap-1.5" title="Everything is stored in this browser only">
+    <span className="mlabel inline-flex items-center gap-1.5" title={T("Everything is stored in this browser only")}>
       <span className={cx('h-1.5 w-1.5 rounded-full transition-colors', flash ? 'bg-ok' : 'bg-inkf/60')} />
-      {flash ? 'SAVED' : 'LOCAL'}
+      {flash ? T("SAVED") : T("LOCAL")}
     </span>
   );
 }
