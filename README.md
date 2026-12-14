@@ -16,10 +16,14 @@ Every build is a single self-contained `index.html` (assets inlined), so it also
 works when opened from disk, from a phone's home screen, or from any static
 host. The default experience remains local-first with no telemetry: API keys live in
 your browser (memory by default, optional AES-GCM vault) and requests go straight
-to providers. An optional, separately deployed background-job backend is available
-for work that must continue after the phone/browser disconnects; see
-[`apps/nexus/backend/README.md`](apps/nexus/backend/README.md). It is not required
-for normal browser use and is not yet wired into the UI.
+to providers. An optional, separately deployed backend provides per-person accounts, isolated
+workspace snapshots, a manually managed encrypted provider-key vault, and
+background jobs that continue after the phone/browser disconnects; see
+[`apps/nexus/backend/README.md`](apps/nexus/backend/README.md). Configure its URL
+in **Settings → Personal account & workspace** to sign in and sync that person's
+workspace across devices. Provider keys used by the static app are still added
+manually in **Providers** and stay local to each browser (or its encrypted vault);
+the backend's encrypted key-vault endpoints are available for direct API clients.
 
 The site has **no landing/banner page**: the root URL opens the workspace
 directly (EN / FA switch lives in the sidebar).
