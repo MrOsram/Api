@@ -31,6 +31,7 @@ class MemoryD1 {
       },
       async run() {
         const a = this.args;
+        if (sql.includes("DELETE FROM auth_attempts")) { const before = db.attempts.length; db.attempts = db.attempts.filter((x) => x.ipHash !== a[0] || x.createdAt > a[1]); return { meta: { changes: before - db.attempts.length } }; }
         if (sql.includes("INSERT INTO auth_attempts")) { db.attempts.push({ ipHash: a[0], createdAt: a[1] }); return { meta: { changes: 1 } }; }
         if (sql.includes("INSERT INTO accounts")) {
           if (db.accounts.some((x) => x.email === a[1])) throw new Error("UNIQUE constraint failed");
@@ -82,6 +83,11 @@ const req = (path, { method = "GET", token, body, origin = "https://aroman.altio
     const denied = await worker.fetch(req("/health", { origin: "https://untrusted.invalid" }), bindings);
     assert.equal(denied.status, 403);
     assert.equal(denied.headers.get("access-control-allow-origin"), null);
+    const noOriginConfig = { ...bindings, CORS_ORIGINS: "" };
+    const deniedByDefault = await worker.fetch(req("/health", { origin: "https://untrusted.invalid" }), noOriginConfig);
+    assert.equal(deniedByDefault.status, 403, "cross-origin requests fail closed when no origins are configured");
+    const sameOriginWithoutConfig = await worker.fetch(req("/health", { origin: "https://api.example" }), noOriginConfig);
+    assert.equal(sameOriginWithoutConfig.status, 200, "the combined frontend and API remain same-origin");
   });
 
   it("serves built frontend assets from the same Worker without swallowing API misses", async () => {
@@ -120,6 +126,8 @@ const req = (path, { method = "GET", token, body, origin = "https://aroman.altio
     const otherWorkspace = await worker.fetch(req("/v1/workspace", { token: second }), bindings);
     assert.equal((await otherWorkspace.json()).workspace, null);
 
+    const localEndpoint = await worker.fetch(req("/v1/account/providers/local", { method: "PUT", token: first, body: { apiKey: "user-owned-secret", baseUrl: "https://127.0.0.1/internal", protocol: "openai-chat" } }), bindings);
+    assert.equal(localEndpoint.status, 400, "private IP literal endpoints are rejected by default");
     const stored = await worker.fetch(req("/v1/account/providers/openai", { method: "PUT", token: first, body: { apiKey: "user-owned-secret", baseUrl: "https://api.openai.com/v1", protocol: "openai-chat" } }), bindings);
     assert.equal(stored.status, 200);
     assert.equal(JSON.stringify(bindings.DB.providers).includes("user-owned-secret"), false);

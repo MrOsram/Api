@@ -12,8 +12,7 @@ The API complements the React frontend; this is **not** a server-side copy of th
 export AROMAN_BACKEND_TOKEN="$(node -e 'console.log(require(\"node:crypto\").randomBytes(32).toString(\"hex\"))')"
 export DATA_DIR=/var/lib/aroman
 export PORT=8787
-# Optional, comma-separated exact frontend origins. Empty allows any browser origin;
-# bearer auth is still required for every non-health route.
+# Comma-separated exact browser frontend origins. Empty blocks cross-origin browser access.
 export AROMAN_ALLOWED_ORIGINS=https://your-workspace.example
 node apps/nexus/backend/server.mjs
 ```
@@ -53,7 +52,7 @@ curl http://127.0.0.1:8787/health
 
 Compose binds to host loopback only and persists accounts, encrypted keys, workspaces, and jobs in a named volume. Publish it through your own TLS reverse proxy, then set that public HTTPS base URL in **Settings → Personal account & workspace**. Each user creates an individual account and enters their own provider keys manually; the operator token is only for trusted administration/MCP and must never be entered into the browser. Copying `.env.example` is not enough for production—the generated secret and public origin must be configured first.
 
-Config: `HOST` (default `0.0.0.0`), `PORT` (8787), `DATA_DIR` (`./data`), `AROMAN_BACKEND_TOKEN` (required, 24+ chars), `AROMAN_ALLOWED_ORIGINS` (optional exact origin list), `MAX_JOBS` (0 = unlimited admission, default), and `WORKER_CONCURRENCY` (default 4). Sign-in and registration are rate-limited per source IP in process memory. Account passwords are stored as scrypt hashes; sessions expire after 30 days and only token hashes are persisted. The service key-vault uses AES-256-GCM. The queue accepts an unbounded number of jobs by default and executes up to the configured worker concurrency; request bodies are capped at 1 MiB (workspace sync permits 6 MiB), messages at 500 KiB, provider requests time out at 120 seconds, and transient failures retry up to three attempts. Completed/failed job API keys are erased from the queue record; pending keys necessarily persist until execution. Jobs/results may contain sensitive prompt data.
+Config: `HOST` (default `0.0.0.0`), `PORT` (8787), `DATA_DIR` (`./data`), `AROMAN_BACKEND_TOKEN` (required, 24+ chars), `AROMAN_ALLOWED_ORIGINS` (exact browser origin allowlist; empty denies cross-origin browser access), `ALLOW_LOCAL_PROVIDER_URLS` (default false; only enable for isolated development, and production always disables it), `MAX_JOBS` (maximum queued plus running jobs; default 1000, 0 disables the cap), and `WORKER_CONCURRENCY` (default 4). Sign-in and registration are rate-limited per source IP in process memory. Account passwords are stored as scrypt hashes; sessions expire after 30 days and only token hashes are persisted. Provider keys and pending job keys are encrypted at rest with AES-256-GCM; legacy plaintext pending-job keys are encrypted during startup migration, and terminal job keys are removed. Provider requests reject redirects and responses above 1.5 MiB. Request bodies are capped at 1 MiB (workspace sync permits 6 MiB), messages at 500 KiB, provider requests time out at 120 seconds, and transient failures retry up to three attempts. Jobs/results may contain sensitive prompt data. Completed job records are retained in the JSON snapshot, so plan protected backups and manual retention/cleanup before sustained public production use.
 
 ## Run actual local media tools
 
@@ -87,7 +86,7 @@ All `/v1/account/*`, `/v1/workspace`, and `/v1/jobs` routes use `Authorization: 
 
 Provider keys are never auto-created, guessed, or shared: a user must manually submit each one over HTTPS.
 
-- `PUT /v1/account/providers/:providerId` — JSON `{ "apiKey":"user-supplied-key", "baseUrl":"https://api.example/v1", "protocol":"openai-chat" }`. Replaces this account's key for that provider. Allowed protocols are `openai-chat`, `openai-responses`, and `anthropic-messages`. A localhost endpoint is permitted only for development.
+- `PUT /v1/account/providers/:providerId` — JSON `{ "apiKey":"user-supplied-key", "baseUrl":"https://api.example/v1", "protocol":"openai-chat" }`. Replaces this account's key for that provider. Allowed protocols are `openai-chat`, `openai-responses`, and `anthropic-messages`. Local HTTP endpoints are disabled by default; for isolated Node development only, set `ALLOW_LOCAL_PROVIDER_URLS=true` while `NODE_ENV` is not `production`. Cloudflare deployments should keep the setting false.
 - `GET /v1/account/providers` — this account's provider IDs, endpoint, protocol, update time, and masked key hint; never returns the key.
 - `GET /v1/account/providers/:providerId/key` — explicit retrieval of the decrypted key for its owner only.
 - `DELETE /v1/account/providers/:providerId` — removes only this account's key.
@@ -99,4 +98,4 @@ Provider keys are never auto-created, guessed, or shared: a user must manually s
 - `DELETE /v1/jobs/:id` — cancels queued work. A running network request cannot be interrupted.
 - `GET /v1/jobs` — most recent 100 jobs owned by this account.
 
-Provider URLs must use HTTPS (localhost is permitted for development). Treat the backend as trusted with submitted credentials and content. The current storage backend is a simple atomic JSON snapshot, suitable for a modest single-process installation: disk and memory are finite and each update rewrites the snapshot. For sustained/high-volume workloads, replace it with a transactional database and durable distributed queue, and add retention/cleanup, audit/metrics, account recovery, and operational alerting. Run the backend smoke/integration test with `npm run test:backend`.
+Provider URLs must use HTTPS and resolve to public addresses in the Node job runner (local HTTP is an explicit development-only opt-in). Treat the backend as trusted with submitted credentials and content. The current storage backend is a simple atomic JSON snapshot, suitable for a modest single-process installation: disk and memory are finite and each update rewrites the snapshot. For sustained/high-volume workloads, replace it with a transactional database and durable distributed queue, and add retention/cleanup, audit/metrics, account recovery, and operational alerting. Run the backend smoke/integration test with `npm run test:backend`.
