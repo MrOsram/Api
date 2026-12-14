@@ -120,7 +120,7 @@ function Workspace() {
     };
     window.addEventListener("keydown", key);
     return () => { window.removeEventListener("resize", on); window.removeEventListener("keydown", key); };
-  }, [st.leftOpen]);
+  }, [st.leftOpen, st.rightOpen, st.view]);
 
   if (bootError) return <BootFailure message={bootError} onRetry={() => { window.location.reload(); }} />;
   if (!ready) return <div className="grid h-full place-items-center text-muted"><Icon n="spark" className="size-8 animate-pulse text-accent" /></div>;

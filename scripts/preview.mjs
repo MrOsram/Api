@@ -33,8 +33,18 @@ const TYPES = {
 };
 
 createServer((req, res) => {
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    res.writeHead(405, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", Allow: "GET, HEAD" }).end("405 Method Not Allowed");
+    return;
+  }
+  let pathname;
   try {
-    const pathname = decodeURIComponent(new URL(req.url || "/", "http://localhost").pathname);
+    pathname = decodeURIComponent(new URL(req.url || "/", "http://localhost").pathname);
+  } catch {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }).end("400 Bad Request");
+    return;
+  }
+  try {
     let rel = normalize(pathname).replace(/^[/\\]+/, "");
     if (!rel || rel === ".") rel = "index.html";
     let file = join(root, rel);
