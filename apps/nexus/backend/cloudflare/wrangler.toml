@@ -1,0 +1,26 @@
+name = "aroman-backend"
+main = "worker.mjs"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+[vars]
+# Replace/add your exact frontend origin(s), comma-separated. For Cloudflare Pages,
+# use the origin only (for example https://mrosram.github.io, no /Api path).
+CORS_ORIGINS = "https://mrosram.github.io"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "aroman-backend-db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[[queues.producers]]
+binding = "JOBS_QUEUE"
+queue = "aroman-jobs"
+
+[[queues.consumers]]
+queue = "aroman-jobs"
+max_batch_size = 5
+max_batch_timeout = 5
+max_retries = 2
+dead_letter_queue = "aroman-jobs-dlq"
