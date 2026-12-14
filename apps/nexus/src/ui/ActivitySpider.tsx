@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { useStore } from "../state/store";
 import { useT } from "./kit";
 
-type Mode = "idle" | "thinking" | "active" | "waiting" | "alert" | "disabled";
+type Mode = "idle" | "thinking" | "active" | "waiting" | "alert" | "scared" | "disabled";
 type Point = { x: number; y: number };
 type Leg = { side: -1 | 1; root: Point; index: number };
 const TAU = Math.PI * 2;
@@ -10,6 +10,17 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const angleMix = (a: number, b: number, t: number) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
 const LEG_LAYOUT: Leg[] = ([-1, 1] as const).flatMap((side) => Array.from({ length: 4 }, (_, index) => ({ side, index, root: { x: 3.3 - index * 2.15, y: side * 2.05 } })));
+
+export function fleeTarget(spider: Point, pointer: Point, width: number, height: number, heading: number, distance = 320) {
+  let dx = spider.x - pointer.x, dy = spider.y - pointer.y;
+  const length = Math.hypot(dx, dy);
+  if (length < .001) { dx = -Math.cos(heading); dy = -Math.sin(heading); }
+  else { dx /= length; dy /= length; }
+  return {
+    direction: { x: dx, y: dy },
+    target: { x: clamp(spider.x + dx * distance, 30, width - 30), y: clamp(spider.y + dy * distance, 30, height - 30) },
+  };
+}
 
 export function solveLegJoint(hip: Point, foot: Point, l1: number, l2: number, bend: number): Point {
   const dx = foot.x - hip.x, dy = foot.y - hip.y;
@@ -37,22 +48,22 @@ function drawSpider(ctx: CanvasRenderingContext2D, x: number, y: number, heading
   ctx.save(); ctx.translate(x, y); ctx.rotate(heading); ctx.scale(size * 1.3, size * 1.3);
   ctx.translate(0, Math.sin(time * (mode === "active" ? 10 : mode === "thinking" ? 6 : 3)) * (mode === "active" ? .58 : .32));
   const pulse = .84 + .16 * Math.sin(time * (mode === "active" ? 9 : mode === "thinking" ? 5.5 : 2.2));
-  const color = mode === "alert" ? "#ff718f" : "#ff39c8";
-  const glow = mode === "alert" ? "rgba(255,85,125,.52)" : "rgba(255,40,203,.43)";
+  const color = mode === "alert" ? "#ff718f" : mode === "scared" ? "#ff8be7" : "#ff39c8";
+  const glow = mode === "alert" ? "rgba(255,85,125,.52)" : mode === "scared" ? "rgba(255,70,220,.62)" : "rgba(255,40,203,.43)";
   ctx.globalAlpha = mode === "idle" ? .78 : .96;
   ctx.shadowColor = glow; ctx.shadowBlur = 5.5 * pulse;
   ctx.strokeStyle = color; ctx.fillStyle = "#ffd5f5"; ctx.lineWidth = .78;
   for (const leg of LEG_LAYOUT) {
     const phaseOffset = (leg.index % 2 === 0 ? 0 : Math.PI) + (leg.side < 0 ? Math.PI : 0);
-    const gaitRate = speed > 2 ? mode === "active" ? .92 : mode === "thinking" ? .56 : .34 : .07;
+    const gaitRate = speed > 2 ? mode === "scared" ? 1.35 : mode === "active" ? .92 : mode === "thinking" ? .56 : .34 : .07;
     const phase = gait * TAU * gaitRate + phaseOffset + leg.index * .11;
-    const stride = speed > 2 ? 8.2 : 1.8;
+    const stride = speed > 2 ? mode === "scared" ? 13.5 : 8.2 : 1.8;
     // Feet advance in alternating pairs; foot lift is small so planted legs do not skate.
     const fx = leg.root.x + (Math.cos(phase) * stride) + (1.8 - leg.index) * 1.8;
     const lift = Math.max(0, Math.sin(phase)) * (1.2 + clamp(speed / 45, 0, 1) * 2.4);
-    const fy = leg.side * (15.5 + (leg.index % 2) * 1.1) - lift;
+    const fy = leg.side * (mode === "scared" ? 23 + (leg.index % 2) * 2 : 15.5 + (leg.index % 2) * 1.1) - lift;
     const foot = { x: fx, y: fy };
-    const mid = { x: mix(leg.root.x, foot.x, .51) + (leg.side * .8), y: leg.side * 9.5 - lift * .38 };
+    const mid = { x: mix(leg.root.x, foot.x, .51) + (leg.side * (mode === "scared" ? 1.7 : .8)), y: leg.side * (mode === "scared" ? 13.5 : 9.5) - lift * .38 };
     // Stagger intensity and line weight per limb so the gait reads as eight
     // independently articulated structures, not a mirrored icon stamp.
     ctx.globalAlpha = (mode === "idle" ? .78 : .96) * (.82 + .18 * (.5 + .5 * Math.sin(phase + leg.index * .7)));
@@ -128,11 +139,14 @@ export function ActivitySpider() {
   const [modeKey, preferredAgent] = activity.split(":", 2);
   const mode = modeKey as Mode;
   const approvalWait = useStore((s) => Object.values(s.runs).some((run) => Object.values(run.tasks).some((task) => task.status === "waiting_approval")));
+  const reducedBySetting = useStore((s) => s.settings.reducedMotion);
   const modeRef = useRef<Mode>(mode);
   const agentRef = useRef(preferredAgent || "");
+  const reducedBySettingRef = useRef(reducedBySetting);
   const wakeRef = useRef<() => void>(() => {});
   modeRef.current = mode;
   agentRef.current = preferredAgent || "";
+  reducedBySettingRef.current = reducedBySetting;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -144,7 +158,7 @@ export function ActivitySpider() {
     let width = innerWidth, height = innerHeight, dpr = Math.min(2, devicePixelRatio || 1);
     let x = width * .16, y = height * .22, vx = 0, vy = 0, heading = 0, target: Point = { x: width * .7, y: height * .6 };
     let pauseUntil = 0, completionUntil = 0, last = 0, lastObstacleRead = 0, obstacles: ReturnType<typeof readObstacles> = [], surfaces: ReturnType<typeof getSurfaceTargets> = [];
-    let raf = 0, lastMode = modeRef.current, lastAgent = agentRef.current;
+    let raf = 0, lastMode = modeRef.current, lastAgent = agentRef.current, scaredUntil = 0;
     const motionPreference = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
     let reduceMotion = !!motionPreference?.matches;
     const resize = () => { width = innerWidth; height = innerHeight; dpr = Math.min(2, devicePixelRatio || 1); canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr); canvas.style.width = `${width}px`; canvas.style.height = `${height}px`; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); };
@@ -176,27 +190,38 @@ export function ActivitySpider() {
       if (reduceMotion) { cancelAnimationFrame(raf); raf = 0; last = 0; frame(performance.now()); }
       else resume();
     };
+    const onPointerDown = (event: PointerEvent) => {
+      if (reduceMotion || reducedBySettingRef.current || modeRef.current === "disabled" || event.button !== 0) return;
+      const targetEl = event.target as Element | null;
+      if (targetEl?.closest("button, input, textarea, select, a, [role=button], [role=dialog]")) return;
+      if (Math.hypot(x - event.clientX, y - event.clientY) > 44) return;
+      const flee = fleeTarget({ x, y }, { x: event.clientX, y: event.clientY }, width, height, heading);
+      const now = performance.now(); scaredUntil = now + 1650; pauseUntil = 0;
+      target = flee.target;
+      vx = flee.direction.x * 34; vy = flee.direction.y * 34;
+      resume();
+    };
     const frame = (stamp: number) => {
       if (modeRef.current === "disabled" || document.hidden) { raf = 0; return; }
       const dt = Math.min(.034, last ? (stamp - last) / 1000 : 1 / 60); last = stamp;
-      const now = stamp, currentMode = reduceMotion ? "waiting" : modeRef.current;
+      const now = stamp, currentMode = reduceMotion || reducedBySettingRef.current ? "waiting" : now < scaredUntil ? "scared" : modeRef.current;
       if (currentMode !== lastMode) {
         if ((lastMode === "active" || lastMode === "thinking") && currentMode === "idle") completionUntil = now + 950;
         lastMode = currentMode;
-        if (currentMode !== "waiting") chooseTarget(now, currentMode === "active" || currentMode === "thinking" ? agentRef.current : "");
+        if (currentMode !== "waiting" && currentMode !== "scared") chooseTarget(now, currentMode === "active" || currentMode === "thinking" ? agentRef.current : "");
       }
       if ((currentMode === "active" || currentMode === "thinking") && agentRef.current !== lastAgent) { lastAgent = agentRef.current; chooseTarget(now, lastAgent); }
       if (now - lastObstacleRead > 1600) { obstacles = readObstacles(); surfaces = getSurfaceTargets(); lastObstacleRead = now; }
       const alert = currentMode === "alert";
       const justCompleted = !alert && currentMode === "idle" && now < completionUntil;
-      let speedMax = currentMode === "active" ? 88 : currentMode === "thinking" ? 24 : justCompleted ? 25 : 34;
+      let speedMax = currentMode === "scared" ? 220 : currentMode === "active" ? 88 : currentMode === "thinking" ? 24 : justCompleted ? 25 : 34;
       if (alert) speedMax = 12;
       const dx = target.x - x, dy = target.y - y, dist = Math.hypot(dx, dy);
       if (dist < 10 && now > pauseUntil) chooseTarget(now);
       const shouldMove = currentMode !== "waiting" && now > pauseUntil && dist > 8;
       const desiredVx = shouldMove ? dx / Math.max(dist, 1) * Math.min(speedMax, dist * 1.5) : 0;
       const desiredVy = shouldMove ? dy / Math.max(dist, 1) * Math.min(speedMax, dist * 1.5) : 0;
-      const response = shouldMove ? 2.5 : 4.1;
+      const response = shouldMove ? currentMode === "scared" ? 7.5 : 2.5 : 4.1;
       vx += (desiredVx - vx) * (1 - Math.exp(-response * dt)); vy += (desiredVy - vy) * (1 - Math.exp(-response * dt));
       const next = { x: x + vx * dt, y: y + vy * dt };
       if (!pointIsClear(next, obstacles) && shouldMove) { vx = -vx * .35; vy = -vy * .35; chooseTarget(now); }
@@ -209,15 +234,16 @@ export function ActivitySpider() {
       drawSpider(ctx, x, y, heading, stamp / 1000, speed, currentMode, stamp / 1000);
       if (currentMode !== "waiting") raf = requestAnimationFrame(frame); else raf = 0;
     };
-    resume = () => { if (!raf && !reduceMotion && !document.hidden && modeRef.current !== "waiting" && modeRef.current !== "disabled") raf = requestAnimationFrame(frame); };
+    resume = () => { if (!raf && !reduceMotion && !reducedBySettingRef.current && !document.hidden && (modeRef.current !== "waiting" || performance.now() < scaredUntil) && modeRef.current !== "disabled") raf = requestAnimationFrame(frame); };
     wakeRef.current = resume;
     const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
     observer?.observe(document.documentElement);
     window.addEventListener("resize", resize, { passive: true }); document.addEventListener("visibilitychange", onVisibility);
+    document.addEventListener("pointerdown", onPointerDown, { passive: true });
     motionPreference?.addEventListener("change", onMotionPreference);
     chooseTarget(performance.now());
     if (modeRef.current === "waiting" || reduceMotion) { frame(performance.now()); } else resume();
-    return () => { cancelAnimationFrame(raf); wakeRef.current = () => {}; observer?.disconnect(); window.removeEventListener("resize", resize); document.removeEventListener("visibilitychange", onVisibility); motionPreference?.removeEventListener("change", onMotionPreference); };
+    return () => { cancelAnimationFrame(raf); wakeRef.current = () => {}; observer?.disconnect(); window.removeEventListener("resize", resize); document.removeEventListener("visibilitychange", onVisibility); document.removeEventListener("pointerdown", onPointerDown); motionPreference?.removeEventListener("change", onMotionPreference); };
   }, [mode === "disabled"]);
 
   useEffect(() => { if (mode !== "waiting" && mode !== "disabled") wakeRef.current(); }, [mode]);
