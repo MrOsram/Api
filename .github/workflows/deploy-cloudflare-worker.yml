@@ -82,3 +82,17 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: npx --yes wrangler@4 deploy --config apps/nexus/backend/cloudflare/wrangler.toml
+
+      - name: Connect the MiaRouter Actions secret to Aroman agent jobs
+        if: steps.prepare.outputs.ready == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          MIA_API_KEY: ${{ secrets.My_API }}
+        run: |
+          if [ -z "$MIA_API_KEY" ]; then
+            echo "::notice::Repository secret My_API is empty; leaving the existing Cloudflare MIAROUTER_API_KEY unchanged."
+            exit 0
+          fi
+          printf '%s' "$MIA_API_KEY" | npx --yes wrangler@4 secret put MIAROUTER_API_KEY --config apps/nexus/backend/cloudflare/wrangler.toml
+          echo "MiaRouter secret synced to the Cloudflare Worker (value not logged)."

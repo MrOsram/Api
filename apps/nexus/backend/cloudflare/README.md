@@ -22,8 +22,11 @@ If the Worker is not present in the dashboard yet, first deploy it once through 
 2. In GitHub, open this repository's **Settings → Secrets and variables → Actions**.
 3. Add a repository **secret** named `CLOUDFLARE_API_TOKEN` and paste the token.
 4. Add repository **variables** named `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_D1_DATABASE_ID`. Find the account ID in Cloudflare's account overview and use the D1 database ID copied in step A.
+5. Add the MiaRouter API key as a repository **secret** named `My_API`.
 
-The token stays in GitHub Actions Secrets; never put it in a source file or the website.
+The deployment workflow transfers `My_API` directly into the Cloudflare Worker as `MIAROUTER_API_KEY` using Wrangler's secret API. It is never put in the frontend bundle or printed in logs. Aroman's background agent jobs already read `MIAROUTER_API_KEY` from the Worker environment. Updating `My_API` and rerunning the deployment updates the Worker secret. This server-side key is for background agent jobs; browser-direct provider calls still use the key saved in the Aroman Providers view.
+
+All credentials stay in GitHub Actions Secrets or Cloudflare Worker Secrets; never put them in source files or the website.
 
 ### C. Start automatic deployment
 
