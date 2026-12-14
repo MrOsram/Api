@@ -27,7 +27,7 @@ export function RoutingView() {
   const weights: Weights = { ...policy.weights, ...(settings.selectionWeights as Partial<Weights> | undefined), ...DEFAULT_WEIGHTS, ...(settings.selectionWeights as Partial<Weights> | undefined) };
   const tools = useMemo(() => { try { return allTools(); } catch { return []; } }, [customTools]); // eslint-disable-line react-hooks/exhaustive-deps
   const stats = useMemo(() => { try { return toolStats(); } catch { return {}; } }, []);
-  const plan = useMemo(() => probe.trim() ? selectTools(probe, tools, { weights, stats, maxTools: 4 }) : null, [probe, tools, weights, stats]);
+  const plan = useMemo(() => probe.trim() ? selectTools(probe, tools, { weights, stats, maxTools: 3 }) : null, [probe, tools, weights, stats]);
   const analysis = useMemo(() => probe.trim() ? classify(probe) : null, [probe]);
   const ctx: RuleContext | null = analysis ? {
     text: probe, classes: analysis.classes, modelKnowsIt: analysis.classes.includes("conversation") || analysis.classes.includes("knowledge"),

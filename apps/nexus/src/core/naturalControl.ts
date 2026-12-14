@@ -1,4 +1,4 @@
-import { createAgent, graphOf, saveGraph, updateAgent } from "../state/actions";
+import { graphOf, saveGraph, updateAgent } from "../state/actions";
 import { getState, uid } from "../state/store";
 
 export interface CommandPlan {
@@ -11,12 +11,6 @@ export function executeNaturalCommand(projectId: string, input: string): { handl
   const text = input.trim();
   const agents = Object.values(getState().agents).filter(a => a.projectId === projectId);
   const named = agents.find(a => text.toLowerCase().includes(a.name.toLowerCase()));
-  if (/\b(create|add)\b.*\b(agent|developer|reviewer|designer|tester)\b|ایجاد.*(ایجنت|عامل)/i.test(text)) {
-    const role = /review|reviewer|بازبین/i.test(text) ? "Reviewer" : /test|tester|آزمایش/i.test(text) ? "Tester" : /design|designer|طراح/i.test(text) ? "Designer" : /front.?end|frontend|فرانت/i.test(text) ? "Frontend Developer" : "Development Agent";
-    const id = createAgent(projectId, { name: role, role, description: `Conversationally created ${role.toLowerCase()} agent.`, customInstructions: text });
-    const a = getState().agents[id];
-    return { handled: true, message: `Created ${a.name}. It is saved in this project; choose its model and tools when ready.`, plan: { intent: "create_agent", target: a.name, risk: "reversible", steps: ["Create agent with requested role and instructions"], verification: "Agent appears in project agent list", rollback: "Delete the new agent" } };
-  }
   if (named && /\b(strict|stricter|critical|creative|verbose|concise|security|read.only|permission)\b|سختگیر|خلاق|امنیت/i.test(text)) {
     const current = named.customInstructions || "";
     const addendum = /strict|stricter|سختگیر/i.test(text) ? "Be exceptionally strict: verify assumptions, enforce stated quality requirements, and reject untested or incomplete work." : /creative|خلاق/i.test(text) ? "Use creative, original approaches while respecting requirements." : /security|امنیت/i.test(text) ? "Apply security-first reasoning; identify threats and never expose secrets." : /concise|verbose/i.test(text) ? "Keep responses concise and focused." : "Critically evaluate work and explain issues with evidence.";

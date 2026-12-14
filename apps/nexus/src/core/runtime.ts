@@ -9,7 +9,7 @@ import { allTools, parseToolCall, stripMarkup, stripToolCalls, toolInstructions,
 import { clipText } from "./context";
 import { splitKey } from "./providers/catalog";
 import { generateVideo, transcribe, speak, dataUrlToBlob } from "./media";
-import { buildPlan, selectTools, type SelectionPlan, type TaskAnalysis, type Weights } from "./selection";
+import { buildPlan, selectTools, toCandidate, type SelectionPlan, type TaskAnalysis, type Weights } from "./selection";
 import { activate, activationBlock, DEFAULT_META } from "./skills";
 import { DEFAULT_POLICY, POLICIES, looksDestructive } from "./rules";
 import { verify as verifyRun } from "./verify";
@@ -246,7 +246,14 @@ const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).slice(0,
 export async function runAgent(o: AgentRunOpts): Promise<AgentResult> {
   const d = D(), { agent } = o;
   const warnings: string[] = [];
-  const allowed = allTools().filter((t) => agent.tools.includes(t.id) && !agent.permissions.restricted.includes(t.id) && d.toolConfig(t.id)?.enabled !== false);
+  const project = d.project(o.projectId);
+  const allowed = allTools().filter((t) => {
+    if (!agent.tools.includes(t.id) || agent.permissions.restricted.includes(t.id) || d.toolConfig(t.id)?.enabled === false) return false;
+    const needsKey = toCandidate(t).requiresKey;
+    if (needsKey && !d.secret(needsKey, o.projectId)) return false;
+    if ((t.category === "repo" || t.id.startsWith("repo_")) && !project?.repoId) return false;
+    return true;
+  });
   // selection happens before the prompt is built: the model only ever sees the tools
   // that survived classification and ranking, and only the skills that activated.
   const policy = POLICIES[(d.settings().routingPolicy as keyof typeof POLICIES) ?? DEFAULT_POLICY] ?? POLICIES[DEFAULT_POLICY];
@@ -256,8 +263,9 @@ export async function runAgent(o: AgentRunOpts): Promise<AgentResult> {
   });
   const tools = plan.chosen.map((c) => c.tool);
   if (plan.chosen.length !== allowed.length) o.onEvent?.("route", `selection → ${plan.rationale} (${allowed.length - plan.chosen.length} tool(s) withheld)`);
-  const skills = d.skills().filter((s) => new Set([...agent.skillIds, ...(d.project(o.projectId)?.skillIds ?? [])]).has(s.id));
-  const act = activate(o.objective, skills, plan.analysis.classes, 2);
+  const linkedSkillIds = new Set([...agent.skillIds, ...(project?.skillIds ?? [])]);
+  const skills = d.skills().filter((s) => (s.scope === "global" || linkedSkillIds.has(s.id)) && (s.meta?.enabled ?? true));
+  const act = activate(o.objective, skills, plan.analysis.classes, 2, tools.map((tool) => tool.id));
   for (const s of act.skipped) o.onEvent?.("skill", `skill withheld: ${s.name} — ${s.reason}`);
   if (act.active.length) o.onEvent?.("skill", `skills activated: ${act.active.map((s) => s.name).join(", ")} (${act.rows.length} discovered)`);
   const execPlan = buildPlan({ text: o.objective, plan, model: agent.modelKey, skills: act.active.map((s) => s.name), estimateTokens });
