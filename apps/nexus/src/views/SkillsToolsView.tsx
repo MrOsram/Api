@@ -5,11 +5,12 @@ import { parseSkill, saveSkill, updateAgent, updateProject } from "../state/acti
 import { BUILTIN_TOOLS, DEFAULT_TOOL_CONFIG, toolRegistry, UNAVAILABLE_TOOLS } from "../core/tools";
 import type { ToolAvailability } from "../core/registry";
 import { fetchChecked } from "../core/providers/adapters";
-import { Badge, Btn, Card, Empty, Field, Input, Modal, Page, Select, Tabs, Textarea, Toggle, useLocale, useT } from "../ui/kit";
+import { Badge, Btn, Card, Empty, Field, Input, Modal, Page, Select, Tabs, Textarea, Toggle, useLocale, useT, useTP } from "../ui/kit";
 import { cn } from "../utils/cn";
 
 function SkillEditor({ s, onClose }: { s: Skill; onClose: () => void }) {
   const t = useT();
+  const tp = useTP();
   const loc = useLocale();
   const agents = useStore((x) => x.agents), pid = useStore((x) => x.settings.activeProjectId), project = useStore((x) => x.projects[pid]);
   const [d, setD] = useState<Skill>(s);
@@ -24,7 +25,7 @@ function SkillEditor({ s, onClose }: { s: Skill; onClose: () => void }) {
   };
   const csv = (v: string) => v.split(",").map((x) => x.trim()).filter(Boolean);
   return (
-    <Modal open onClose={onClose} wide title={s.name ? `Skill — ${s.name}` : "New skill"} footer={<><Btn v="ghost" onClick={onClose}>{t("Cancel")}</Btn><Btn v="primary" disabled={!d.name.trim() || !d.instructions.trim()} onClick={save}>{t("Save")}</Btn></>}>
+    <Modal open onClose={onClose} wide title={s.name ? tp("Skill — {name}", { name: s.name }) : t("New skill")} footer={<><Btn v="ghost" onClick={onClose}>{t("Cancel")}</Btn><Btn v="primary" disabled={!d.name.trim() || !d.instructions.trim()} onClick={save}>{t("Save")}</Btn></>}>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label={t("Name")}><Input value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} /></Field>
         <Field label={t("Version")}><Input value={d.version} onChange={(e) => setD({ ...d, version: e.target.value })} /></Field>

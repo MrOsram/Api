@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { deleteAllKeys, flushNow, patchSettings, saveSecret, toast, useStore } from "../state/store";
 import { exportData, importData, updateProject, wipeEverything } from "../state/actions";
-import { Badge, Btn, Card, Field, Input, Page, Row, Select, Textarea, Toggle, useT } from "../ui/kit";
+import { Badge, Btn, Card, Field, Input, Modal, Page, Row, Select, Textarea, Toggle, useT, useTP } from "../ui/kit";
 import { cn } from "../utils/cn";
 import { maskKey } from "../core/crypto";
 import { PersonalAccountCard } from "../ui/PersonalAccountCard";
@@ -11,11 +11,14 @@ const download = (name: string, data: unknown) => { const a = document.createEle
 
 export function SettingsView() {
   const t = useT();
+  const tp = useTP();
   const st = useStore((s) => s.settings), secrets = useStore((s) => s.secrets);
   const storageMode = useStore((s) => s.storageMode), persistenceError = useStore((s) => s.persistenceError);
   const pid = st.activeProjectId, project = useStore((s) => s.projects[pid]), skills = useStore((s) => s.skills), providers = useStore((s) => s.providers);
   const conns = useStore((s) => s.connections), githubConn = conns[`github:${pid}`];
   const [tav, setTav] = useState("");
+  const [delKeys, setDelKeys] = useState(false);
+  const [wipe, setWipe] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   return (
     <Page title={t("Settings")} sub={t("Workspace data syncs across devices when signed in; browser files and tools remain local to keep them private.")}>
@@ -30,7 +33,7 @@ export function SettingsView() {
             <input aria-label={t("Custom accent")} type="color" value={st.accent} onChange={(e) => patchSettings({ accent: e.target.value })} className="size-8 shrink-0 cursor-pointer rounded bg-transparent" />
           </div></Row>
           <Row label={t("Density")}><Select value={st.density} onChange={(e) => patchSettings({ density: e.target.value as "compact" | "comfortable" })} className="w-36"><option value="comfortable">{t("Comfortable")}</option><option value="compact">{t("Compact")}</option></Select></Row>
-          <Row label={`${t("Font size")}: ${st.fontSize}px`}><input type="range" min={13} max={19} value={st.fontSize} onChange={(e) => patchSettings({ fontSize: Number(e.target.value) })} aria-label={t("Font size")} className="w-36 accent-[var(--accent)]" /></Row>
+          <Row label={`${t("Font size")}: ${st.fontSize}px`}><input type="range" min={13} max={19} value={st.fontSize} onChange={(e) => patchSettings({ fontSize: Number(e.target.value) })} aria-label={t("Font size")} className="w-36 accent-[var(--accent)] h-7" style={{ minHeight: "24px" }} /></Row>
           <Row label={t("Reduce motion")}><Toggle on={st.reducedMotion} label={t("Reduce motion")} onChange={(v) => patchSettings({ reducedMotion: v })} /></Row>
         </Card>
 
@@ -57,7 +60,7 @@ export function SettingsView() {
 
         <Card className="space-y-3">
           <h2 className="font-semibold">{t("Custom mode")}</h2>
-          <div className="grid gap-3 sm:grid-cols-2"><Field label={t("Name")}><Input value={st.customMode.name} onChange={(e) => patchSettings({ customMode: { ...st.customMode, name: e.target.value } })} /></Field><Field label={`Temperature ${st.customMode.temperature}`}><input type="range" min={0} max={1.5} step={0.05} className="w-full accent-[var(--accent)]" value={st.customMode.temperature} onChange={(e) => patchSettings({ customMode: { ...st.customMode, temperature: Number(e.target.value) } })} aria-label={t("Temperature")} /></Field></div>
+          <div className="grid gap-3 sm:grid-cols-2"><Field label={t("Name")}><Input value={st.customMode.name} onChange={(e) => patchSettings({ customMode: { ...st.customMode, name: e.target.value } })} /></Field><Field label={`Temperature ${st.customMode.temperature}`}><input type="range" min={0} max={1.5} step={0.05} className="w-full accent-[var(--accent)] h-7" style={{ minHeight: "24px" }} value={st.customMode.temperature} onChange={(e) => patchSettings({ customMode: { ...st.customMode, temperature: Number(e.target.value) } })} aria-label={t("Temperature")} /></Field></div>
           <Field label={t("System prompt for the Custom mode")}><Textarea rows={3} value={st.customMode.prompt} onChange={(e) => patchSettings({ customMode: { ...st.customMode, prompt: e.target.value } })} dir="auto" /></Field>
         </Card>
 
@@ -81,7 +84,7 @@ export function SettingsView() {
           {storageMode === "memory" && <p role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300">{t("This browser blocks persistent storage. Workspace data and API keys will be lost when the page closes.")}</p>}
           {persistenceError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-300"><span>{t("Could not save locally")}: {persistenceError}</span><Btn s="sm" v="ghost" onClick={() => void flushNow()}>{t("Retry save")}</Btn></div>}
           <p className="text-xs text-muted">{t("API keys and tokens are automatically saved in this browser without encryption and restored after refresh. Anyone with access to this browser profile may read them. Clearing this site's browser data removes them.")}</p>
-          <Btn v="danger" icon="trash" onClick={() => { if (confirm("Delete ALL API keys and tokens from this browser?")) void deleteAllKeys().then(() => toast("All keys deleted", "ok")).catch((e) => toast((e as Error).message, "error")); }}>{t("Delete all keys")}</Btn>
+          <Btn v="danger" icon="trash" onClick={() => setDelKeys(true)}>{t("Delete all keys")}</Btn>
         </Card>
 
         <Card className="space-y-3">
@@ -92,7 +95,7 @@ export function SettingsView() {
             <Btn icon="download" onClick={() => download(`aroman-project-${project?.name}.json`, exportData(pid))}>{t("Export this project")}</Btn>
             <Btn icon="upload" onClick={() => file.current?.click()}>{t("Import")}</Btn>
             <input ref={file} type="file" accept="application/json" className="sr-only" aria-label={t("Import file")} onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; try { const n = importData(JSON.parse(await f.text())); toast(`Imported ${n} items`, "ok"); } catch (er) { toast((er as Error).message, "error"); } e.target.value = ""; }} />
-            <Btn v="danger" icon="trash" onClick={() => confirm("Erase ALL local data (chats, agents, providers…)?") && void wipeEverything()}>{t("Erase everything")}</Btn>
+            <Btn v="danger" icon="trash" onClick={() => setWipe(true)}>{t("Erase everything")}</Btn>
           </div>
         </Card>
 
@@ -106,6 +109,8 @@ export function SettingsView() {
           </ul>
         </Card>
       </div>
+        {delKeys && <Modal open onClose={() => setDelKeys(false)} title={t("Delete all keys")} footer={[<Btn key="cancel" v="ghost" onClick={() => setDelKeys(false)}>{t("Cancel")}</Btn>, <Btn key="delete" v="danger" onClick={() => { void deleteAllKeys().then(() => toast("All keys deleted", "ok")).catch((e) => toast((e as Error).message, "error")); setDelKeys(false); }}>{t("Delete all keys")}</Btn>]}><p>{tp("Delete ALL API keys and tokens from this browser?", { count: 1 })}</p></Modal>}
+        {wipe && <Modal open onClose={() => setWipe(false)} title={t("Erase everything")} footer={[<Btn key="cancel" v="ghost" onClick={() => setWipe(false)}>{t("Cancel")}</Btn>, <Btn key="wipe" v="danger" onClick={() => { void wipeEverything(); setWipe(false); }}>{t("Erase everything")}</Btn>]}><p>{tp("Erase ALL local data (chats, agents, providers…)?", { count: 1 })}</p></Modal>}
     </Page>
   );
 }

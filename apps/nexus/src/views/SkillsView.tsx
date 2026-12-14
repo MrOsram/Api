@@ -5,7 +5,7 @@ import { runSkill, type StepResult } from "../core/skillRunner";
 import { saveSkill, updateAgent, updateProject } from "../state/actions";
 import { parseSkillMd, inspect, resolveDependencies, disclosureTrace, DEFAULT_META, LEVEL_COST, type Inspection } from "../core/skills";
 import { allTools } from "../core/tools";
-import { Badge, Btn, Card, Empty, Input, Modal, Page, Select, Toggle, useT } from "../ui/kit";
+import { Badge, Btn, Card, Empty, Input, Modal, Page, Select, Toggle, useT, useTP } from "../ui/kit";
 import { cn } from "../utils/cn";
 
 /**
@@ -67,6 +67,7 @@ function LevelLadder({ active }: { active: number }) {
 
 function ImportReview({ text, files, origin, onClose }: { text: string; files: { path: string; text: string }[]; origin: string; onClose: () => void }) {
   const t = useT();
+  const tp = useTP();
   const skills = useStore((s) => s.skills);
   const known = { toolIds: (() => { try { return allTools().map((x) => x.id); } catch { return []; } })(), skillNames: Object.values(skills).map((x) => x.name) };
   const parsed = useMemo(() => parseSkillMd(text, files), [text, files]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -87,7 +88,7 @@ function ImportReview({ text, files, origin, onClose }: { text: string; files: {
   };
   const blocked = insp.blockers.length > 0 || !acceptRisk;
   return (
-    <Modal open onClose={onClose} wide title={`${t("Inspect skill")} — ${parsed.name}`} footer={
+    <Modal open onClose={onClose} wide title={tp("Inspect skill — {name}", { name: parsed.name })} footer={
       <>
         <Btn v="ghost" onClick={onClose}>{t("Cancel")}</Btn>
         <Btn v="primary" disabled={blocked} onClick={install}>{t("Install skill")}</Btn>
@@ -131,6 +132,7 @@ function ImportReview({ text, files, origin, onClose }: { text: string; files: {
 
 function SkillCard({ s }: { s: Skill }) {
   const t = useT();
+  const tp = useTP();
   const m = s.meta ?? DEFAULT_META;
   const [open, setOpen] = useState<"ref" | "exec" | null>(null);
   const [steps, setSteps] = useState<StepResult[] | null>(null);
@@ -163,7 +165,7 @@ function SkillCard({ s }: { s: Skill }) {
       {m.triggers.length > 0 && <div className="truncate text-[11px] text-muted">{t("triggers")}: {m.triggers.join(", ")}</div>}
       <div className="text-[11px] text-muted">{assignedTo.length ? `${t("assigned to")}: ${assignedTo.join(", ")}` : t("not assigned to any agent")}</div>
       <div className="flex flex-wrap gap-1.5">
-        <Toggle on={m.enabled} label={`${t("Enable")} ${s.name}`} onChange={toggleEnabled} />
+        <Toggle on={m.enabled} label={tp("Enable {name}", { name: s.name })} onChange={toggleEnabled} />
         <Btn s="sm" onClick={() => setOpen(open === "ref" ? null : "ref")}>{t("References")} ({m.references.length})</Btn>
         <Btn s="sm" onClick={() => setOpen(open === "exec" ? null : "exec")}>{t("Steps")} ({m.execution.length})</Btn>
         <Btn s="sm" onClick={() => {
