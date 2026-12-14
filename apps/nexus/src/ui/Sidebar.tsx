@@ -10,7 +10,7 @@ import { seededName } from "../core/i18n";
 const NAV = [
   ["chat", "chat", "Chat"], ["agents", "bot", "Agents"], ["graph", "graph", "Agent Graph"], ["skills", "spark", "Skills library"],
   ["tools", "tool", "Tools"], ["catalog", "grid", "Tool catalog"], ["routing", "route", "Routing"], ["eval", "chart", "Evaluation"],
-  ["repo", "git", "Repository"], ["research", "search", "Research"], ["media", "image", "Media"], ["providers", "plug", "Providers"],
+  ["repo", "git", "Repository"], ["research", "search", "Research"], ["media", "image", "Media"], ["providers", "plug", "Providers"], ["connections", "link", "Connections"],
   ["usage", "chart", "Usage"], ["settings", "settings", "Settings"],
 ] as const;
 

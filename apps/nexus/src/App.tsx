@@ -15,6 +15,7 @@ import { CatalogView } from "./views/CatalogView";
 import { RoutingView } from "./views/RoutingView";
 import { EvalView } from "./views/EvalView";
 import { RepoView } from "./views/RepoView";
+import { ConnectionsView } from "./views/ConnectionsView";
 import { ResearchView } from "./views/ResearchView";
 import { MediaView } from "./views/MediaView";
 import { UsageView } from "./views/UsageView";
@@ -54,6 +55,7 @@ function View({ id }: { id: string }): ReactNode {
     case "routing": return <RoutingView />;
     case "eval": return <EvalView />;
     case "repo": return <RepoView />;
+    case "connections": return <ConnectionsView />;
     case "research": return <ResearchView />;
     case "media": return <MediaView />;
     case "usage": return <UsageView />;
