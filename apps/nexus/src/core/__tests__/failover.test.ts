@@ -241,3 +241,25 @@ describe("automatic provider fallback when no Fallback model is configured", () 
     expect(failoverCandidates(primaryKey, undefined, true, 1000)).toEqual([]);
   });
 });
+
+describe("failover on unrecognized provider bodies", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("moves to the next model when the primary answers 200 with an HTML error page", async () => {
+    setDeps(deps());
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      urls.push(url);
+      return url.startsWith("https://miarouter.online")
+        ? new Response("<!DOCTYPE html><html><body>maintenance</body></html>", { status: 200, headers: { "content-type": "text/html" } })
+        : ok("fallback answer");
+    }));
+    const r = await callModel({ modelKey: primaryKey, messages: [{ role: "user", content: "hello" }], meta: { kind: "chat" } });
+    expect(r.failedOver).toBe(true);
+    expect(r.text).toBe("fallback answer");
+    expect(urls).toEqual([
+      "https://miarouter.online/v1/chat/completions",
+      "https://coarena.ai/api/v1/chat/completions",
+    ]);
+  });
+});
