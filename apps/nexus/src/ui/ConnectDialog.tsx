@@ -225,10 +225,10 @@ export function ConnectDialog({ service, open, onClose, initialAccess, initialSt
           {warn && <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">{t(warn)}</div>}
           {!persistent && (
             <div className="space-y-2 rounded-lg border border-amber-500/25 bg-amber-500/8 p-3 text-xs text-amber-300">
-              <p>{t(getState().settings.persistSecrets
+              <p>{t(getState().vault.exists
                 ? "This token was verified, but is only in memory because the encrypted vault is not unlocked. Unlock the vault, then reconnect GitHub to save it."
                 : "This credential lives in memory only and disappears on reload. Enable the encrypted vault in Settings to keep the connection.")}</p>
-              {!getState().settings.persistSecrets && <Btn s="sm" v="ghost" icon="settings" onClick={() => { onClose(); patchSettings({ view: "settings" }); }}>{t("Open Settings")}</Btn>}
+              {(!getState().vault.exists || !getState().settings.persistSecrets) && <Btn s="sm" v="ghost" icon="settings" onClick={() => { onClose(); patchSettings({ view: "settings" }); }}>{t("Open Settings")}</Btn>}
             </div>
           )}
           <div className="rounded-lg border border-line bg-bg/60 p-3 text-xs text-muted">
