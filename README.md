@@ -269,6 +269,13 @@ network issues cannot silently blank the workspace:
   job runners surface the same provider text and request id instead of a bare
   `Provider returned HTTP <status>.`, and no longer retry permanent 4xx answers
   (except 408/409/429).
+* **Optional request flags are tolerated.** JSON output mode adds the literal
+  lowercase word `json` to the prompt when it is missing (some gateways refuse
+  `response_format: json_object` otherwise), and a request-shape refusal —
+  including gateways that report it as HTTP 500 — is classified as
+  `bad_request` (no provider-health flip, no useless retry/failover) and retried
+  once without the optional flags (`response_format`, `reasoning_effort`,
+  `stream_options`) so a model behind a stricter gateway still answers.
 * **Seeded data is localized at render.** The default project is stored as
   `Personal` and translated on the way out, so a user who renames it keeps exactly
   what they typed.

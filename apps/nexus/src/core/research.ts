@@ -52,7 +52,7 @@ export async function runResearch(o: ResearchOpts): Promise<Report> {
   // 1-3. analyse the question, build a plan, split into subtasks
   const nSub = o.mode === "deep" ? Math.max(2, Math.min(o.agents, 4)) : Math.max(2, Math.min(o.agents, 8));
   log(`Planning: ${nSub} sub-questions`);
-  const planText = await ask(o, o.query, researchSystem("You are a research planner. Reply with JSON only."), `Question: ${o.query}\nSplit it into ${nSub} distinct, answerable sub-questions${o.mode === "comparative" ? " covering each option to compare plus criteria" : ""}. Reply as {"subtasks":[{"q":"...","queries":["search query 1","search query 2"]}]}`, "simple", true, 900);
+  const planText = await ask(o, o.query, researchSystem("You are a research planner. Reply with one valid json object only (json, no prose)."), `Question: ${o.query}\nSplit it into ${nSub} distinct, answerable sub-questions${o.mode === "comparative" ? " covering each option to compare plus criteria" : ""}. Reply as {"subtasks":[{"q":"...","queries":["search query 1","search query 2"]}]}`, "simple", true, 900);
   const planned = safeJson<{ subtasks?: { q?: unknown; queries?: unknown }[] }>(planText, {}).subtasks ?? [];
   // Model output is advisory: validate shape, discard blank/oversized entries, and
   // bound search fan-out before it reaches network calls or prompt construction.
