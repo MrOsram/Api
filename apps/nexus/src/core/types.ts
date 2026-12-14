@@ -81,6 +81,8 @@ export interface Message {
   citations?: Citation[]; error?: string; streaming?: boolean; media?: MediaRef[]; mode?: string; runId?: string; notice?: string;
   /** Persisted execution trace: routing, model, tool, error and info steps. */
   trace?: TraceEvent[];
+  /** Verification verdict recorded by the runtime after the run. */
+  verification?: { checks: { name: string; status: "pass" | "warn" | "fail" | "skipped"; detail: string }[]; ok: boolean; unverified: boolean; score: number };
 }
 
 export type ModeId = "ask" | "think" | "plan" | "agent" | "research" | "code" | "creative" | "custom";
@@ -103,8 +105,36 @@ export interface Agent {
   systemPrompt: string; customInstructions: string; objectives: string; constraints: string; outputFormat: string;
   tools: string[]; memory: MemoryMode; memoryRules: string; execution: ExecMode; skillIds: string[];
   limits: { tokenBudget: number; maxIterations: number; maxToolCalls: number; timeoutSec: number; maxRetries: number; priority: number; concurrency: number };
-  permissions: { readOnly: boolean; approvalRequired: boolean; restricted: string[] };
+  permissions: AgentPermissions;
   templateId?: string; createdAt: number;
+}
+
+/**
+ * Capability-based permissions. Each capability is independent and is evaluated in
+ * runtime code (never in a prompt). "ask" pauses the run for a human; "deny" fails
+ * the call honestly instead of pretending.
+ */
+export type PermitMode = "auto" | "ask" | "deny";
+export type Capability =
+  | "tool.discover" | "tool.execute" | "file.read" | "file.write"
+  | "browser.read" | "browser.interact" | "repo.read" | "repo.write"
+  | "search" | "media" | "delegate" | "external_api" | "local_storage";
+export const CAPABILITIES: Capability[] = [
+  "tool.discover", "tool.execute", "file.read", "file.write", "browser.read", "browser.interact",
+  "repo.read", "repo.write", "search", "media", "delegate", "external_api", "local_storage",
+];
+export const PERMIT_DEFAULT: PermitMode = "auto";
+
+export interface AgentPermissions {
+  /** Legacy flags, still honoured so existing agents keep working. */
+  readOnly?: boolean; approvalRequired?: boolean; restricted: string[];
+  caps?: Partial<Record<Capability, PermitMode>>;
+}
+
+/** Permission modes are ordered: a delegated run may only narrow, never widen. */
+export const PERMIT_RANK: Record<PermitMode, number> = { deny: 0, ask: 1, auto: 2 };
+export function narrower(a: PermitMode, b: PermitMode): PermitMode {
+  return PERMIT_RANK[a] <= PERMIT_RANK[b] ? a : b;
 }
 
 export type EdgeType = "sequential" | "parallel" | "conditional" | "delegation" | "review" | "feedback" | "hierarchical" | "supervisor" | "artifact" | "approval";
@@ -117,6 +147,8 @@ export interface AgentResult {
   taskId: string; agentId: string; status: "completed" | "failed" | "needs_input"; objective: string; inputRefs: string[];
   result: string; artifacts: Artifact[]; decisions: string[]; warnings: string[]; usage: Usage; cost: number; nextActions: string[];
   decision?: string; verdict?: "approve" | "revise"; modelKey?: string; summary: string;
+  /** Post-run verification: proves the run worked, rather than trusting a 200. */
+  verification?: { checks: { name: string; status: "pass" | "warn" | "fail" | "skipped"; detail: string }[]; ok: boolean; unverified: boolean; score: number };
 }
 export type TaskStatus = "queued" | "planning" | "running" | "tool" | "waiting_approval" | "completed" | "failed" | "cancelled" | "skipped";
 export interface TaskState {
@@ -125,7 +157,7 @@ export interface TaskState {
 }
 export interface TraceEvent {
   ts: number; taskId?: string; agentId?: string;
-  type: "status" | "tool" | "model" | "route" | "info" | "error" | "approval";
+  type: "status" | "tool" | "model" | "route" | "info" | "error" | "approval" | "plan" | "verify" | "skill";
   text: string; detail?: string; tokens?: number;
 }
 export interface Run {
@@ -134,9 +166,25 @@ export interface Run {
 }
 
 export interface Skill {
-  id: string; name: string; description: string; instructions: string; requiredTools: string[]; permissions: string[]; dependencies: string[];
+  id: string; name: string; description: string; instructions: string; requiredTools: string[]; permissions: string[];
+  /** Progressive-disclosure payload; absent on skills created before SKILL.md support. */
+  meta?: SkillMeta; dependencies: string[];
   version: string; scope: "global" | "project" | "agent"; versions: { version: string; instructions: string; ts: number }[];
   origin: string; trusted: boolean; createdAt: number;
+}
+
+/** SKILL.md front-matter, as specified by the skills system. */
+export interface SkillMeta {
+  category: string; triggers: string[]; optionalTools: string[]; compatibility: string;
+  risk: "low" | "medium" | "high"; contextCost: number; enabled: boolean;
+  /** Summary shown at the discovery level; `instructions` is level 3. */
+  summary: string;
+  /** Level-2 activation playbook — short, always loaded once the skill activates. */
+  activation: string;
+  /** Level-3 reference files (loaded only when the agent asks for them). */
+  references: { name: string; body: string }[];
+  /** Level-4 executable steps; each one requires permission approval first. */
+  execution: { name: string; tool: string; hint: string }[];
 }
 
 export interface CustomTool { id: string; name: string; description: string; method: "GET" | "POST"; url: string; headers: Record<string, string>; params: string[]; bodyTemplate?: string }
@@ -158,4 +206,10 @@ export interface Settings {
   customMode: { name: string; prompt: string; temperature: number };
   search: { provider: "wikipedia" | "tavily"; readerOptIn: boolean };
   persistSecrets: boolean; reducedMotion: boolean; dailyBudgetUsd?: number;
+  /** Routing policy preset; the weight profile lives in core/rules.ts. */
+  routingPolicy?: "economy" | "balanced" | "quality" | "private";
+  /** How many tool schemas the model may see per request (default 4). */
+  maxToolsPerRequest?: number;
+  /** User-edited ranking weights; overrides the preset when set. */
+  selectionWeights?: Partial<Record<"suitability" | "quality" | "reliability" | "cost" | "latency" | "privacy", number>>;
 }

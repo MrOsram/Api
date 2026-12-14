@@ -1,4 +1,4 @@
-import type { Agent, CustomTool, MediaItem, ModelInfo, Project, ProviderConn, RepoRef, Settings, Skill, ToolConfig, ToolLog, UsageRecord } from "./types";
+import type { Agent, CustomTool, MediaItem, ModelInfo, Project, ProviderConn, RepoRef, Settings, Skill, ToolConfig, ToolLog, TraceEvent, UsageRecord } from "./types";
 
 /** Dependency-injection seam: the engine never imports the UI store. */
 export interface EngineDeps {
@@ -17,7 +17,18 @@ export interface EngineDeps {
   repo(projectId: string): RepoRef | undefined;
   saveMemory(projectId: string, text: string): void;
   logTool(l: ToolLog): void;
+  toolLogs(): ToolLog[];
   saveMedia(m: MediaItem): void;
+  /** Patch another agent (used by the agent-management tools). */
+  updateAgent(id: string, patch: Partial<Agent>): void;
+  /** Replace project memory wholesale (used by memory_forget). */
+  setMemory(projectId: string, memory: string[]): void;
+  /** Most recent trace events of a project, for trace_last_run. */
+  recentTrace?(projectId: string): TraceEvent[] | undefined;
+  /** Queue a local scheduled run. */
+  scheduleRun?(job: { id: string; projectId: string; prompt: string; dueAt: number }): void;
+  /** Keep a generated file as an editable scratch document. */
+  saveScratch?(name: string, code: string): void;
 }
 
 let current: EngineDeps | null = null;

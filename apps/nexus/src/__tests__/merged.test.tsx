@@ -79,8 +79,10 @@ describe("tool registry", () => {
       expect(t.schema).toBeTruthy();
     }
     const ids = UNAVAILABLE_TOOLS.map((t) => t.id);
+    // what a page genuinely cannot do stays listed with its reason
     expect(ids).toContain("shell.execute");
-    expect(ids).toContain("browser.screenshot");
+    expect(ids).toContain("host.files.write");
+    expect(ids).toContain("browser.other_tabs");
     // a custom HTTP tool is network-limited, because CORS decides
     update("customTools", "ct-1", { id: "ct-1", name: "lookup", description: "d", method: "GET", url: "https://example.test/{q}", headers: {}, params: ["q"] });
     expect(toolRegistry().find((t) => t.id === "custom:ct-1")?.availability).toBe("network-limited");
@@ -113,6 +115,42 @@ describe("execution trace", () => {
     expect(trace).not.toBeNull();
     expect(trace!.textContent).toContain("2");
     expect(trace!.textContent).toContain("y answered");
+    await act(async () => root.unmount());
+    el.remove();
+  });
+});
+
+describe("verification verdict", () => {
+  it("shows a failed verification instead of a confident checkmark", async () => {
+    const { el, root } = await mount();
+    const convId = createConversation();
+    await tick();
+    act(() => {
+      update("conversations", convId, (c) => ({
+        ...c!,
+        messages: [
+          { id: "u2", role: "user", content: "what is the latest version?", ts: Date.now() },
+          {
+            id: "a2", role: "assistant", content: "Version 20.", ts: Date.now(),
+            usage: { input: 10, output: 5, cached: 0, estimated: false },
+            verification: {
+              ok: false, unverified: true, score: 0.5,
+              checks: [
+                { name: "answer", status: "pass", detail: "3 words" },
+                { name: "tool execution", status: "fail", detail: "1 call(s) failed: web_search (429)" },
+                { name: "evidence", status: "fail", detail: "the task needed external evidence but the answer cites none" },
+              ],
+            },
+          },
+        ],
+      }));
+      patchSettings({ activeConversationId: convId, view: "chat" });
+    });
+    await tick(60);
+    const v = el.querySelector('[data-testid="verify-a2"]');
+    expect(v).not.toBeNull();
+    expect(v!.textContent).toContain("50%");
+    expect(v!.textContent).toContain("web_search");
     await act(async () => root.unmount());
     el.remove();
   });

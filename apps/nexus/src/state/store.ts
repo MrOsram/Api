@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { Agent, Conversation, CustomTool, Graph, MediaItem, ModelInfo, Project, ProviderConn, RepoRef, Report, Run, Settings, Skill, ToolConfig, ToolLog, UsageRecord } from "../core/types";
+import { LIBRARY_SKILLS } from "../core/library";
 import { delDoc, getAll, getDoc, putMany, setDoc } from "../core/storage";
 import { decryptSecrets, encryptSecrets, type VaultBlob } from "../core/crypto";
 import { setDeps } from "../core/deps";
@@ -156,10 +157,31 @@ async function loadWorkspace() {
     (loaded.conversations as M<Conversation>)[c.id] = { ...c, messages: c.messages.map((m) => (m.streaming ? { ...m, streaming: false, notice: "Interrupted" } : m)) };
     dirty.set("conversations", { put: (dirty.get("conversations")?.put ?? new Set()).add(c.id), del: new Set() });
   }
-  state = { ...state, ...loaded, runs, projects, settings, ready: true, vault: { exists: !!vault, locked: !!vault } } as State;
+  // Built-in skills ship installed: they are the app's own knowledge, written here,
+  // reviewed here. Imported skills are the ones that need inspecting first.
+  const skills = { ...((loaded.skills ?? {}) as M<Skill>) };
+  for (const s of seedLibrarySkills()) if (!Object.values(skills).some((x) => x.name === s.name)) skills[s.id] = s;
+  state = { ...state, ...loaded, skills, runs, projects, settings, ready: true, vault: { exists: !!vault, locked: !!vault } } as State;
   dirty.set("projects", { put: new Set(Object.keys(projects)), del: new Set() });
   timer = setTimeout(flush, 100);
   listeners.forEach((l) => l());
+}
+
+/** Instantiates the built-in library skills exactly once per browser. */
+function seedLibrarySkills(): Skill[] {
+  return LIBRARY_SKILLS.map((s) => ({
+    id: `builtin-${s.name}`,
+    name: s.name, description: s.description, instructions: s.instructions || s.activation,
+    requiredTools: s.requiredTools, permissions: [], dependencies: [],
+    version: "1.0.0", scope: "global" as const,
+    versions: [{ version: "1.0.0", instructions: s.instructions || s.activation, ts: 0 }],
+    origin: "built-in", trusted: true, createdAt: 0,
+    meta: {
+      category: s.category, triggers: s.triggers, optionalTools: s.optionalTools, compatibility: s.compatibility,
+      risk: s.risk, contextCost: s.contextCost, enabled: true, summary: s.summary, activation: s.activation,
+      references: s.references, execution: s.execution,
+    },
+  }));
 }
 
 export async function boot() {
@@ -189,7 +211,24 @@ export function bindEngine() {
     customTools: () => Object.values(state.customTools), confirm: requestApproval, skills: () => Object.values(state.skills), agents: () => Object.values(state.agents),
     project: (id) => state.projects[id], repo: (pid) => { const r = state.projects[pid]?.repoId; return r ? state.repos[r] : undefined; },
     saveMemory: (pid, text) => update("projects", pid, (p) => ({ ...p!, memory: [...p!.memory, text].slice(-100) })),
+    toolLogs: () => Object.values(state.toolLogs),
     logTool: (l) => setState((s) => { const t = { ...s.toolLogs, [l.id]: l }; const ids = Object.keys(t); if (ids.length > 300) ids.sort((a, b) => t[a].ts - t[b].ts).slice(0, ids.length - 300).forEach((k) => delete t[k]); return { toolLogs: t }; }),
     saveMedia: (m) => update("media", m.id, m),
+    updateAgent: (id, patch) => update("agents", id, (a) => ({ ...a!, ...patch })),
+    setMemory: (pid, memory) => update("projects", pid, (p) => ({ ...p!, memory })),
+    recentTrace: (pid) => {
+      const convs = Object.values(state.conversations).filter((c) => c.projectId === pid);
+      const last = convs.sort((a, b) => (b.messages.at(-1)?.ts ?? 0) - (a.messages.at(-1)?.ts ?? 0))[0];
+      return last?.messages.at(-1)?.trace;
+    },
+    saveScratch: (name, code) => {
+      const file = { name, code, ts: Date.now() };
+      localStorage.setItem(`nexus.scratch.${name}`, JSON.stringify(file));
+    },
+    scheduleRun: (job) => {
+      const at = Number(localStorage.getItem("nexus.scheduled.count") ?? 0);
+      localStorage.setItem(`nexus.scheduled.${job.id}`, JSON.stringify(job));
+      localStorage.setItem("nexus.scheduled.count", String(at + 1));
+    },
   });
 }

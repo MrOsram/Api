@@ -1,13 +1,20 @@
-import type { Agent, AgentResult, Artifact, ModeId, ModelInfo, ProviderConn, ReasoningLevel, TaskStatus, ToolEvent, TraceEvent, Usage } from "./types";
+import type { Agent, AgentResult, Artifact, Attachment, ModeId, ModelInfo, ProviderConn, ReasoningLevel, Skill, TaskStatus, ToolEvent, TraceEvent, Usage } from "./types";
 import { D } from "./deps";
 import { ApiError, chat, type ChatMsg, type ChatResult } from "./providers/adapters";
 import { addUsage, costOf, emptyUsage, estimateTokens, planBudget } from "./tokens";
 import { acquire } from "./limiter";
 import { routeModel, type RouteNeeds } from "./router";
-import { decide } from "./permissions";
+import { checkCapabilities, delegatePermissions } from "./permissions";
 import { allTools, parseToolCall, stripMarkup, stripToolCalls, toolInstructions, DEFAULT_TOOL_CONFIG, type ToolCtx, type ToolDef } from "./tools";
 import { clipText } from "./context";
 import { splitKey } from "./providers/catalog";
+import { generateVideo, transcribe, speak, dataUrlToBlob } from "./media";
+import { buildPlan, selectTools, type SelectionPlan, type TaskAnalysis, type Weights } from "./selection";
+import { activate, activationBlock, DEFAULT_META } from "./skills";
+import { DEFAULT_POLICY, POLICIES, looksDestructive } from "./rules";
+import { verify as verifyRun } from "./verify";
+import { toolStats } from "./toolStats";
+import { validateArgs } from "./schema";
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 const hashStr = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return String(h); };
@@ -98,13 +105,21 @@ export interface ConverseOpts {
   limits: { maxIterations: number; maxToolCalls: number; tokenBudget: number }; temperature?: number; maxOutput?: number; reasoning?: ReasoningLevel; signal?: AbortSignal;
   stream?: (committed: string, current: string) => void; onTool?: (e: ToolEvent) => void; onStatus?: (s: TaskStatus) => void; onModel?: (r: CallResult) => void;
   meta: CallOpts["meta"]; retries?: number; cacheable?: boolean;
+  /** Context the loop needs to judge risk and to verify the outcome. */
+  destructive?: boolean; plan?: TaskAnalysis;
 }
-export interface ConverseResult { text: string; transcript: string; usage: Usage; cost: number; toolEvents: ToolEvent[]; warnings: string[]; modelKey: string; modelReported?: string }
+export interface ConverseResult {
+  text: string; transcript: string; usage: Usage; cost: number; toolEvents: ToolEvent[]; warnings: string[]; modelKey: string; modelReported?: string;
+  verification?: { checks: { name: string; status: "pass" | "warn" | "fail" | "skipped"; detail: string }[]; ok: boolean; unverified: boolean; score: number };
+}
 
 export async function converse(o: ConverseOpts): Promise<ConverseResult> {
   const msgs: ChatMsg[] = [...o.messages];
   let usage = emptyUsage(), cost = 0, calls = 0, committed = "", last = "", modelKey = o.modelKey, reported: string | undefined;
   const events: ToolEvent[] = [], warnings: string[] = [], perTool = new Map<string, number>();
+  // Rule 9 / dedup: an identical call inside one run reuses its result. Read-only
+  // only — repeating a write because the model asked twice is not an optimisation.
+  const resultCache = new Map<string, string>();
   const toolMap = new Map(o.tools.map((t) => [t.name, t]));
   const system = o.system;
   for (let it = 0; it < Math.max(1, o.limits.maxIterations); it++) {
@@ -133,19 +148,32 @@ export async function converse(o: ConverseOpts): Promise<ConverseResult> {
     else {
       const cfg = { ...DEFAULT_TOOL_CONFIG, ...D().toolConfig(tool.id) };
       const count = (perTool.get(tool.id) ?? 0) + 1; perTool.set(tool.id, count);
-      const dec = count > cfg.maxCallsPerRun ? { decision: "deny" as const, reason: "Per-run call limit reached" } : decide(o.ctx.agent, tool, cfg);
+      const dec = count > cfg.maxCallsPerRun ? { decision: "deny" as const, reason: "Per-run call limit reached" } : checkCapabilities(o.ctx.agent, tool, cfg);
       if (dec.decision === "deny") { ev.status = "denied"; ev.error = dec.reason; out = `Denied: ${dec.reason}`; }
       else {
+        // Rule 10: an irreversible step is confirmed even when the capability gate says auto.
+        const destructive = !tool.readOnly && (o.destructive ?? false);
         let ok = true;
-        if (dec.decision === "ask") {
+        if (dec.decision === "ask" || destructive) {
           ev.status = "pending"; emitEv(); o.onStatus?.("waiting_approval");
-          ok = await D().confirm({ title: `Allow tool “${tool.name}”?`, detail: `${o.ctx.agent?.name ?? "Assistant"} wants to run ${tool.name}\n${JSON.stringify(call.args, null, 2).slice(0, 800)}\n(${dec.reason})`, risk: tool.readOnly ? "low" : "high" });
+          ok = await D().confirm({
+            title: destructive ? `“${tool.name}” makes an irreversible change` : `Allow tool “${tool.name}”?`,
+            detail: `${o.ctx.agent?.name ?? "Assistant"} wants to run ${tool.name}\n${JSON.stringify(call.args, null, 2).slice(0, 800)}\n(${destructive ? "irreversible action" : dec.reason})`,
+            risk: tool.readOnly ? "low" : "high",
+          });
         }
         if (!ok) { ev.status = "denied"; ev.error = "Denied by user"; out = "Denied by user."; }
         else {
           o.onStatus?.("tool"); ev.status = "running"; emitEv();
           const t0 = performance.now();
-          try { out = await tool.run(call.args, o.ctx); ev.status = "done"; } catch (e) { ev.status = "error"; ev.error = (e as Error).message; out = `Error: ${ev.error}`; }
+          // The model's JSON is validated against the tool's own contract first: a
+          // wrong argument is reported back as a correctable error, not a crash.
+          const v = validateArgs(tool.params, call.args);
+          const cacheKey = `${tool.id}:${JSON.stringify(v.args)}`;
+          const cached = tool.readOnly ? resultCache.get(cacheKey) : undefined;
+          if (!v.ok) { ev.status = "error"; ev.error = v.error; out = `Invalid arguments: ${v.error}`; }
+          else if (cached !== undefined) { ev.status = "done"; out = cached; ev.error = undefined; ev.ms = 0; }
+          else try { out = await tool.run(v.args, o.ctx); ev.status = "done"; if (tool.readOnly) resultCache.set(cacheKey, out); } catch (e) { ev.status = "error"; ev.error = (e as Error).message; out = `Error: ${ev.error}`; }
           ev.ms = Math.round(performance.now() - t0);
           D().logTool({ id: ev.id, ts: Date.now(), tool: tool.id, agentId: o.ctx.agent?.id, args: JSON.stringify(call.args).slice(0, 500), output: out.slice(0, 1500), error: ev.error, ms: ev.ms });
         }
@@ -156,7 +184,9 @@ export async function converse(o: ConverseOpts): Promise<ConverseResult> {
     if (usage.input + usage.output > o.limits.tokenBudget) { warnings.push("Agent token budget reached; stopped tool loop"); msgs.push({ role: "user", content: "Token budget reached. Provide the best final answer now." }); }
     if (it === o.limits.maxIterations - 1) warnings.push("Maximum iterations reached");
   }
-  return { text: last, transcript: committed, usage, cost, toolEvents: events, warnings, modelKey, modelReported: reported };
+  const verdict = verifyRun({ text: last, toolEvents: events, plan: o.plan ?? { classes: [], complexity: 1, needsFreshness: false, highAccuracy: false, hasAttachment: false } });
+  if (verdict.unverified) warnings.push(...verdict.checks.filter((c) => c.status === "fail").map((c) => `verification failed: ${c.detail}`));
+  return { text: last, transcript: committed, usage, cost, toolEvents: events, warnings, modelKey, modelReported: reported, verification: verdict };
 }
 
 // ---------- agents ----------
@@ -164,10 +194,10 @@ export interface AgentInput { from: string; fromName: string; taskId: string; su
 export interface AgentRunOpts {
   agent: Agent; taskId: string; objective: string; inputs: AgentInput[]; feedback?: string; phase: "main" | "synth"; projectId: string; signal?: AbortSignal;
   onEvent?: (type: TraceEvent["type"], text: string) => void; onStatus?: (s: TaskStatus) => void; onTool?: (e: ToolEvent) => void; history?: ChatMsg[]; depth?: number;
-  reviewer?: boolean; extraSystem?: string; stream?: (committed: string, current: string) => void; mode?: ModeId; forceModelKey?: string; images?: string[];
+  skillPlan?: SelectionPlan; reviewer?: boolean; extraSystem?: string; attachments?: Attachment[]; stream?: (committed: string, current: string) => void; mode?: ModeId; forceModelKey?: string; images?: string[];
 }
 
-export function composeSystem(agent: Agent, projectId: string, tools: ToolDef[], warn?: (w: string) => void): string {
+export function composeSystem(agent: Agent, projectId: string, tools: ToolDef[], warn?: (w: string) => void, activeSkills?: Skill[]): string {
   const d = D();
   const project = d.project(projectId);
   const parts: string[] = [`You are ${agent.name}${agent.role ? `, ${agent.role}` : ""}.${agent.description ? " " + agent.description : ""}`];
@@ -179,13 +209,15 @@ export function composeSystem(agent: Agent, projectId: string, tools: ToolDef[],
   if (project?.instructions) parts.push(`## Project instructions\n${project.instructions}`);
   if (project && (agent.memory === "project" || agent.memory === "persistent" || agent.memory === "custom") && project.memory.length)
     parts.push(`## Project memory${agent.memory === "custom" && agent.memoryRules ? ` (rules: ${agent.memoryRules})` : ""}\n` + project.memory.slice(-12).map((m) => `- ${m}`).join("\n"));
-  const skillIds = new Set([...agent.skillIds, ...(project?.skillIds ?? [])]);
-  const skills = d.skills().filter((s) => skillIds.has(s.id));
+  // Skills arrive at level 2 only: a summary and a playbook, never the full body.
+  // Level 3 (references) and level 4 (steps) are fetched through skill_reference.
+  const skills = activeSkills ?? [];
   if (skills.length) {
-    parts.push("## Skills (user-installed guidance; they grant NO extra permissions)\n" + skills.map((s) => {
-      const missing = s.requiredTools.filter((t) => !agent.tools.includes(t));
+    parts.push("## Active skills (guidance only; they grant NO extra permissions)\n" + skills.map((s) => {
+      const m = s.meta ?? DEFAULT_META;
+      const missing = [...s.requiredTools, ...m.optionalTools].filter((t) => !agent.tools.includes(t));
       if (missing.length) warn?.(`Skill “${s.name}” needs tools not enabled for this agent: ${missing.join(", ")}`);
-      return `### ${s.name} v${s.version}\n${s.instructions.slice(0, 1800)}`;
+      return activationBlock(s);
     }).join("\n\n"));
   }
   const ti = toolInstructions(tools);
@@ -205,8 +237,23 @@ const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).slice(0,
 export async function runAgent(o: AgentRunOpts): Promise<AgentResult> {
   const d = D(), { agent } = o;
   const warnings: string[] = [];
-  const tools = allTools().filter((t) => agent.tools.includes(t.id) && !agent.permissions.restricted.includes(t.id) && d.toolConfig(t.id)?.enabled !== false);
-  const system = composeSystem(agent, o.projectId, tools, (w) => warnings.push(w)) + (o.extraSystem ? "\n\n" + o.extraSystem : "");
+  const allowed = allTools().filter((t) => agent.tools.includes(t.id) && !agent.permissions.restricted.includes(t.id) && d.toolConfig(t.id)?.enabled !== false);
+  // selection happens before the prompt is built: the model only ever sees the tools
+  // that survived classification and ranking, and only the skills that activated.
+  const policy = POLICIES[(d.settings().routingPolicy as keyof typeof POLICIES) ?? DEFAULT_POLICY] ?? POLICIES[DEFAULT_POLICY];
+  const plan = o.skillPlan ?? selectTools(o.objective, allowed, {
+    mode: o.mode, weights: policy.weights as Partial<Weights>,
+    stats: toolStats(), maxTools: d.settings().maxToolsPerRequest ?? 4,
+  });
+  const tools = plan.chosen.map((c) => c.tool);
+  if (plan.chosen.length !== allowed.length) o.onEvent?.("route", `selection → ${plan.rationale} (${allowed.length - plan.chosen.length} tool(s) withheld)`);
+  const skills = d.skills().filter((s) => new Set([...agent.skillIds, ...(d.project(o.projectId)?.skillIds ?? [])]).has(s.id));
+  const act = activate(o.objective, skills, plan.analysis.classes, 2);
+  for (const s of act.skipped) o.onEvent?.("skill", `skill withheld: ${s.name} — ${s.reason}`);
+  if (act.active.length) o.onEvent?.("skill", `skills activated: ${act.active.map((s) => s.name).join(", ")} (${act.rows.length} discovered)`);
+  const execPlan = buildPlan({ text: o.objective, plan, model: agent.modelKey, skills: act.active.map((s) => s.name), estimateTokens });
+  o.onEvent?.("plan", `${execPlan.classes.join(" + ")} · ${execPlan.tools.length} tool(s) · ~${execPlan.estimatedTokens} tok · ${execPlan.stages.length} stage(s)`);
+  const system = composeSystem(agent, o.projectId, tools, (w) => warnings.push(w), act.active) + (o.extraSystem ? "\n\n" + o.extraSystem : "");
   const inputText = o.inputs.map((i) => {
     if (i.mode === "artifacts") return `### Artifacts from ${i.fromName} [ref:${i.taskId}]\n` + (i.artifacts?.map((a) => `#### ${a.name}\n${clipText(a.content, 1500)}`).join("\n") || "(none)");
     return `### From ${i.fromName} [ref:${i.taskId}]\nSummary: ${i.summary}` + (i.decisions?.length ? `\nDecisions: ${i.decisions.join("; ")}` : "") + (i.result ? `\nResult:\n${clipText(i.result, i.mode === "full" ? 2500 : 500)}` : "");
@@ -229,11 +276,35 @@ export async function runAgent(o: AgentRunOpts): Promise<AgentResult> {
   try {
     o.onStatus?.("planning");
     const ctx: ToolCtx = {
-      projectId: o.projectId, agent, signal: ac.signal, depth: o.depth ?? 0,
+      projectId: o.projectId, agent, signal: ac.signal, depth: o.depth ?? 0, attachments: o.attachments,
+      makeVideo: async (prompt, seconds) => {
+        const model = usableModels("video")[0];
+        if (!model) throw new ApiError("invalid_config", "No video model is connected. Add a provider with a video endpoint in Providers.");
+        const r = resolveModel(model.key);
+        const url = await generateVideo({ model, conn: r.conn, key: r.key, signal: ac.signal }, { prompt, seconds: String(seconds) });
+        return `Video generated and saved to the media library: ${url.slice(0, 120)}`;
+      },
+      transcribe: async (name, dataUrl) => {
+        const model = usableModels("stt")[0];
+        if (!model) throw new ApiError("invalid_config", "No speech-to-text model is connected.");
+        const blob = dataUrlToBlob(dataUrl);
+        const r = resolveModel(model.key);
+        const text = await transcribe({ model, conn: r.conn, key: r.key, signal: ac.signal }, new File([blob], name, { type: blob.type }));
+        return text;
+      },
+      speak: async (text, voice) => {
+        const model = usableModels("tts")[0];
+        if (!model) throw new ApiError("invalid_config", "No text-to-speech model is connected.");
+        const r = resolveModel(model.key);
+        const url = await speak({ model, conn: r.conn, key: r.key, signal: ac.signal }, text, voice);
+        return `Speech rendered (${text.length} characters) and saved: ${url.slice(0, 120)}`;
+      },
       askAgent: async (name, task) => {
         const t = d.agents().find((a) => a.projectId === o.projectId && a.name.toLowerCase() === name.toLowerCase());
         if (!t) throw new ApiError("not_found", `Agent not found: ${name}`);
-        const r = await runAgent({ agent: { ...t, tools: [] }, taskId: o.taskId + "-sub", objective: task, inputs: [], phase: "main", projectId: o.projectId, signal: ac.signal, depth: 1 });
+        // a delegate can never hold more than its caller: permissions are intersected
+        const narrowed = { ...t, permissions: delegatePermissions(agent.permissions, t.permissions), tools: t.tools.filter((x) => agent.tools.includes(x)) };
+        const r = await runAgent({ agent: narrowed, taskId: o.taskId + "-sub", objective: task, inputs: [], phase: "main", projectId: o.projectId, signal: ac.signal, depth: (o.depth ?? 0) + 1 });
         return r.result;
       },
     };
@@ -244,13 +315,15 @@ export async function runAgent(o: AgentRunOpts): Promise<AgentResult> {
       temperature: agent.temperature, maxOutput: Math.min(agent.maxOutput, pick.model.maxOutput ?? Infinity), reasoning: agent.reasoning, signal: ac.signal,
       stream: o.stream, onTool: (e) => { o.onTool?.(e); o.onEvent?.("tool", `${e.tool}: ${e.status}${e.error ? " – " + e.error : ""}`); }, onStatus: o.onStatus, retries: agent.limits.maxRetries,
       meta: { kind: "agent", agentId: agent.id, projectId: o.projectId }, cacheable: false,
+      destructive: looksDestructive(o.objective), plan: plan.analysis,
     });
+    for (const v of cr.verification?.checks ?? []) if (v.status !== "pass") o.onEvent?.("verify", `${v.name}: ${v.detail}`);
     const { clean, h } = parseHandoff(cr.text);
     const verdictRe = /VERDICT:\s*(APPROVE|REVISE)/i.exec(cr.text);
     const verdict = (String(h?.verdict ?? verdictRe?.[1] ?? "").toLowerCase() as "approve" | "revise") || undefined;
     const arts: Artifact[] = [...clean.matchAll(/```(\w+)?\s*\n(?:\/\/|#)\s*file:\s*(\S+)\n([\s\S]*?)```/g)].map((m, i) => ({ id: `${o.taskId}-a${i}`, name: m[2], mime: "text/plain", content: m[3] }));
     return {
-      taskId: o.taskId, agentId: agent.id, status: "completed", objective: o.objective, inputRefs: o.inputs.map((i) => i.taskId), result: clean || cr.transcript, artifacts: arts,
+      taskId: o.taskId, agentId: agent.id, status: "completed", objective: o.objective, inputRefs: o.inputs.map((i) => i.taskId), result: clean || cr.transcript, artifacts: arts, verification: cr.verification,
       decisions: arr(h?.decisions), warnings: [...warnings, ...cr.warnings, ...arr(h?.warnings)], usage: cr.usage, cost: cr.cost, nextActions: arr(h?.nextActions),
       decision: h?.decision ? String(h.decision) : undefined, verdict: verdict === "approve" || verdict === "revise" ? verdict : undefined, modelKey: cr.modelKey,
       summary: String(h?.summary ?? clean.slice(0, 400)),

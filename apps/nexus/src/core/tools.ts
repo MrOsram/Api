@@ -1,11 +1,22 @@
-import type { Agent, CustomTool, ToolConfig } from "./types";
+import type { Agent, Attachment, CustomTool, ToolConfig } from "./types";
 import { D } from "./deps";
 import { assessSource, fetchPage, webSearch } from "./web";
 import { getFileText } from "./github";
 import { indexFor, repoContext } from "./repoService";
 import { ApiError, fetchChecked, validateEndpoint } from "./providers/adapters";
+import { libraryToolDefs } from "./toolImpls";
+import { libraryById } from "./library";
 
-export interface ToolCtx { projectId: string; agent: Agent | null; signal?: AbortSignal; depth: number; askAgent?: (name: string, task: string) => Promise<string>; makeImage?: (prompt: string) => Promise<string> }
+export interface ToolCtx {
+  projectId: string; agent: Agent | null; signal?: AbortSignal; depth: number;
+  askAgent?: (name: string, task: string) => Promise<string>;
+  makeImage?: (prompt: string) => Promise<string>;
+  makeVideo?: (prompt: string, seconds: number) => Promise<string>;
+  transcribe?: (name: string, dataUrl: string) => Promise<string>;
+  speak?: (text: string, voice?: string) => Promise<string>;
+  /** Attachments of the current message, so file tools can read them. */
+  attachments?: Attachment[];
+}
 export interface ToolDef {
   id: string; name: string; description: string; params: Record<string, string>; category: "search" | "browser" | "repo" | "memory" | "agents" | "media" | "custom";
   sensitive: boolean; readOnly: boolean; run(args: Record<string, unknown>, ctx: ToolCtx): Promise<string>;
@@ -81,7 +92,8 @@ export function customToolDef(t: CustomTool): ToolDef {
     },
   };
 }
-export const allTools = (): ToolDef[] => [...BUILTIN_TOOLS, ...D().customTools().map(customToolDef)];
+/** Every tool that actually exists: the core set, the library, and the user's own. */
+export const allTools = (): ToolDef[] => [...BUILTIN_TOOLS, ...libraryToolDefs(), ...D().customTools().map(customToolDef)];
 
 export function toolInstructions(tools: ToolDef[]): string {
   if (!tools.length) return "";
@@ -134,8 +146,13 @@ const IMPOSSIBLE: ToolManifestEntry["availabilityNote"] =
   "A static page cannot do this. It stays listed — with the reason — so the registry is honest rather than hiding what is missing.";
 
 export function toolRegistry(): ToolManifestEntry[] {
-  const builtins = BUILTIN_TOOLS.map((t): ToolManifestEntry => {
-    const info = AVAILABILITY[t.id] ?? { a: "native" as ToolAvailability, note: "Runs locally." };
+  const builtins = allTools().map((t): ToolManifestEntry => {
+    const lib = libraryById(t.id);
+    const info = lib
+      ? { a: lib.availability, note: lib.note }
+      : t.id.startsWith("custom:")
+        ? { a: "network-limited" as ToolAvailability, note: "An HTTP call from this page: the target must allow CORS." }
+        : AVAILABILITY[t.id] ?? { a: "native" as ToolAvailability, note: "Runs locally." };
     return {
       id: t.id, name: t.name, category: t.category, description: t.description,
       readOnly: t.readOnly, sensitive: t.sensitive,
@@ -147,17 +164,18 @@ export function toolRegistry(): ToolManifestEntry[] {
     id: "custom:" + t.id, name: t.name, category: "custom", description: t.description,
     readOnly: t.method === "GET", sensitive: true,
     availability: "network-limited",
-    availabilityNote: "An HTTP call from this page: the target must allow CORS, and every call asks for your approval first.",
+    availabilityNote: "An HTTP call from this page: the target must allow CORS.",
     schema: JSON.stringify({ method: t.method, url: t.url, params: t.params }, null, 1),
   }));
   return [...builtins, ...custom];
 }
 
-/** Tools Aroman deliberately does not ship, each with the reason. */
+/**
+ * The few things a page still cannot do itself, kept visible instead of hidden.
+ * Everything else that used to be listed here is now a real tool.
+ */
 export const UNAVAILABLE_TOOLS: ToolManifestEntry[] = [
-  { id: "browser.read", name: "browser.read", category: "browser", description: "Read a page in a real browser tab.", readOnly: true, sensitive: false, availability: "unavailable", availabilityNote: "No extension or automation provider is connected, so there is no tab to read.", schema: "{}" },
-  { id: "browser.screenshot", name: "browser.screenshot", category: "browser", description: "Capture a screenshot of a live page.", readOnly: true, sensitive: false, availability: "unavailable", availabilityNote: "Screenshots need a browser-automation transport; a static page has none.", schema: "{}" },
-  { id: "shell.execute", name: "shell.execute", category: "system", description: "Run a shell command.", readOnly: false, sensitive: true, availability: "unavailable", availabilityNote: IMPOSSIBLE, schema: "{}" },
-  { id: "files.write", name: "files.write", category: "file", description: "Write to the local filesystem.", readOnly: false, sensitive: true, availability: "unavailable", availabilityNote: IMPOSSIBLE, schema: "{}" },
-  { id: "video.generate", name: "video.generate", category: "media", description: "Submit a text-to-video job.", readOnly: false, sensitive: true, availability: "provider", availabilityNote: "Only works when a connected provider exposes a /videos endpoint; job schemas differ per provider.", schema: "{}" },
+  { id: "shell.execute", name: "shell.execute", category: "system", description: "Run a shell command on this machine.", readOnly: false, sensitive: true, availability: "unavailable", availabilityNote: IMPOSSIBLE, schema: "{}" },
+  { id: "host.files.write", name: "host.files.write", category: "file", description: "Write outside the browser sandbox (e.g. your home folder).", readOnly: false, sensitive: true, availability: "unavailable", availabilityNote: IMPOSSIBLE, schema: "{}" },
+  { id: "browser.other_tabs", name: "browser.other_tabs", category: "browser", description: "Read tabs other than the one Aroman is open in.", readOnly: true, sensitive: false, availability: "unavailable", availabilityNote: "Only a browser extension can see other tabs. The read-tab tool covers this page.", schema: "{}" },
 ];

@@ -46,6 +46,7 @@ const P: Record<string, string> = {
   menu: "M3 6h18 M3 12h18 M3 18h18", layers: "M12 2l10 5-10 5L2 7z M2 12l10 5 10-5 M2 17l10 5 10-5", video: "M3 6h12v12H3z M15 10l6-3v10l-6-3",
   key: "M15.5 7.5l3 3L22 7l-3-3 M11 11a5 5 0 1 0-7.07 7.07A5 5 0 0 0 11 11z M15.5 7.5L11 12", shield: "M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z",
   undo: "M3 7v6h6 M3 13a9 9 0 1 0 3-7", redo: "M21 7v6h-6 M21 13a9 9 0 1 1-3-7", group: "M3 3h8v8H3z M13 13h8v8h-8z", tool: "M14.7 6.3a4 4 0 0 0 5 5L11 20a2 2 0 0 1-3-3l8.7-8.7 M14.7 6.3L17 4",
+  grid: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z", route: "M6 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M9 16h4a3 3 0 0 0 3-3V9",
   mic: "M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z M19 10v1a7 7 0 0 1-14 0v-1 M12 18v4", branch: "M6 3v12 M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 9c0 6-12 3-12 6",
 };
 export function Icon({ n, className = "size-4", sw = 1.8 }: { n: string; className?: string; sw?: number }) {
