@@ -5,7 +5,8 @@ import { createConversation, updateConversation } from "../state/actions";
 import { editAndResend, sendMessage } from "../state/chat";
 import { Markdown } from "../ui/Markdown";
 import { Composer } from "../ui/Composer";
-import { Badge, Btn, Dots, Icon, IconBtn, Spinner, Textarea, useT } from "../ui/kit";
+import { Badge, Btn, Dots, Icon, IconBtn, Spinner, Textarea, useT, useTP } from "../ui/kit";
+import { digits, activeLangOf, seededName } from "../core/i18n";
 import { fmtNum, fmtUsd } from "../core/tokens";
 import { cn } from "../utils/cn";
 
@@ -94,11 +95,13 @@ function MessageView({ m, conv, last }: { m: Message; conv: Conversation; last: 
 
 export function ChatView() {
   const t = useT();
+  const tp = useTP();
   const convId = useStore((s) => s.settings.activeConversationId);
   const conversations = useStore((s) => s.conversations);
   const providers = useStore((s) => s.providers);
   const projectId = useStore((s) => s.settings.activeProjectId);
   const projects = useStore((s) => s.projects);
+  const project = projects[projectId];
   const conv = convId ? conversations[convId] : undefined;
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -119,17 +122,17 @@ export function ChatView() {
             <div>
               <div className="mx-auto mb-4 grid size-14 place-items-center rounded-2xl bg-gradient-to-br from-accent to-sky-500 text-white shadow-xl shadow-accent/20"><Icon n="spark" className="size-7" /></div>
               <h1 className="text-3xl font-semibold tracking-tight">{t("Welcome")} <span className="text-accent">Nexus</span></h1>
-              <p className="mt-2 text-muted">Local-first multi-agent workspace · {projects[projectId]?.name}. Bring your own API keys; nothing leaves your browser except calls to the providers you choose.</p>
+              <p className="mt-2 text-muted">{t("Local-first multi-agent workspace")} · {project ? seededName(activeLangOf(), project.name) : ""}. {t("Bring your own API keys; nothing leaves your browser except calls to the providers you choose.")}</p>
             </div>
             {noProv ? (
               <div className="rounded-2xl border border-line bg-panel p-5 text-start">
                 <div className="mb-1 font-semibold">{t("Add your first provider to start chatting")}</div>
-                <p className="mb-3 text-sm text-muted">OpenAI (GPT-6.3 Astra), Anthropic, Gemini, DeepSeek, Mistral, xAI, Qwen, OpenRouter, MiaRouter, Coarena, local models, or any custom endpoint.</p>
+                <p className="mb-3 text-sm text-muted">{t("OpenAI, Anthropic, Gemini, DeepSeek, Mistral, xAI, Qwen, OpenRouter, MiaRouter, Coarena, local models, or any custom endpoint.")}</p>
                 <Btn v="primary" icon="plug" onClick={() => patchSettings({ view: "providers" })}>{t("Add provider")}</Btn>
               </div>
             ) : (
               <div className="grid gap-2 sm:grid-cols-2">
-                {SUGGEST.map(([l, p]) => <button key={l} onClick={() => { const id = createConversation(); setTimeout(() => void sendMessage(id, { text: p }), 0); }} className="rounded-xl border border-line bg-panel p-3.5 text-start text-sm transition hover:border-accent/50 hover:bg-panel2"><div className="font-medium">{l}</div><div className="mt-0.5 line-clamp-1 text-xs text-muted">{p}</div></button>)}
+                {SUGGEST.map(([l, p]) => <button key={l} onClick={() => { const id = createConversation(); setTimeout(() => void sendMessage(id, { text: p }), 0); }} className="rounded-xl border border-line bg-panel p-3.5 text-start text-sm transition hover:border-accent/50 hover:bg-panel2"><div className="font-medium">{t(l)}</div><div className="mt-0.5 line-clamp-1 text-xs text-muted">{t(p)}</div></button>)}
               </div>
             )}
             <Btn v="soft" icon="plus" onClick={() => createConversation()}>{t("New chat")}</Btn>
@@ -146,7 +149,7 @@ export function ChatView() {
       </div>
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto py-3" onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120; }}>
         {conv.messages.length === 0 && <div className="grid h-full place-items-center px-6 text-center text-sm text-muted"><div><Icon n="chat" className="mx-auto mb-2 size-8 opacity-40" />{t("Start the conversation below.")}<br />{t("Try")} <code className="text-accent">/research</code>, <code className="text-accent">/plan</code> {t("or")} <code className="text-accent">@agent</code>.</div></div>}
-        {conv.messages.length > limit && <div className="mb-2 text-center"><Btn s="sm" v="ghost" onClick={() => setLimit(limit + 60)}>Show {Math.min(60, conv.messages.length - limit)} earlier messages</Btn></div>}
+        {conv.messages.length > limit && <div className="mb-2 text-center"><Btn s="sm" v="ghost" onClick={() => setLimit(limit + 60)}>{tp("Show {count} earlier messages", { count: digits(String(Math.min(60, conv.messages.length - limit)), activeLangOf()) })}</Btn></div>}
         {shown.map((m, i) => <MessageView key={m.id} m={m} conv={conv} last={i === shown.length - 1 && m.role === "assistant"} />)}
       </div>
       <Composer conv={conv} />

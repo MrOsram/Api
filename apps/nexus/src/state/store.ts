@@ -19,6 +19,8 @@ export interface State {
   secrets: Record<string, string>;
   vault: { exists: boolean; locked: boolean };
   busy: Record<string, boolean>;
+  /** Set when the workspace could not be read from IndexedDB at all. */
+  bootError?: string;
   toast?: { id: number; text: string; kind: "info" | "error" | "ok" };
 }
 
@@ -120,7 +122,12 @@ export function setSecret(name: string, value: string | undefined) {
 export async function deleteAllKeys() { setState({ secrets: {} }); if (state.vault.exists) await disableVault(); }
 
 // ---- boot ----
-export async function boot() {
+/**
+ * Read the whole workspace. A storage failure (private mode, a corrupted or
+ * blocked database) used to leave `ready` false forever, so the app sat on the
+ * splash with no explanation; it is now surfaced to the caller instead.
+ */
+async function loadWorkspace() {
   const loaded: Partial<State> = {};
   await Promise.all(COLLS.map(async (c) => { (loaded as Record<string, unknown>)[c] = await getAll(c); }));
   const settings = { ...defaultSettings, ...(await getDoc<Settings>("meta/settings")) };
@@ -146,6 +153,16 @@ export async function boot() {
   dirty.set("projects", { put: new Set(Object.keys(projects)), del: new Set() });
   timer = setTimeout(flush, 100);
   listeners.forEach((l) => l());
+}
+
+export async function boot() {
+  try {
+    await loadWorkspace();
+  } catch (e) {
+    // keep the workspace untouched: nothing was hydrated, so nothing can be
+    // written back over the user's data by the recovery screen
+    setState({ bootError: e instanceof Error ? e.message : String(e), ready: false });
+  }
 }
 
 // ---- engine bridge ----

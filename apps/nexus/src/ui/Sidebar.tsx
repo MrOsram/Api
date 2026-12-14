@@ -5,6 +5,7 @@ import { toast } from "../state/store";
 import { Icon, IconBtn, Input, useT } from "./kit";
 import { openPalette } from "./CommandPalette";
 import { cn } from "../utils/cn";
+import { seededName } from "../core/i18n";
 
 const NAV = [
   ["chat", "chat", "Chat"], ["agents", "bot", "Agents"], ["graph", "graph", "Agent Graph"], ["skills", "spark", "Skills & Tools"], ["repo", "git", "Repository"],
@@ -38,13 +39,13 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           <Icon n="globe" className="size-3.5" />{st.lang === "fa" ? "English" : "فارسی"}
         </button>
         <button onClick={() => setPOpen(!pOpen)} aria-expanded={pOpen} className="flex w-full items-center gap-2 rounded-xl border border-line bg-panel2 px-2.5 py-2 text-start text-sm transition hover:bg-line">
-          <span className="size-2.5 rounded-full" style={{ background: proj?.color }} /><span className="min-w-0 flex-1 truncate font-medium">{proj?.name}</span><Icon n="down" className={cn("size-3.5 text-muted transition", pOpen && "rotate-180")} />
+          <span className="size-2.5 rounded-full" style={{ background: proj?.color }} /><span className="min-w-0 flex-1 truncate font-medium">{proj ? seededName(st.lang, proj.name) : undefined}</span><Icon n="down" className={cn("size-3.5 text-muted transition", pOpen && "rotate-180")} />
         </button>
         {pOpen && (
           <div className="fade-up mt-1.5 space-y-0.5 rounded-xl border border-line bg-bg/60 p-1.5">
             {Object.values(projects).sort((a, b) => a.createdAt - b.createdAt).map((p) => (
               <button key={p.id} onClick={() => { patchSettings({ activeProjectId: p.id, activeConversationId: undefined }); setPOpen(false); }} className={cn("flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-panel2", p.id === pid && "bg-accent/10")}>
-                <span className="size-2 rounded-full" style={{ background: p.color }} />{p.name}
+                <span className="size-2 rounded-full" style={{ background: p.color }} />{seededName(st.lang, p.name)}
               </button>
             ))}
             <form className="flex gap-1 pt-1" onSubmit={(e) => { e.preventDefault(); if (adding.trim()) { createProject(adding.trim()); setAdding(""); setPOpen(false); } }}>

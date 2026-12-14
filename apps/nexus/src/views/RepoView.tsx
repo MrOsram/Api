@@ -74,7 +74,7 @@ export function RepoView() {
         <Card className="space-y-3">
           <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); if (input.trim()) void go("add", async () => { await addRepo(input, pid); setInput(""); const r = getState().repos[getState().projects[pid].repoId!]; setBranches((await listBranches(r.owner, r.name, token)).map((b) => b.name)); }); }}>
             <Input dir="ltr" className="min-w-64 flex-1" value={input} onChange={(e) => setInput(e.target.value)} placeholder={t("owner/name or https://github.com/owner/name")} aria-label={t("Repository")} />
-            <Btn v="primary" type="submit" icon="git" disabled={busy === "add"}>{busy === "add" ? <Spinner /> : null}{repo ? "Switch repository" : "Add repository"}</Btn>
+            <Btn v="primary" type="submit" icon="git" disabled={busy === "add"}>{busy === "add" ? <Spinner /> : null}{repo ? t("Switch repository") : t("Add repository")}</Btn>
           </form>
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted">{token ? <Badge tone="ok">{t("GitHub token loaded")}</Badge> : <Badge tone="warn">{t("No token — public repos only, 60 API req/h")}</Badge>}<span>{t("Private repos: add a fine-grained, read-only token in Settings.")}</span></div>
           {err && <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300 break-words">{err}</div>}
