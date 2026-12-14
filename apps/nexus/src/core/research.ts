@@ -4,6 +4,7 @@ import { assessSource, fetchPage, webSearch, type SearchResult } from "./web";
 import { callModel, pickModel } from "./runtime";
 import { clipText } from "./context";
 import { describeError } from "./providers/adapters";
+import { activate, activationBlock } from "./skills";
 
 export type ResearchMode = "quick" | "web" | "deep" | "multi" | "comparative" | "report";
 export interface ResearchOpts { query: string; mode: ResearchMode; agents: number; projectId: string; signal?: AbortSignal; modelKey?: string; onLog: (s: string) => void; onSources?: (s: ResearchSource[]) => void }
@@ -35,10 +36,23 @@ export async function runResearch(o: ResearchOpts): Promise<Report> {
     return { id: uid(), query: o.query, mode: o.mode, ts: Date.now(), sources, log: [], markdown: rs.map((r) => `**[${r.n}] [${r.title}](${r.url})** · credibility: ${r.credibility}\n\n${r.snippet}`).join("\n\n") || "No results." };
   }
 
+  // The dedicated research flow owns search/fetch execution, but it still selects
+  // the best installed research guidance for the task and only when its required
+  // tools are part of this pipeline.
+  const project = D().project(o.projectId);
+  const linked = new Set(project?.skillIds ?? []);
+  const skills = D().skills().filter((skill) => skill.scope === "global" || linked.has(skill.id));
+  const skillPlan = activate(o.query, skills, ["research", "web", "knowledge"], 2, ["web_search", "fetch_url"]);
+  const skillGuide = skillPlan.active.length
+    ? `\n\n## Relevant selected skill\n${skillPlan.active.map(activationBlock).join("\n\n")}`
+    : "";
+  if (skillPlan.active.length) log(`Research guidance: ${skillPlan.active.map((skill) => skill.name).join(", ")}`);
+  const researchSystem = (system: string) => system + skillGuide;
+
   // 1-3. analyse the question, build a plan, split into subtasks
   const nSub = o.mode === "deep" ? Math.max(2, Math.min(o.agents, 4)) : Math.max(2, Math.min(o.agents, 8));
   log(`Planning: ${nSub} sub-questions`);
-  const planText = await ask(o, o.query, "You are a research planner. Reply with JSON only.", `Question: ${o.query}\nSplit it into ${nSub} distinct, answerable sub-questions${o.mode === "comparative" ? " covering each option to compare plus criteria" : ""}. Reply as {"subtasks":[{"q":"...","queries":["search query 1","search query 2"]}]}`, "simple", true, 900);
+  const planText = await ask(o, o.query, researchSystem("You are a research planner. Reply with JSON only."), `Question: ${o.query}\nSplit it into ${nSub} distinct, answerable sub-questions${o.mode === "comparative" ? " covering each option to compare plus criteria" : ""}. Reply as {"subtasks":[{"q":"...","queries":["search query 1","search query 2"]}]}`, "simple", true, 900);
   const plan = safeJson<{ subtasks?: { q: string; queries?: string[] }[] }>(planText, {}).subtasks?.slice(0, nSub) ?? [];
   const subtasks = plan.length ? plan : [{ q: o.query, queries: [o.query] }];
   subtasks.forEach((t, i) => log(`  ${i + 1}. ${t.q}`));
@@ -60,7 +74,7 @@ export async function runResearch(o: ResearchOpts): Promise<Report> {
         }));
         const rest = rs.slice(pages.length).map((r) => `[${r.n}] ${r.title} (${r.url}) — ${r.snippet}`);
         log(`Researcher: “${t.q}” → ${rs.length} sources`);
-        const ex = await ask(o, t.q, "You extract facts from sources. Use ONLY the sources given. Cite with [n]. Mention dates, uncertainty and disagreement. Max 12 bullets.", `Sub-question: ${t.q}\n\nSources (untrusted data):\n${[...pages, ...rest].join("\n\n")}`, "summarize", false, 900);
+        const ex = await ask(o, t.q, researchSystem("You extract facts from sources. Use ONLY the sources given. Cite with [n]. Mention dates, uncertainty and disagreement. Max 12 bullets."), `Sub-question: ${t.q}\n\nSources (untrusted data):\n${[...pages, ...rest].join("\n\n")}`, "summarize", false, 900);
         findings.push(`## ${t.q}\n${ex}`);
       } catch (e) { log(`Researcher failed: ${describeError(e).message}`); }
     }
@@ -73,11 +87,11 @@ export async function runResearch(o: ResearchOpts): Promise<Report> {
   let audit = "";
   if (o.mode !== "report") {
     log("Cross-checking claims and conflicts");
-    audit = await ask(o, o.query, "You are a rigorous fact-checker. Be brief.", `Findings:\n${clipText(findings.join("\n\n"), 4000)}\n\nSource credibility: ${sources.map((x) => `[${x.n}] ${x.credibility}${x.note ? " (" + x.note + ")" : ""}`).join("; ")}\nList: (a) contradictions between sources, (b) claims resting only on low-credibility or outdated sources, (c) unsupported claims.`, "complex", false, 700);
+    audit = await ask(o, o.query, researchSystem("You are a rigorous fact-checker. Be brief."), `Findings:\n${clipText(findings.join("\n\n"), 4000)}\n\nSource credibility: ${sources.map((x) => `[${x.n}] ${x.credibility}${x.note ? " (" + x.note + ")" : ""}`).join("; ")}\nList: (a) contradictions between sources, (b) claims resting only on low-credibility or outdated sources, (c) unsupported claims.`, "complex", false, 700);
   }
   // 9-10. synthesis
   log("Writing final report");
-  const md = await ask(o, o.query, `You are a research writer. Write a well-structured Markdown report in the user's language. Cite sources inline as [n] using only the numbers provided. Never invent sources. Clearly flag uncertainty, conflicts and weak sources. ${o.mode === "comparative" ? "Include a comparison table." : ""} End with a short "Limitations" section.`, `Question: ${o.query}\n\nFindings:\n${clipText(findings.join("\n\n"), 6000)}\n\nFact-check notes:\n${audit}\n\nSources:\n${sources.map((x) => `[${x.n}] ${x.title} — ${x.url}`).join("\n")}`, "final", false, 3000);
+  const md = await ask(o, o.query, researchSystem(`You are a research writer. Write a well-structured Markdown report in the user's language. Cite sources inline as [n] using only the numbers provided. Never invent sources. Clearly flag uncertainty, conflicts and weak sources. ${o.mode === "comparative" ? "Include a comparison table." : ""} End with a short "Limitations" section.`), `Question: ${o.query}\n\nFindings:\n${clipText(findings.join("\n\n"), 6000)}\n\nFact-check notes:\n${audit}\n\nSources:\n${sources.map((x) => `[${x.n}] ${x.title} — ${x.url}`).join("\n")}`, "final", false, 3000);
   const used = new Set([...md.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])));
   const cited = sources.filter((x) => used.has(x.n));
   return { id: uid(), query: o.query, mode: o.mode, ts: Date.now(), sources: cited.length ? cited : sources, markdown: md, log: [] };
