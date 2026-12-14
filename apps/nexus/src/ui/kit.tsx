@@ -102,7 +102,7 @@ export function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boo
   );
 }
 export function Row({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
-  return <div className="flex items-center justify-between gap-4 py-2"><div className="min-w-0"><div className="text-sm">{label}</div>{hint && <div className="text-xs text-muted">{hint}</div>}</div><div className="shrink-0">{children}</div></div>;
+  return <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2"><div className="min-w-0 flex-1"><div className="text-sm">{label}</div>{hint && <div className="text-xs text-muted">{hint}</div>}</div><div className="shrink-0">{children}</div></div>;
 }
 
 export function Badge({ children, tone = "neutral", className }: { children: ReactNode; tone?: "neutral" | "ok" | "warn" | "err" | "accent" | "info"; className?: string }) {

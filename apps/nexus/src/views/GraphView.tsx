@@ -275,7 +275,7 @@ export function GraphView() {
         <IconBtn n="group" label={t("Group selected")} onClick={group} disabled={sel.size < 2} /><IconBtn n="copy" label={t("Duplicate selected")} onClick={duplicate} disabled={!sel.size} />
         <IconBtn n="bot" label={t("Add sub-agent to selected")} onClick={subAgent} disabled={sel.size !== 1} /><IconBtn n="trash" label={t("Delete selected")} onClick={deleteSelection} disabled={!sel.size && !selEdge} />
         <Btn s="sm" v="ghost" onClick={autoLayout}>{t("Auto-layout")}</Btn><Btn s="sm" v="ghost" onClick={fit}>{t("Fit")}</Btn>
-        <div className="ms-auto flex w-full items-center gap-2 sm:w-auto"><Input placeholder={t("Find node…")} value={q} onChange={(e) => setQ(e.target.value)} className="h-8 min-w-0 flex-1 text-xs sm:w-36 sm:flex-none" aria-label={t("Find node")} />
+        <div className="ms-auto flex w-full flex-wrap items-center gap-2 sm:w-auto"><Input placeholder={t("Find node…")} value={q} onChange={(e) => setQ(e.target.value)} className="h-8 min-w-0 flex-1 basis-32 text-xs sm:w-36 sm:flex-none sm:basis-auto" aria-label={t("Find node")} />
           <Select value={role} onChange={(e) => setRole(e.target.value)} aria-label={t("Filter by role")} className="h-8 w-28 shrink-0 text-xs sm:w-32"><option value="">{t("All roles")}</option>{roles.map((r) => <option key={r}>{r}</option>)}</Select>
           <Badge>{nodeIds.length} nodes · {graph.edges.length} links</Badge></div>
       </div>

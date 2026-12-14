@@ -70,7 +70,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
               </button>
             ))}
             <form className="flex gap-1 pt-1" onSubmit={(e) => { e.preventDefault(); if (adding.trim()) { createProject(adding.trim()); setAdding(""); setPOpen(false); } }}>
-              <Input value={adding} onChange={(e) => setAdding(e.target.value)} placeholder={t("New project")} className="h-8 text-xs" />
+              <Input value={adding} onChange={(e) => setAdding(e.target.value)} placeholder={t("New project")} className="h-8 min-w-0 flex-1 text-xs" />
               <IconBtn n="plus" label={t("New project")} type="submit" />
             </form>
           </div>

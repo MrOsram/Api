@@ -42,7 +42,7 @@ function Resizer({ side, value, min, max, onDrag }: { side: "left" | "right"; va
         const up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); };
         window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up);
       }}
-      className="group relative z-10 hidden w-px shrink-0 cursor-col-resize bg-line md:block"><span className="absolute inset-y-0 -inset-x-1 transition group-hover:bg-accent/40" /></div>
+      className="group relative z-10 hidden w-px shrink-0 cursor-col-resize bg-line lg:block"><span className="absolute inset-y-0 -inset-x-1 transition group-hover:bg-accent/40" /></div>
   );
 }
 
@@ -109,7 +109,7 @@ function Workspace() {
     return () => { window.removeEventListener("keydown", onKey); previous?.focus(); };
   }, [drawer]);
   const [vw, setVw] = useState(typeof window !== "undefined" ? window.innerWidth : 1280);
-  const wide = vw >= 1100;
+  const wide = vw >= 1280;
   const started = useRef(false);
 
   useEffect(() => { if (!started.current) { started.current = true; void boot(); } }, []);
@@ -141,7 +141,7 @@ function Workspace() {
 
   if (bootError) return <BootFailure message={bootError} onRetry={() => { window.location.reload(); }} />;
   if (!ready) return <div className="grid h-full place-items-center text-muted"><Icon n="spark" className="size-8 animate-pulse text-accent" /></div>;
-  const desktop = vw >= 768;
+  const desktop = vw >= 1024;
   const viewTitle = t(({ chat: "Chat", agents: "Agents", graph: "Agent Graph", skills: "Skills library", tools: "Tools", catalog: "Tool catalog", routing: "Routing", eval: "Evaluation", repo: "Repository", connections: "Connections", research: "Research", media: "Media", usage: "Usage", commander: "COMMANDER", providers: "Providers", settings: "Settings" } as Record<string, string>)[st.view] ?? "Chat");
   const showRight = st.view === "chat" && st.rightOpen && wide;
 
@@ -149,19 +149,19 @@ function Workspace() {
     <div className="relative isolate flex h-full overflow-hidden bg-bg text-fg">
       <div className="ambient" aria-hidden="true" />
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-[80] focus:m-2 focus:rounded focus:bg-accent focus:px-3 focus:py-1 focus:text-white">{t("Skip to content")}</a>
-      {desktop && st.leftOpen && <aside style={{ width: st.leftW }} className="hidden shrink-0 md:block"><Sidebar /></aside>}
+      {desktop && st.leftOpen && <aside style={{ width: st.leftW }} className="hidden shrink-0 lg:block"><Sidebar /></aside>}
       {desktop && st.leftOpen && <Resizer side="left" value={st.leftW} min={220} max={420} onDrag={(dx) => patchSettings({ leftW: Math.max(220, Math.min(420, st.leftW + dx)) })} />}
       {drawer === "left" && (
-        <div className="fixed inset-0 z-40 md:hidden"><button type="button" aria-label={t("Close")} className="absolute inset-0 cursor-default bg-black/50 backdrop-blur-[2px]" onClick={() => setDrawer(null)} /><aside data-mobile-drawer tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("Main")} className="fade-up absolute inset-y-0 start-0 w-[84vw] max-w-xs border-e border-line shadow-2xl"><Sidebar onNavigate={() => setDrawer(null)} /></aside></div>
+        <div className="fixed inset-0 z-40 lg:hidden"><button type="button" aria-label={t("Close")} className="absolute inset-0 cursor-default bg-black/50 backdrop-blur-[2px]" onClick={() => setDrawer(null)} /><aside data-mobile-drawer tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("Main")} className="fade-up absolute inset-y-0 start-0 w-[84vw] max-w-xs border-e border-line shadow-2xl"><Sidebar onNavigate={() => setDrawer(null)} /></aside></div>
       )}
       <main id="main" className="relative flex min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center gap-1.5 border-b border-line/80 bg-panel/75 px-2 pt-[env(safe-area-inset-top)] backdrop-blur-xl md:hidden" style={{ height: "calc(3rem + env(safe-area-inset-top))" }}>
+        <header className="flex h-12 shrink-0 items-center gap-1.5 border-b border-line/80 bg-panel/75 px-2 pt-[env(safe-area-inset-top)] backdrop-blur-xl lg:hidden" style={{ height: "calc(3rem + env(safe-area-inset-top))" }}>
           <IconBtn n="menu" label={t("Open menu")} onClick={() => setDrawer("left")} />
           <div data-testid="app-header-title" className="min-w-0 flex-1 truncate px-1 text-center text-sm font-semibold tracking-tight">{viewTitle}</div>
           <IconBtn n="search" label={t("Search (Ctrl+K)")} onClick={() => setPalette(true)} />
           {st.view === "chat" && <IconBtn n="layers" label={t("Context panel")} onClick={() => setDrawer("right")} />}
         </header>
-        <header className="hidden h-12 shrink-0 items-center gap-2 border-b border-line/80 bg-panel/75 px-3 backdrop-blur-xl md:flex">
+        <header className="hidden h-12 shrink-0 items-center gap-2 border-b border-line/80 bg-panel/75 px-3 backdrop-blur-xl lg:flex">
           <IconBtn n="panelL" label={t("Toggle sidebar (Ctrl+B)")} active={st.leftOpen} onClick={() => patchSettings({ leftOpen: !st.leftOpen })} />
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <h2 data-testid="app-header-title" className="min-w-0 truncate text-sm font-semibold tracking-tight">{viewTitle}</h2>
