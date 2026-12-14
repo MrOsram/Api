@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fleeTarget, solveLegJoint } from "../ActivitySpider";
+import { fleeTarget, gaitPhaseAfterDistance, solveLegJoint } from "../ActivitySpider";
 
 const distance = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -16,6 +16,19 @@ describe("spider startle response", () => {
     const flee = fleeTarget({ x: 120, y: 160 }, { x: 120, y: 160 }, 500, 400, 0);
     expect(flee.direction.x).toBeLessThan(0);
     expect(flee.target.x).toBeLessThan(120);
+  });
+});
+
+describe("spider locomotion timing", () => {
+  it("keeps the gait planted while stopped and advances it by traveled distance", () => {
+    const phase = gaitPhaseAfterDistance(1.2, 0, 38);
+    expect(phase).toBeCloseTo(1.2);
+    expect(gaitPhaseAfterDistance(phase, 9.5, 38)).toBeCloseTo(1.2 + Math.PI / 2);
+    expect(gaitPhaseAfterDistance(phase, -10, 38)).toBeCloseTo(phase);
+  });
+
+  it("wraps accumulated leg phase after a complete stride cycle", () => {
+    expect(gaitPhaseAfterDistance(0, 38, 38)).toBeCloseTo(0);
   });
 });
 

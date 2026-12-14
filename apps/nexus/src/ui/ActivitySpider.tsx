@@ -9,6 +9,9 @@ const TAU = Math.PI * 2;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const angleMix = (a: number, b: number, t: number) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
+export function gaitPhaseAfterDistance(phase: number, distance: number, stepLength: number) {
+  return (phase + Math.max(0, distance) / Math.max(1, stepLength) * TAU) % TAU;
+}
 const LEG_LAYOUT: Leg[] = ([-1, 1] as const).flatMap((side) => Array.from({ length: 4 }, (_, index) => ({ side, index, root: { x: 3.3 - index * 2.15, y: side * 2.05 } })));
 
 export function fleeTarget(spider: Point, pointer: Point, width: number, height: number, heading: number, distance = 320) {
@@ -58,8 +61,8 @@ function drawSpider(ctx: CanvasRenderingContext2D, x: number, y: number, heading
   ctx.strokeStyle = color; ctx.fillStyle = "#ffd5f5"; ctx.lineWidth = .78;
   for (const leg of LEG_LAYOUT) {
     const phaseOffset = (leg.index % 2 === 0 ? 0 : Math.PI) + (leg.side < 0 ? Math.PI : 0);
-    const gaitRate = speed > 2 ? mode === "scared" ? 1.35 : mode === "active" ? .92 : mode === "thinking" ? .56 : .34 : .07;
-    const phase = gait * TAU * gaitRate + phaseOffset + leg.index * .11;
+    // `gait` is accumulated from distance traveled, not wall-clock time, so planted feet stop skating when the body pauses.
+    const phase = gait + phaseOffset + leg.index * .11;
     const stride = speed > 2 ? mode === "scared" ? 13.5 : 8.2 : 1.8;
     // Feet advance in alternating pairs; foot lift is small so planted legs do not skate.
     const fx = leg.root.x + (Math.cos(phase) * stride) + (1.8 - leg.index) * 1.8;
@@ -159,7 +162,7 @@ export function ActivitySpider() {
     const ctx = canvas.getContext("2d", { alpha: true });
     if (!ctx) return;
     let width = innerWidth, height = innerHeight, dpr = Math.min(2, devicePixelRatio || 1);
-    let x = width * .16, y = height * .22, vx = 0, vy = 0, heading = 0, target: Point = { x: width * .7, y: height * .6 };
+    let x = width * .16, y = height * .22, vx = 0, vy = 0, heading = 0, gaitPhase = 0, target: Point = { x: width * .7, y: height * .6 };
     let pauseUntil = 0, completionUntil = 0, last = 0, lastObstacleRead = 0, obstacles: ReturnType<typeof readObstacles> = [], surfaces: ReturnType<typeof getSurfaceTargets> = [];
     let raf = 0, timer = 0, lastMode = modeRef.current, lastAgent = agentRef.current, scaredUntil = 0;
     const motionPreference = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
@@ -223,19 +226,24 @@ export function ActivitySpider() {
       const dx = target.x - x, dy = target.y - y, dist = Math.hypot(dx, dy);
       if (dist < 10 && now > pauseUntil) chooseTarget(now);
       const shouldMove = currentMode !== "waiting" && now > pauseUntil && dist > 8;
-      const desiredVx = shouldMove ? dx / Math.max(dist, 1) * Math.min(speedMax, dist * 1.5) : 0;
-      const desiredVy = shouldMove ? dy / Math.max(dist, 1) * Math.min(speedMax, dist * 1.5) : 0;
-      const response = shouldMove ? currentMode === "scared" ? 7.5 : 2.5 : 4.1;
+      const desiredHeading = shouldMove ? Math.atan2(dy, dx) : heading;
+      const turnRate = currentMode === "scared" ? 7 : currentMode === "active" ? 4.2 : 2.6;
+      if (shouldMove) heading = angleMix(heading, desiredHeading, 1 - Math.exp(-turnRate * dt));
+      const desiredSpeed = shouldMove ? Math.min(speedMax, dist * 1.5) : 0;
+      const desiredVx = Math.cos(heading) * desiredSpeed;
+      const desiredVy = Math.sin(heading) * desiredSpeed;
+      const response = shouldMove ? currentMode === "scared" ? 5.4 : currentMode === "active" ? 2.6 : 1.9 : 4.1;
       vx += (desiredVx - vx) * (1 - Math.exp(-response * dt)); vy += (desiredVy - vy) * (1 - Math.exp(-response * dt));
       const next = { x: x + vx * dt, y: y + vy * dt };
-      if (!pointIsClear(next, obstacles) && shouldMove) { vx = -vx * .35; vy = -vy * .35; chooseTarget(now); }
-      else { x = clamp(next.x, 26, width - 26); y = clamp(next.y, 26, height - 26); }
-      if (Math.hypot(vx, vy) > 3) heading = angleMix(heading, Math.atan2(vy, vx), 1 - Math.exp(-5 * dt));
+      if (!pointIsClear(next, obstacles) && shouldMove) { vx *= -.25; vy *= -.25; chooseTarget(now); }
+      else { x = clamp(next.x, 36, width - 36); y = clamp(next.y, 36, height - 36); }
+      const speed = Math.hypot(vx, vy);
+      const stepLength = currentMode === "scared" ? 48 : currentMode === "active" ? 30 : 38;
+      if (speed > 1.5) gaitPhase = gaitPhaseAfterDistance(gaitPhase, speed * dt, stepLength);
       ctx.clearRect(0, 0, width, height);
       // Tiny, restrained motion echo only while fast; no particles or persistent trails.
-      const speed = Math.hypot(vx, vy);
       if (speed > 58) { ctx.save(); ctx.globalAlpha = .12; ctx.translate(x - Math.cos(heading) * 8, y - Math.sin(heading) * 8); ctx.rotate(heading); ctx.fillStyle = "#ff39c8"; ctx.beginPath(); ctx.ellipse(0, 0, 4, 1.2, 0, 0, TAU); ctx.fill(); ctx.restore(); }
-      drawSpider(ctx, x, y, heading, stamp / 1000, speed, currentMode, stamp / 1000);
+      drawSpider(ctx, x, y, heading, gaitPhase, speed, currentMode, stamp / 1000);
       if (currentMode === "active" || currentMode === "scared") raf = requestAnimationFrame(frame);
       else if (currentMode !== "waiting") timer = window.setTimeout(() => { timer = 0; raf = requestAnimationFrame(frame); }, 32);
     };
