@@ -40,7 +40,11 @@ export function authHeaders(conn: ProviderConn, key: string): Record<string, str
 const ORDER: Effort[] = ["none", "low", "medium", "high", "xhigh", "max"];
 /** Clamp the requested reasoning level to what the model really supports. undefined => send no reasoning parameter. */
 export function resolveEffort(model: ModelInfo, level: ReasoningLevel | undefined): Effort | undefined {
-  if (!level || level === "default") return undefined;
+  // "None" is a request to omit the reasoning parameter entirely; it is not the
+  // lowest supported effort. Mapping it onto the first entry of `efforts` used to
+  // send `reasoning_effort: "low"` to every model that advertises an explicit
+  // effort list, so the switch the user turned off was still on.
+  if (!level || level === "default" || level === "none") return undefined;
   if (model.efforts?.length) {
     if (model.efforts.includes(level)) return level;
     const want = ORDER.indexOf(level);
@@ -48,7 +52,7 @@ export function resolveEffort(model: ModelInfo, level: ReasoningLevel | undefine
     const below = sorted.filter((e) => ORDER.indexOf(e) <= want);
     return below.length ? below[below.length - 1] : sorted[0];
   }
-  if (model.caps.reasoning === true) return level === "none" ? undefined : level === "xhigh" || level === "max" ? "high" : level;
+  if (model.caps.reasoning === true) return level === "xhigh" || level === "max" ? "high" : level;
   return undefined;
 }
 
@@ -159,6 +163,7 @@ async function readSSE(res: Response, onJson: (j: any) => void, signal?: AbortSi
   const reader = res.body.getReader();
   const dec = new TextDecoder();
   let buf = "";
+  let sawEvent = false;
   const abort = () => reader.cancel().catch(() => {});
   signal?.addEventListener("abort", abort, { once: true });
   try {
@@ -178,10 +183,41 @@ async function readSSE(res: Response, onJson: (j: any) => void, signal?: AbortSi
         if (!line.startsWith("data:")) continue;
         const d = line.slice(5).trim();
         if (!d || d === "[DONE]") continue;
+        sawEvent = true;
         try { onJson(JSON.parse(d)); } catch (e) { if (e instanceof ApiError) throw e; }
       }
     }
   } finally { signal?.removeEventListener("abort", abort); reader.cancel().catch(() => {}); }
+  // A 200 response is not an event stream just because the request asked for one:
+  // gateways behind a maintenance page or a captive portal answer with HTML, and
+  // some answer with a JSON error object. Both used to produce an empty reply
+  // (the parser never saw a `data:` line), which reads as "the model said
+  // nothing" instead of "the provider failed".
+  if (!sawEvent && buf.trim()) {
+    const raw = buf.trim();
+    let parsed: any;
+    try { parsed = JSON.parse(raw); } catch { /* not JSON: fall through to the generic message */ }
+    const err = parsed?.error ?? parsed?.response?.error;
+    if (err) throw new ApiError("server", typeof err === "string" ? err : err.message ?? "Stream error");
+    throw new ApiError("server", `Provider answered HTTP ${res.status} with a non-event-stream ${(res.headers.get("content-type") ?? "").split(";")[0] || "body"}. The gateway may be serving an error or login page; try again or switch to another model.`, res.status);
+  }
+}
+
+/**
+ * Parse a successful provider response. A 2xx body is not guaranteed to be JSON:
+ * gateways routinely answer with an HTML interstitial (a login page, a "blocked"
+ * notice, a maintenance banner) or with a truncated body. `res.json()` would
+ * throw a bare SyntaxError carrying no status, no provider name and no support
+ * reference — and, because it is not an ApiError, `callModel` would skip failover
+ * entirely. Classifying it keeps retries, fallback and the error copy honest.
+ */
+async function readJsonBody(res: Response): Promise<any> {
+  const text = await res.text();
+  try { return JSON.parse(text); }
+  catch {
+    const type = (res.headers.get("content-type") ?? "").split(";")[0].trim();
+    throw new ApiError("server", `Provider answered HTTP ${res.status} with a non-JSON ${type || "response"} (${text.length} bytes). The gateway may be serving an error or login page; try again, or switch to another model.`, res.status);
+  }
 }
 
 // ---------- request builders ----------
@@ -316,7 +352,7 @@ async function run(req: ChatRequest, proto: Protocol): Promise<ChatResult> {
       }
     }, req.signal, Math.max(60_000, conn.timeoutMs));
   } else {
-    const j = await res.json();
+    const j = await readJsonBody(res);
     reported ??= j.model;
     if (proto === "openai-chat") { text = textOf(j.choices?.[0]?.message?.content); finish = j.choices?.[0]?.finish_reason; }
     else if (proto === "openai-responses") {

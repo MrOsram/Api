@@ -3,12 +3,15 @@ import assert from "node:assert/strict";
 import worker from "./worker.mjs";
 
 class MemoryD1 {
-  constructor() { this.accounts = []; this.sessions = []; this.workspaces = new Map(); this.anonymousWorkspaces = new Map(); this.providers = new Map(); this.jobs = new Map(); this.attempts = []; }
+  bind() { return this; }
+  constructor() { this.accounts = []; this.sessions = []; this.workspaces = new Map(); this.anonymousWorkspaces = new Map(); this.providers = new Map(); this.jobs = new Map(); this.runs = new Map(); this.tasks = []; this.agents = []; this.events = []; this.attempts = []; }
   prepare(sql) {
     const db = this;
     return {
       args: [],
       bind(...args) { this.args = args; return this; },
+      // Cloudflare's D1PreparedStatement is thenable: `await db.prepare(sql)` runs it.
+      then(resolve, reject) { return this.run().then(resolve, reject); },
       async first() {
         const a = this.args;
         if (sql.includes("COUNT(*) AS n FROM auth_attempts")) return { n: db.attempts.filter((x) => x.ipHash === a[0] && x.createdAt > a[1]).length };
@@ -24,6 +27,7 @@ class MemoryD1 {
         if (sql.includes("SELECT workspace_json,version,updated_at FROM workspaces")) return db.workspaces.get(a[0]) || null;
         if (sql.includes("SELECT version FROM workspaces")) return db.workspaces.has(a[0]) ? { version: db.workspaces.get(a[0]).version } : null;
         if (sql.includes("SELECT base_url,protocol,key_iv,key_ciphertext FROM providers")) return db.providers.get(`${a[0]}:${a[1]}`) || null;
+        if (sql.includes("SELECT * FROM runs WHERE id = ?")) return db.runs.get(a[0]) || null;
         if (sql.includes("SELECT * FROM jobs WHERE id=?")) return db.jobs.get(a[0]) || null;
         if (sql.includes("SELECT attempts FROM jobs WHERE id=?")) return db.jobs.has(a[0]) ? { attempts: db.jobs.get(a[0]).attempts } : null;
         if (sql.includes("UPDATE jobs SET status='running',attempts=attempts+1")) {
@@ -58,6 +62,18 @@ class MemoryD1 {
           db.workspaces.set(a[1], { ...old, workspace_json: a[0] });
           return { meta: { changes: 1 } };
         }
+        if (sql.includes("INSERT INTO tasks")) { db.tasks.push({ id: a[0], run_id: a[1], agent_id: a[2], objective: a[3], depends_on: a[8], status: "queued" }); return { meta: { changes: 1 } }; }
+        if (sql.includes("INSERT INTO agents")) { db.agents.push({ id: a[0], run_id: a[1], name: a[2], role: a[3], description: a[4], model: a[5], provider_id: a[6], tools: a[7] }); return { meta: { changes: 1 } }; }
+        if (sql.includes("INSERT INTO runs")) {
+          db.runs.set(a[0], { id: a[0], owner_id: a[1], project_id: a[2], objective: a[3], description: a[4], instructions: a[5], constraints: a[6], output_format: a[7], webhook_url: a[8], status: "queued", created_at: a[9], started_at: null, completed_at: null, result: null });
+          return { meta: { changes: 1 } };
+        }
+        if (sql.includes("UPDATE runs SET status = ?, result = ?, completed_at = ?")) { const row = db.runs.get(a[3]); if (row) { row.status = a[0]; row.result = a[1]; row.completed_at = a[2]; } return { meta: { changes: row ? 1 : 0 } }; }
+        if (sql.includes("UPDATE runs SET status = ?")) { const row = db.runs.get(a[2]); if (row) { row.status = a[0]; row.started_at = a[1]; } return { meta: { changes: row ? 1 : 0 } }; }
+        if (sql.includes("UPDATE runs SET result = ? WHERE id = ?")) { const row = db.runs.get(a[1]); if (row) row.result = a[0]; return { meta: { changes: row ? 1 : 0 } }; }
+        if (sql.includes("UPDATE tasks SET status = 'skipped'")) { const row = db.tasks.find((t) => t.id === a[2]); if (row) { row.status = "skipped"; row.error = a[0]; } return { meta: { changes: row ? 1 : 0 } }; }
+        if (sql.includes("UPDATE tasks SET status = 'completed'")) { const row = db.tasks.find((t) => t.id === a[2]); if (row) { row.status = "completed"; row.result = a[0]; } return { meta: { changes: row ? 1 : 0 } }; }
+        if (sql.includes("UPDATE tasks SET status = 'failed'")) { const row = db.tasks.find((t) => t.id === a[2]); if (row) { row.status = "failed"; row.error = a[0]; } return { meta: { changes: row ? 1 : 0 } }; }
         if (sql.includes("INSERT INTO jobs")) {
           db.jobs.set(a[0], { id: a[0], owner_id: a[1], status: a[2], attempts: a[3], created_at: a[4], run_at: a[5], input_json: a[6], key_iv: a[7], key_ciphertext: a[8] });
           return { meta: { changes: 1 } };
@@ -105,6 +121,10 @@ class MemoryD1 {
       },
       async all() {
         const a = this.args;
+        if (sql.includes("FROM tasks WHERE run_id = ? AND status = 'queued'")) return { results: db.tasks.filter((t) => t.run_id === a[0] && t.status === "queued") };
+        if (sql.includes("FROM agents WHERE run_id = ?")) return { results: db.agents.filter((x) => x.run_id === a[0]) };
+        if (sql.includes("SELECT result FROM tasks WHERE run_id = ? AND status = 'completed'")) return { results: db.tasks.filter((t) => t.run_id === a[0] && t.status === "completed") };
+        if (sql.includes("FROM tasks WHERE run_id = ?")) return { results: db.tasks.filter((t) => t.run_id === a[0]) };
         if (sql.includes("FROM providers WHERE account_id=? ORDER BY")) return { results: [...db.providers.entries()].filter(([key]) => key.startsWith(`${a[0]}:`)).map(([key, row]) => ({ id: key.split(":")[1], baseUrl: row.base_url, protocol: row.protocol, updatedAt: row.updated_at, keyHint: row.key_hint })) };
         return { results: [] };
       },
@@ -298,5 +318,95 @@ const req = (path, { method = "GET", token, body, origin = "https://aroman.altio
     const fatalRow = bindings.DB.jobs.get(fatalId);
     assert.equal(fatalRow.status, "failed");
     assert.equal(fatalRow.error, "Provider returned HTTP 401: Invalid API key");
+  });
+});
+
+describe("provider bodies and malformed input", () => {
+  it("fails a job whose provider answers 200 with an HTML page instead of retrying it", async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => { globalThis.fetch = originalFetch; });
+    const bindings = env();
+    const register = async (email) => (await (await worker.fetch(req("/v1/auth/register", { method: "POST", body: { email, password: "a-strong-personal-password" } }), bindings)).json()).token;
+    const token = await register("html@example.com");
+    const submit = async (model) => {
+      const response = await worker.fetch(req("/v1/jobs", { method: "POST", token, body: { provider: "miarouter", apiKey: "per-user-job-key", model, messages: [{ role: "user", content: "hello there" }] } }), bindings);
+      assert.equal(response.status, 202);
+      return (await response.json()).id;
+    };
+    const deliver = async (id, attempts = 1) => {
+      const message = { body: { id }, attempts, acked: false, retried: null, ack() { this.acked = true; }, retry(options) { this.retried = options; return true; } };
+      await worker.queue({ messages: [message] }, bindings);
+      return message;
+    };
+
+    globalThis.fetch = async () => new Response("<!DOCTYPE html><html><body>502 Bad Gateway</body></html>", { status: 200, headers: { "content-type": "text/html" } });
+    const id = await submit("test-model");
+    const message = await deliver(id, 1);
+    assert.equal(message.acked, true, "a non-JSON 200 is not worth retrying");
+    assert.equal(message.retried, null);
+    const row = bindings.DB.jobs.get(id);
+    assert.equal(row.status, "failed");
+    assert.match(row.error, /non-JSON/);
+    assert.match(row.error, /text\/html/);
+    assert.equal(row.error.includes("Unexpected token"), false, "no raw parser error reaches the job record");
+    assert.equal(row.key_ciphertext, null, "the job key is wiped after the final failure");
+  });
+
+  it("answers 400 for malformed JSON on /v1/runs instead of 500", async () => {
+    const bindings = env();
+    const register = async (email) => (await (await worker.fetch(req("/v1/auth/register", { method: "POST", body: { email, password: "a-strong-personal-password" } }), bindings)).json()).token;
+    const token = await register("malformed@example.com");
+    const response = await worker.fetch(new Request("https://api.example/v1/runs", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: "{not json",
+    }), bindings);
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /Invalid JSON/);
+  });
+
+  it("returns null for a corrupt stored result instead of failing the read", async () => {
+    const bindings = env();
+    const register = async (email) => (await (await worker.fetch(req("/v1/auth/register", { method: "POST", body: { email, password: "a-strong-personal-password" } }), bindings)).json()).token;
+    const token = await register("corrupt@example.com");
+    const runId = "11111111-1111-4111-8111-111111111111";
+    await bindings.DB.prepare("INSERT INTO runs (id, owner_id, project_id, objective, description, instructions, constraints, output_format, webhook_url, status, created_at) VALUES (?,?,?,?,?,?,?,?,?, 'queued', ?)")
+      .bind(runId, "user-1", "project", "legacy run", "", "", "", "", "", new Date().toISOString()).run();
+    await bindings.DB.prepare("UPDATE runs SET status = ?, result = ?, completed_at = ?").bind("completed", "{not json", new Date().toISOString(), runId).run();
+    const response = await worker.fetch(req(`/v1/runs/${runId}`, { token }), bindings);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.result, null);
+    assert.equal(body.status, "completed");
+  });
+
+  it("counts a task skipped for an unmet dependency as skipped, not failed", async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => { globalThis.fetch = originalFetch; });
+    const bindings = { ...env(), AGENT_RUN_QUEUE: { push: async () => {} }, MIAROUTER_API_KEY: "test-provider-key" };
+    const runId = "22222222-2222-4222-8222-222222222222";
+    await bindings.DB.prepare("INSERT INTO runs (id, owner_id, project_id, objective, description, instructions, constraints, output_format, webhook_url, status, created_at) VALUES (?,?,?,?,?,?,?,?,?, 'queued', ?)")
+      .bind(runId, "user-1", "project", "dependency audit", "", "", "", "", "", new Date().toISOString()).run();
+    await bindings.DB.prepare("INSERT INTO tasks (id, run_id, agent_id, objective, description, instructions, constraints, output_format, depends_on, status, created_at) VALUES (?,?,?,?,?,?,?,?,?, 'queued', ?)")
+      .bind("task-1", runId, "agent-1", "first", "", "", "", "", "[]", new Date().toISOString()).run();
+    await bindings.DB.prepare("INSERT INTO tasks (id, run_id, agent_id, objective, description, instructions, constraints, output_format, depends_on, status, created_at) VALUES (?,?,?,?,?,?,?,?,?, 'queued', ?)")
+      .bind("task-2", runId, "agent-1", "second", "", "", "", "", '["missing-task"]', new Date().toISOString()).run();
+    await bindings.DB.prepare("INSERT INTO tasks (id, run_id, agent_id, objective, description, instructions, constraints, output_format, depends_on, status, created_at) VALUES (?,?,?,?,?,?,?,?,?, 'queued', ?)")
+      .bind("task-3", runId, "agent-1", "third", "", "", "", "", '["task-1"]', new Date().toISOString()).run();
+    await bindings.DB.prepare("INSERT INTO agents (id, run_id, name, role, description, model, provider_id, tools) VALUES (?,?,?,?,?,?,?,?)")
+      .bind("agent-1", runId, "Worker", "executor", "", "gpt-6.3-astra", "miarouter", "[]").run();
+    globalThis.fetch = async () => new Response(JSON.stringify({ choices: [{ message: { content: "first done" } }] }), { status: 200, headers: { "content-type": "application/json" } });
+    const message = { body: { type: "run", runId }, attempts: 1, acked: false, retried: null, ack() { this.acked = true; }, retry() { this.retried = true; return true; } };
+    await worker.queue({ messages: [message] }, bindings);
+    assert.equal(message.acked, true);
+    const run = bindings.DB.runs.get(runId);
+    assert.equal(run.status, "partial");
+    const result = JSON.parse(run.result);
+    assert.deepEqual(result.stats, { total: 3, completed: 2, failed: 0, skipped: 1 });
+    const skipped = bindings.DB.tasks.find((task) => task.id === "task-2");
+    assert.equal(skipped.status, "skipped");
+    assert.equal(skipped.error, "Dependencies not met: missing-task");
+    const chained = bindings.DB.tasks.find((task) => task.id === "task-3");
+    assert.equal(chained.status, "completed", "a task whose dependency completed in the same run is not skipped");
   });
 });

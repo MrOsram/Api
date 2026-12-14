@@ -105,7 +105,14 @@ async function serverCallModel(providerId, apiKey, model, messages, maxOutput = 
     throw new Error(providerErrorMessage(response));
   }
   
-  const result = JSON.parse(response.text);
+  let result;
+  try { result = JSON.parse(response.text); }
+  catch {
+    // A 2xx body that is not JSON (an HTML interstitial from a gateway, a
+    // truncated stream) must not become an empty answer: the task fails with a
+    // message that names the status instead of a bare "Unexpected token".
+    throw Object.assign(new Error(`Provider returned HTTP ${response.status} with a non-JSON body. The gateway may be serving an error or login page; check its status or switch providers.`), { retryable: !(response.status >= 200 && response.status < 300) });
+  }
   return {
     text: result.choices?.[0]?.message?.content || '',
     usage: {

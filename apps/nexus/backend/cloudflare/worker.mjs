@@ -101,6 +101,17 @@ async function readJson(request, maxBytes = 1024 * 1024) {
   } catch { throw new HttpError(400, "Invalid JSON object."); }
 }
 
+/** Stored JSON columns can hold legacy plaintext or a truncated value; parse defensively. */
+function parseJson(value, fallback = null) {
+  if (typeof value !== 'string' || !value) return fallback;
+  try { return JSON.parse(value); } catch { return fallback; }
+}
+
+async function addEvent(db, runId, type, text, taskId) {
+  await db.prepare("INSERT INTO run_events (run_id, type, text, task_id, created_at) VALUES (?,?,?,?,?)")
+    .bind(runId, String(type || ""), String(text || "").slice(0, 500), taskId || null, nowIso()).run();
+}
+
 function isAllowedOrigin(request, env, origin) {
   if (!origin) return true;
   // The combined Worker must always accept its own origin, including a custom
@@ -441,7 +452,14 @@ async function runJob(id, env) {
       throw error;
     }
     const text = await readLimitedText(response);
-    const result = JSON.parse(text);
+    let result;
+    try { result = JSON.parse(text); }
+    catch {
+      // A 2xx body that is not JSON is a gateway interstitial (login/error page),
+      // not a successful empty completion. Fail loudly and without a pointless retry.
+      const contentType = response.headers.get("content-type") || "unknown";
+      throw Object.assign(new Error(`Provider returned HTTP ${response.status} with a non-JSON body (${text.length} bytes, content-type: ${contentType}); the gateway may be serving an error or login page.`), { retryable: false });
+    }
     await env.DB.prepare("UPDATE jobs SET status='completed',result_json=?,completed_at=?,key_iv=NULL,key_ciphertext=NULL,error=NULL WHERE id=?").bind(await encryptJson(result, env), nowIso(), id).run();
   } catch (error) {
     const latest = await env.DB.prepare("SELECT attempts FROM jobs WHERE id=?").bind(id).first();
@@ -485,7 +503,7 @@ async function handleAgentRequest(request, env, url, method, token, isService) {
   // POST /v1/runs - Submit a new run
   if (url.pathname === '/v1/runs' && method === 'POST') {
     try {
-      const body = await request.json();
+      const body = await readJson(request);
       
       if (!body.projectId || !body.objective) {
         return json({ error: 'projectId and objective are required' }, 400);
@@ -597,9 +615,9 @@ async function handleAgentRequest(request, env, url, method, token, isService) {
       return json({ error: 'Run not found' }, 404);
     }
     
-    const tasks = await db.prepare(`
+    const tasks = (await db.prepare(`
       SELECT * FROM tasks WHERE run_id = ?
-    `).bind(runMatch[1]).all();
+    `).bind(runMatch[1]).all()).results || [];
     
     return json({
       id: run.id,
@@ -614,14 +632,14 @@ async function handleAgentRequest(request, env, url, method, token, isService) {
       createdAt: run.created_at,
       startedAt: run.started_at,
       completedAt: run.completed_at,
-      result: run.result ? JSON.parse(run.result) : null,
+      result: parseJson(run.result),
       error: run.error,
       tasks: tasks.map(t => ({
         id: t.id,
         agentId: t.agent_id,
         objective: t.objective,
         status: t.status,
-        result: t.result ? JSON.parse(t.result) : null,
+        result: parseJson(t.result),
         error: t.error,
       })),
     });
@@ -629,9 +647,9 @@ async function handleAgentRequest(request, env, url, method, token, isService) {
   
   // GET /v1/runs - List runs
   if (url.pathname === '/v1/runs' && method === 'GET') {
-    const runs = await db.prepare(`
+    const runs = (await db.prepare(`
       SELECT * FROM runs ORDER BY created_at DESC LIMIT 50
-    `).all();
+    `).all()).results || [];
     
     return json({
       runs: runs.map(r => ({
@@ -642,7 +660,7 @@ async function handleAgentRequest(request, env, url, method, token, isService) {
         createdAt: r.created_at,
         startedAt: r.started_at,
         completedAt: r.completed_at,
-        result: r.result ? JSON.parse(r.result) : null,
+        result: parseJson(r.result),
         error: r.error,
       })),
     });
@@ -651,9 +669,9 @@ async function handleAgentRequest(request, env, url, method, token, isService) {
   // Server config endpoints
   if (url.pathname === '/v1/server/config' && method === 'POST' && isService) {
     try {
-      const body = await request.json();
+      const body = await readJson(request);
       const configResult = await db.prepare("SELECT data FROM server_config LIMIT 1").first();
-      const config = configResult?.data ? JSON.parse(configResult.data) : {};
+      const config = parseJson(configResult?.data, {});
       const newConfig = { ...config, ...body };
       
       if (configResult) {
@@ -670,7 +688,7 @@ async function handleAgentRequest(request, env, url, method, token, isService) {
   
   if (url.pathname === '/v1/server/config' && method === 'GET' && isService) {
     const configResult = await db.prepare("SELECT data FROM server_config LIMIT 1").first();
-    const config = configResult?.data ? JSON.parse(configResult.data) : {};
+    const config = parseJson(configResult?.data, {});
     return json({ config });
   }
   
@@ -768,7 +786,7 @@ export default {
           
           // Get config
           const configResult = await db.prepare("SELECT data FROM server_config LIMIT 1").first();
-          const config = configResult?.data ? JSON.parse(configResult.data) : {};
+          const config = parseJson(configResult?.data, {});
           
           const providerKeys = {
             miarouter: config.miarouterApiKey || env.MIAROUTER_API_KEY || '',
@@ -786,13 +804,21 @@ export default {
           }
           
           // Process tasks
-          const tasks = await db.prepare("SELECT * FROM tasks WHERE run_id = ? AND status = 'queued'").bind(runId).all();
-          const agentsResult = await db.prepare("SELECT * FROM agents WHERE run_id = ?").bind(runId).all();
+          const tasks = (await db.prepare("SELECT * FROM tasks WHERE run_id = ? AND status = 'queued'").bind(runId).all()).results || [];
+          // A task dependency is satisfied when its dependency already finished, in this
+          // run or a previous one. The queued-task snapshot below never changes, so keep
+          // an explicit set instead of trusting stale row statuses.
+          const settledTaskIds = new Set(
+            (await db.prepare("SELECT id, status FROM tasks WHERE run_id = ?").bind(runId).all()).results
+              .filter((row) => row.status === "completed" || row.status === "skipped")
+              .map((row) => row.id),
+          );
+          const agentsResult = (await db.prepare("SELECT * FROM agents WHERE run_id = ?").bind(runId).all()).results || [];
           const agents = {};
           for (const a of agentsResult) {
             agents[a.id] = {
               ...a,
-              tools: JSON.parse(a.tools || '[]'),
+              tools: parseJson(a.tools, []),
             };
           }
           
@@ -804,14 +830,9 @@ export default {
             const task = tasks[i];
             
             // Check if dependencies are met
-            const deps = JSON.parse(task.depends_on || '[]');
+            const deps = parseJson(task.depends_on, []);
             if (deps.length > 0) {
-              const depsMet = deps.every(depId => {
-                const depTask = tasks.find(t => t.id === depId);
-                if (!depTask) return false;
-                // Check if dependency was completed or skipped
-                return depTask.status === 'completed' || depTask.status === 'skipped';
-              });
+              const depsMet = deps.every(depId => settledTaskIds.has(depId) || (tasks.find(t => t.id === depId)?.status === 'skipped'));
               
               if (!depsMet) {
                 // Skip this task - dependencies not met
@@ -819,7 +840,7 @@ export default {
                   UPDATE tasks SET status = 'skipped', error = ?, completed_at = ? WHERE id = ?
                 `).bind(`Dependencies not met: ${deps.join(', ')}`, nowIso(), task.id);
                 await addEvent(db, runId, 'task_skipped', `Task ${task.id} skipped: dependencies not met`, task.id);
-                failedCount++;
+                settledTaskIds.add(task.id);
                 continue;
               }
             }
@@ -892,7 +913,12 @@ export default {
                   throw new Error(`Provider error ${response.status}: ${errorText}`);
                 }
                 
-                const data = await response.json();
+                const raw = await response.text();
+                let data;
+                try { data = JSON.parse(raw); } catch {
+                  throw Object.assign(new Error(`Provider returned HTTP ${response.status} with a non-JSON body (${raw.length} bytes); the gateway may be serving an error or login page.`), { retryable: false });
+                }
+
                 const text = providerId === 'anthropic' 
                   ? data.content?.[0]?.text || ''
                   : data.choices?.[0]?.message?.content || '';
@@ -909,6 +935,7 @@ export default {
                 }), nowIso(), task.id);
                 
                 await addEvent(db, runId, 'task_complete', `Task ${task.id} completed`, task.id);
+                settledTaskIds.add(task.id);
                 completedCount++;
                 break; // Success - exit retry loop
               } catch (err) {
@@ -964,9 +991,9 @@ export default {
           await db.prepare("UPDATE runs SET status = ?, completed_at = ? WHERE id = ?")
             .bind(newStatus, nowIso(), runId);
           
-          const completedTasks = await db.prepare("SELECT result FROM tasks WHERE run_id = ? AND status = 'completed'").bind(runId).all();
+          const completedTasks = (await db.prepare("SELECT result FROM tasks WHERE run_id = ? AND status = 'completed'").bind(runId).all()).results || [];
           const summary = completedTasks.length > 0
-            ? completedTasks.map(t => JSON.parse(t.result).summary).join('\n\n')
+            ? completedTasks.map(t => parseJson(t.result, {}).summary).filter(Boolean).join('\n\n') || statusMessage
             : statusMessage;
           
           const result = JSON.stringify({
@@ -1028,7 +1055,7 @@ export default {
           if (!runData || runData.status !== "running") continue;
 
           const configResult = await db.prepare("SELECT data FROM server_config LIMIT 1").first();
-          const config = configResult?.data ? JSON.parse(configResult.data) : {};
+          const config = parseJson(configResult?.data, {});
           const providerKeys = {
             miarouter: config.miarouterApiKey || env.MIAROUTER_API_KEY || "",
             coarena: config.coarenaApiKey || env.COARENA_API_KEY || "",
@@ -1044,7 +1071,7 @@ export default {
           const tasks = (await db.prepare("SELECT * FROM tasks WHERE run_id = ? AND status = 'queued'").bind(run.id).all()).results || [];
           const agentsResult = (await db.prepare("SELECT * FROM agents WHERE run_id = ?").bind(run.id).all()).results || [];
           const agents = {};
-          for (const a of agentsResult) agents[a.id] = { ...a, tools: JSON.parse(a.tools || "[]") };
+          for (const a of agentsResult) agents[a.id] = { ...a, tools: parseJson(a.tools, []) };
 
           let completedCount = 0;
           let failedCount = 0;
@@ -1083,7 +1110,12 @@ export default {
                 const errorText = await readBoundedPrefix(response, 16384);
                 throw new Error(`Provider error ${response.status}: ${errorText}`);
               }
-              const data = await response.json();
+              const raw = await response.text();
+              let data;
+              try { data = JSON.parse(raw); } catch {
+                throw Object.assign(new Error(`Provider returned HTTP ${response.status} with a non-JSON body (${raw.length} bytes); the gateway may be serving an error or login page.`), { retryable: false });
+              }
+
               const text = providerId === "anthropic" ? data.content?.[0]?.text || "" : data.choices?.[0]?.message?.content || "";
               await db.prepare("UPDATE tasks SET status = 'completed', result = ?, completed_at = ? WHERE id = ?")
                 .bind(JSON.stringify({ taskId: task.id, agentId: task.agent_id, result: text, summary: text.slice(0, 500), completedAt: nowIso() }), nowIso(), task.id).run();
@@ -1099,7 +1131,7 @@ export default {
           const newStatus = failedCount > 0 && completedCount === 0 ? "failed" : completedCount > 0 ? "partial" : "failed";
           const completedTasks = (await db.prepare("SELECT result FROM tasks WHERE run_id = ? AND status = 'completed'").bind(run.id).all()).results || [];
           const summary = completedCount > 0
-            ? completedTasks.map((t) => JSON.parse(t.result).summary).join("\n\n")
+            ? completedTasks.map((t) => parseJson(t.result, {}).summary).filter(Boolean).join("\n\n") || "Execution completed"
             : "Execution completed";
           const result = JSON.stringify({
             ok: completedCount > 0,
