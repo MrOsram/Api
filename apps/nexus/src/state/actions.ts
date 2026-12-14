@@ -129,7 +129,7 @@ export async function testProvider(id: string): Promise<string> {
 }
 export async function testModel(key: string): Promise<{ ok: boolean; text: string; ms: number; tokens: number; reported?: string }> {
   const t0 = performance.now();
-  const r = await callModel({ modelKey: key, messages: [{ role: "user", content: "Reply with the single word: OK" }], maxOutput: 64, temperature: 0, meta: { kind: "test" }, retries: 0 });
+  const r = await callModel({ modelKey: key, messages: [{ role: "user", content: "Reply with the single word: OK" }], maxOutput: 64, temperature: 0, meta: { kind: "test" }, retries: 0, noFallback: true });
   return { ok: true, text: r.text.trim().slice(0, 80), ms: Math.round(performance.now() - t0), tokens: r.usage.input + r.usage.output, reported: r.modelReported };
 }
 export function addCustomModel(providerId: string, id: string, caps: ModelCaps = {}, extra: Partial<ModelInfo> = {}): string {

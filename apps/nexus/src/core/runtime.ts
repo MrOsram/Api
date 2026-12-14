@@ -55,6 +55,8 @@ export function pickModel(preferred: string | undefined, text: string, o: { mode
 export interface CallOpts {
   modelKey: string; fallbackKey?: string; system?: string; messages: ChatMsg[]; temperature?: number; maxOutput?: number; reasoning?: ReasoningLevel;
   json?: boolean; signal?: AbortSignal; onDelta?: (d: string) => void; retries?: number; cacheable?: boolean;
+  /** Never fail over from this call (used by "Test model", which must probe the chosen model only). */
+  noFallback?: boolean;
   meta: { kind: string; agentId?: string; projectId?: string; conversationId?: string };
 }
 export interface CallResult extends ChatResult { cost: number; modelKey: string; failedOver: boolean; cached: boolean }
@@ -98,6 +100,9 @@ async function callOnce(o: CallOpts, key: string): Promise<CallResult> {
 
 const FAILOVER_KINDS = new Set(["rate_limit", "server", "network", "quota", "auth"]);
 const HEALTH_FAILURE_KINDS = new Set(["rate_limit", "server", "network", "quota", "auth", "timeout"]);
+/** How many alternative models one call may try when the user configured none. */
+const MAX_AUTO_FALLBACKS = 2;
+const NO_FALLBACK_HINT = "No alternative model could take over. Add another provider, set a Fallback model in Providers, or retry when the provider recovers.";
 /** The provider's configured fallback model, used when a call does not name one (plain chat, research). */
 export function defaultFallbackKey(modelKey: string): string | undefined {
   const d = D();
@@ -113,27 +118,86 @@ export function defaultFallbackKey(modelKey: string): string | undefined {
   if (fbConn.policyNotice && !fbConn.policyAck) return undefined;
   return fb.key;
 }
+/** A model can answer this call: chat kind, usable provider, and the required capabilities. */
+function modelCanTakeOver(m: ModelInfo, conns: ProviderConn[], needsImg: boolean, est: number): boolean {
+  if (m.kind !== "chat") return false;
+  if (needsImg && m.caps.imageInput !== true) return false;
+  if (m.contextWindow && m.contextWindow < est * 1.2) return false;
+  const conn = conns.find((c) => c.id === m.providerId);
+  if (!conn || !conn.enabled) return false;
+  if (conn.auth !== "none" && !D().secret("provider:" + conn.id)) return false;
+  if (conn.policyNotice && !conn.policyAck) return false;
+  return true;
+}
+/**
+ * Models to try after `o.modelKey` fails.
+ *
+ * A fallback the user chose — the caller's `fallbackKey` (agent setting) or the
+ * provider's own Fallback model — is honoured strictly and exclusively. When
+ * none is configured and automatic fallback is on (the default), any usable
+ * chat model from a *different* provider is tried instead: a gateway fault (5xx,
+ * auth, quota) affects every model behind that provider, so staying on it would
+ * only fail again. Providers currently marked failed are deprioritised and a
+ * provider's Default model is preferred within its own list.
+ */
+export function failoverCandidates(modelKey: string, fallbackKey: string | undefined, needsImg: boolean, est: number): ModelInfo[] {
+  const d = D();
+  const models = d.models(), conns = d.conns();
+  const primary = models.find((m) => m.key === modelKey);
+  const configured = fallbackKey ?? defaultFallbackKey(modelKey);
+  if (configured) {
+    if (configured === modelKey) return [];
+    const fb = models.find((m) => m.key === configured);
+    return fb && modelCanTakeOver(fb, conns, needsImg, est) ? [fb] : [];
+  }
+  if (d.settings().autoFallback === false) return [];
+  const rank = (m: ModelInfo): [number, number, number, string] => {
+    const conn = conns.find((c) => c.id === m.providerId);
+    return [conn?.status === "error" ? 1 : 0, conn?.defaultModel === m.key ? 0 : 1, -(m.tier ?? 2), m.key];
+  };
+  return models
+    .filter((m) => m.providerId !== primary?.providerId && m.key !== modelKey && modelCanTakeOver(m, conns, needsImg, est))
+    .sort((a, b) => {
+      const ra = rank(a), rb = rank(b);
+      for (let i = 0; i < ra.length; i++) {
+        if (ra[i] === rb[i]) continue;
+        return ra[i] < rb[i] ? -1 : 1;
+      }
+      return 0;
+    })
+    .slice(0, MAX_AUTO_FALLBACKS);
+}
 /** Central model call: budget checks, limiter, retries, usage accounting and capability-aware failover. */
 export async function callModel(o: CallOpts): Promise<CallResult> {
   let got = false;
   const wrapped = o.onDelta ? { ...o, onDelta: (d: string) => { got = true; o.onDelta!(d); } } : o;
   try { return await callOnce(wrapped, o.modelKey); } catch (e) {
-    const fallbackKey = o.fallbackKey ?? defaultFallbackKey(o.modelKey);
-    if (!(e instanceof ApiError) || !FAILOVER_KINDS.has(e.kind) || !fallbackKey || fallbackKey === o.modelKey || got || o.signal?.aborted) throw e;
-    const fb = D().models().find((m) => m.key === fallbackKey);
+    if (!(e instanceof ApiError) || !FAILOVER_KINDS.has(e.kind) || o.noFallback || got || o.signal?.aborted) throw e;
     const needsImg = o.messages.some((m) => m.images?.length);
     const est = estimateTokens((o.system ?? "") + o.messages.map((m) => m.content).join(""));
-    if (!fb || fb.kind !== "chat" || (needsImg && fb.caps.imageInput !== true) || (fb.contextWindow && fb.contextWindow < est * 1.2)) throw e;
-    let r: CallResult;
-    try { r = await callOnce(o, fb.key); }
-    catch (fallbackError) {
-      if (o.signal?.aborted) throw fallbackError;
-      // Neither model answered: keep the primary error (and its request id) and
-      // say that the fallback failed too, instead of hiding one behind the other.
-      const detail = (fallbackError as Error)?.message ?? String(fallbackError);
-      throw new ApiError(e.kind, `${e.message} (fallback ${fb.id} also failed: ${detail})`, e.status, e.retryAfter, e.requestId);
+    const candidates = failoverCandidates(o.modelKey, o.fallbackKey, needsImg, est);
+    if (!candidates.length) {
+      // Nothing else can answer: keep the provider's own message and request id,
+      // and say plainly how the user can recover instead of leaving a dead end.
+      throw new ApiError(e.kind, `${e.message} — ${NO_FALLBACK_HINT}`, e.status, e.retryAfter, e.requestId);
     }
-    return { ...r, failedOver: true };
+    const failures: string[] = [];
+    for (const fb of candidates) {
+      try {
+        const r = await callOnce(o, fb.key);
+        return { ...r, failedOver: true };
+      } catch (fallbackError) {
+        if (o.signal?.aborted) throw fallbackError;
+        // Keep trying the remaining candidates and remember why this one failed.
+        failures.push(`fallback ${fb.id} also failed: ${(fallbackError as Error)?.message ?? String(fallbackError)}`);
+        // A request-shape or config error on the fallback will not clear by
+        // trying yet another model, so stop instead of fanning out.
+        if (!(fallbackError instanceof ApiError) || !FAILOVER_KINDS.has(fallbackError.kind)) break;
+      }
+    }
+    // Nothing answered: keep the primary error (and its request id) and report
+    // every alternative that failed too, instead of hiding one behind another.
+    throw new ApiError(e.kind, `${e.message} (${failures.join("; ")})`, e.status, e.retryAfter, e.requestId);
   }
 }
 
