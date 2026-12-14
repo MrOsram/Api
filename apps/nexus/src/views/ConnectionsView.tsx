@@ -100,7 +100,7 @@ function PermissionPanel({ connection, onGrant }: { connection?: Connection; onG
 
 /* --------------------------------------------------------------- receipt --- */
 /** Every fact about the live connection, arranged so the important ones come first. */
-function Receipt({ c, onRecheck, busy, trusted }: { c: Connection; busy: boolean; onRecheck: () => void; trusted: boolean }) {
+function Receipt({ c, onRecheck, busy }: { c: Connection; busy: boolean; onRecheck: () => void }) {
   const t = useT();
   return (
     <Card className="space-y-3">
@@ -115,7 +115,6 @@ function Receipt({ c, onRecheck, busy, trusted }: { c: Connection; busy: boolean
         <div><dt className="text-[9.5px] uppercase tracking-[0.14em] text-muted">{t("Verified")}</dt><dd className="mt-0.5 truncate text-fg">{fmtWhen(c.lastVerifiedAt)}</dd></div>
         <div className="col-span-2"><dt className="text-[9.5px] uppercase tracking-[0.14em] text-muted">{t("Scopes")}</dt><dd className="mt-0.5 truncate text-fg" dir="ltr">{c.scopes.length ? c.scopes.join(", ") : t("not reported by fine-grained tokens")}</dd></div>
       </dl>
-      {!trusted && <p className="rounded-md border border-amber-500/25 bg-amber-500/8 px-2.5 py-1.5 text-[11px] text-amber-300">{t("Memory-only credential: it is gone after a reload.")}</p>}
       {c.rateLimit && <div className="pt-0.5"><div className="h-1 overflow-hidden rounded-full bg-panel2"><div className="h-full rounded-full bg-accent" style={{ width: `${Math.max(2, Math.min(100, (c.rateLimit.remaining / Math.max(1, c.rateLimit.limit)) * 100))}%` }} /></div><div className="mt-1 text-[10px] text-muted">{t("requests left this hour")}</div></div>}
     </Card>
   );
@@ -128,7 +127,6 @@ function GitHubSection({ connection, pid, repo, onManage }: { connection?: Conne
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
   const [dropOpen, setDropOpen] = useState(false);
-  const trusted = useStore((s) => !!s.vault.exists && s.settings.persistSecrets && !s.vault.locked);
   const legacy = useStore((s) => (connection ? undefined : s.secrets.github ?? s.secrets[`provider:github:${pid}`]));
   const chips = useMemo(() => (connection ? capabilityChips(connection) : null), [connection]);
 
@@ -258,7 +256,7 @@ function GitHubSection({ connection, pid, repo, onManage }: { connection?: Conne
         </div>
       </Card>
       <div className="space-y-3">
-        <Receipt c={connection} busy={busy === "verify"} onRecheck={() => void verify()} trusted={trusted} />
+        <Receipt c={connection} busy={busy === "verify"} onRecheck={() => void verify()} />
         <Card className="space-y-1.5">
           <h3 className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">{t("What this unlocks")}</h3>
           <ul className="space-y-1 text-[11.5px] text-muted">

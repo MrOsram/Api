@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { connectGithub, getState, patchSettings, toast, useStore } from "../state/store";
+import { connectGithub, toast, useStore } from "../state/store";
 import { GITHUB_APPS_URL, GITHUB_DEVICE_URL, REPO_SELECTION_TIP, tokenKind } from "../core/githubAccount";
 import { PRESETS, presetOf, prefillUrl } from "../core/githubPermissions";
 import { SERVICES } from "../core/connections";
@@ -56,7 +56,6 @@ export function ConnectDialog({ service, open, onClose, initialAccess, initialSt
   const [warn, setWarn] = useState("");
 
   const kind = useMemo(() => (token.trim() ? tokenKind(token.trim()) : ""), [token]);
-  const persistent = useStore((s) => s.settings.persistSecrets && s.vault.exists && !s.vault.locked);
   const repo = useStore((s) => (s.projects[s.settings.activeProjectId]?.repoId ? s.repos[s.projects[s.settings.activeProjectId].repoId!] : undefined));
 
   useEffect(() => {
@@ -210,7 +209,7 @@ export function ConnectDialog({ service, open, onClose, initialAccess, initialSt
           <div className="rounded-lg border border-line bg-bg/60 p-3 text-[11px] text-muted">
             <p className="font-medium text-fg">{t("Where it goes")}</p>
             <ul className="mt-1 list-disc space-y-0.5 ps-4">
-              <li>{persistent ? t("Encrypted into your vault and saved in this browser.") : t("Kept in memory for this session — enable the encrypted vault in Settings to keep it after a reload.")}</li>
+              <li>{t("Saved in this browser without encryption and restored after refresh.")}</li>
               <li>{t("Never exported; excluded from workspace exports.")}</li>
               <li>{access === "write" ? t("Repository writes still ask for your approval before anything changes on GitHub.") : t("Read-only: every write is refused before a request leaves the page.")}</li>
             </ul>
@@ -223,14 +222,6 @@ export function ConnectDialog({ service, open, onClose, initialAccess, initialSt
           <p className="text-sm">{tp("GitHub verified the token for {account}.", { account: existing?.account ?? "" })}</p>
           {repo && <p className="text-xs text-muted">{tp("Access to {repo} is checked automatically.", { repo: `${repo.owner}/${repo.name}` })}</p>}
           {warn && <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">{t(warn)}</div>}
-          {!persistent && (
-            <div className="space-y-2 rounded-lg border border-amber-500/25 bg-amber-500/8 p-3 text-xs text-amber-300">
-              <p>{t(getState().vault.exists
-                ? "This token was verified, but is only in memory because the encrypted vault is not unlocked. Unlock the vault, then reconnect GitHub to save it."
-                : "This credential lives in memory only and disappears on reload. Enable the encrypted vault in Settings to keep the connection.")}</p>
-              {(!getState().vault.exists || !getState().settings.persistSecrets) && <Btn s="sm" v="ghost" icon="settings" onClick={() => { onClose(); patchSettings({ view: "settings" }); }}>{t("Open Settings")}</Btn>}
-            </div>
-          )}
           <div className="rounded-lg border border-line bg-bg/60 p-3 text-xs text-muted">
             <p className="font-medium text-fg">{t("What this unlocks")}</p>
             <ul className="mt-1 list-disc space-y-0.5 ps-4">

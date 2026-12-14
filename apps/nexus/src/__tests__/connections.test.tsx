@@ -69,6 +69,8 @@ afterEach(async () => {
   vi.restoreAllMocks();
   for (const c of Object.values(getState().connections)) { await act(async () => { await disconnectGithub(c.projectId); }); }
   setSecret("github", undefined);
+  const { deleteAllKeys } = await import("../state/store");
+  await act(async () => { await deleteAllKeys(); });
   patchSettings({ view: "chat", lang: "en" });
   if (getState().vault.exists) { const { disableVault } = await import("../state/store"); await act(async () => { await disableVault(); }); }
   await act(async () => { await flushNow(); });
@@ -374,41 +376,32 @@ describe("workspace lifecycle", () => {
     expect(getState().settings.persistSecrets).toBe(true);
   });
 
-  it("does not claim a GitHub token was connected when a configured vault cannot save it", async () => {
+  it("does not claim a GitHub token was connected when browser storage is unavailable", async () => {
     await ensureBooted();
-    const { enableVault, lockVault } = await import("../state/store");
     const pid = getState().settings.activeProjectId;
-    await enableVault("correct horse battery");
-    lockVault();
+    durableStorageMock.mockResolvedValueOnce(false);
     mockGithubUser({ login: "octocat" });
-    await expect(connectGithub(pid, "github_pat_11ABCDEFG0123456789", "read")).rejects.toThrow(/vault is not unlocked/i);
+    await expect(connectGithub(pid, "github_pat_11ABCDEFG0123456789", "read")).rejects.toThrow(/cannot survive a refresh/i);
     expect(githubToken(pid)).toBeUndefined();
     expect(connectionOf("github", pid)).toBeUndefined();
   });
 
-  it("awaits provider-key vault writes and rejects writes made after continuing without keys", async () => {
+  it("restores a provider key from local browser storage after a reload", async () => {
     await ensureBooted();
-    const { enableVault, lockVault, saveSecret, unlockVault } = await import("../state/store");
-    await enableVault("correct horse battery");
+    const { saveSecret } = await import("../state/store");
     await saveSecret("provider:sample", "sample-provider-key");
-    lockVault();
-    await act(async () => { await unlockVault("correct horse battery"); });
+    await act(async () => { await boot(); });
     expect(getState().secrets["provider:sample"]).toBe("sample-provider-key");
-    lockVault();
-    await expect(saveSecret("provider:sample", "another-key")).rejects.toThrow(/vault is not unlocked/i);
-    expect(getState().secrets["provider:sample"]).toBeUndefined();
   });
 
-  it("serializes concurrent encrypted-key updates without overwriting either key", async () => {
+  it("serializes concurrent plaintext-key updates without overwriting either key", async () => {
     await ensureBooted();
-    const { enableVault, saveSecret, lockVault, unlockVault } = await import("../state/store");
-    await enableVault("correct horse battery");
+    const { saveSecret } = await import("../state/store");
     await Promise.all([
       saveSecret("provider:first", "first-provider-key"),
       saveSecret("provider:second", "second-provider-key"),
     ]);
-    lockVault();
-    await act(async () => { await boot(); await unlockVault("correct horse battery"); });
+    await act(async () => { await boot(); });
     expect(getState().secrets["provider:first"]).toBe("first-provider-key");
     expect(getState().secrets["provider:second"]).toBe("second-provider-key");
   });
@@ -421,33 +414,26 @@ describe("workspace lifecycle", () => {
     const deleting = deleteAllKeys();
     await Promise.all([saving, deleting]);
     expect(getState().vault.exists).toBe(false);
-    expect(getState().settings.persistSecrets).toBe(false);
+    expect(getState().settings.persistSecrets).toBe(true);
     expect(getState().secrets).toEqual({});
     await act(async () => { await boot(); });
     expect(getState().vault.exists).toBe(false);
-    expect(getState().settings.persistSecrets).toBe(false);
+    expect(getState().settings.persistSecrets).toBe(true);
   });
 
-  it("flushes the encrypted credential before connect completes, so immediate lock and reload retain it", async () => {
+  it("saves a GitHub token before connect completes and restores it after refresh", async () => {
     await ensureBooted();
-    const { enableVault, lockVault, unlockVault } = await import("../state/store");
     const pid = getState().settings.activeProjectId;
-    await enableVault("correct horse battery");
     mockGithubUser({ login: "octocat" });
     await act(async () => { await connectGithub(pid, "github_pat_11ABCDEFG0123456789", "read"); });
-    lockVault();
-    expect(getState().secrets["provider:github:" + pid]).toBeUndefined();
-    await act(async () => { await boot(); }); // simulate a fresh page hydration from browser storage
-    expect(getState().settings.persistSecrets).toBe(true);
-    expect(getState().vault.locked).toBe(true);
-    await act(async () => { await unlockVault("correct horse battery"); });
     expect(getState().secrets["provider:github:" + pid]).toBe("github_pat_11ABCDEFG0123456789");
-    // and the public record came back too, because it lives in its own collection
+    await act(async () => { await boot(); });
+    expect(getState().secrets["provider:github:" + pid]).toBe("github_pat_11ABCDEFG0123456789");
+    expect(getState().vault.locked).toBe(false);
     expect(Object.keys(getState().connections).length).toBeGreaterThan(0);
     await act(async () => { await disconnectGithub(pid); });
     expect(getState().secrets["provider:github:" + pid]).toBeUndefined();
-    lockVault();
-    await act(async () => { await boot(); await unlockVault("correct horse battery"); });
+    await act(async () => { await boot(); });
     expect(getState().secrets["provider:github:" + pid]).toBeUndefined();
     expect(connectionOf("github", pid)).toBeUndefined();
   });
