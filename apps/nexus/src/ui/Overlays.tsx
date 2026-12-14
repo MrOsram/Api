@@ -47,6 +47,21 @@ export function VaultGate() {
 export function Toast() {
   const t = useStore((s) => s.toast);
   if (!t) return null;
-  return <div role="status" className={cn("fade-up fixed bottom-5 start-1/2 z-[70] max-w-[90vw] -translate-x-1/2 rounded-xl border px-4 py-2.5 text-sm shadow-2xl rtl:translate-x-1/2", t.kind === "error" ? "border-red-500/40 bg-red-950/90 text-red-100" : t.kind === "ok" ? "border-emerald-500/40 bg-emerald-950/90 text-emerald-100" : "border-line bg-panel text-fg")}>{t.text}</div>;
+  // Centering lives on the fixed wrapper (no transform), so the fade-up
+  // animation can never clobber it — including in RTL.
+  const tone = t.kind === "error"
+    ? "border-red-500/40 bg-red-950/95 text-red-100"
+    : t.kind === "ok"
+      ? "border-emerald-500/40 bg-emerald-950/95 text-emerald-100"
+      : "border-line bg-panel text-fg";
+  const mark = t.kind === "error" ? "text-red-400" : t.kind === "ok" ? "text-emerald-400" : "text-accent";
+  return (
+    <div className="pointer-events-none fixed inset-x-0 bottom-5 z-[70] flex justify-center px-4">
+      <div role="status" className={cn("fade-up pointer-events-auto flex max-w-[90vw] items-center gap-2 rounded-xl border px-4 py-2.5 text-sm shadow-2xl backdrop-blur-sm", tone)}>
+        <Icon n={t.kind === "error" ? "alert" : t.kind === "ok" ? "check" : "info"} className={cn("size-4 shrink-0", mark)} />
+        <span className="min-w-0 break-words">{t.text}</span>
+      </div>
+    </div>
+  );
 }
 void patchSettings;

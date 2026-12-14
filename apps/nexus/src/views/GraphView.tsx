@@ -268,7 +268,7 @@ export function GraphView() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2 max-sm:gap-1.5 max-sm:px-2">
-        <div className="lg:hidden"><Tabs value={pane} onChange={setPane} items={[{ id: "canvas", label: "Canvas" }, { id: "agents", label: "Agents" }, { id: "run", label: "Run" }]} /></div>
+        <div className="lg:hidden"><Tabs value={pane} onChange={setPane} items={[{ id: "canvas", label: t("Canvas") }, { id: "agents", label: t("Agents") }, { id: "run", label: t("Run") }]} /></div>
         <Select aria-label={t("New connection type")} value={edgeType} onChange={(e) => setEdgeType(e.target.value as EdgeType)} className="h-8 w-full text-xs sm:w-44">{TYPES.map((x) => <option key={x} value={x}>↳ {edgeLabel[x]}</option>)}</Select>
         <span className="size-2.5 rounded-full" style={{ background: edgeColor[edgeType] }} />
         <IconBtn n="undo" label={t("Undo (Ctrl+Z)")} onClick={doUndo} disabled={!undo.current.length} /><IconBtn n="redo" label={t("Redo")} onClick={doRedo} disabled={!redo.current.length} />

@@ -28,7 +28,7 @@ export function MediaView() {
   const sm = (k?: string) => (k ? models[k] : undefined);
 
   return (
-    <Page title={t("Media Studio")} sub={t("Image, video and audio through your connected providers")} actions={<Tabs value={tab} onChange={setTab} items={[{ id: "image", label: "Image", icon: "image" }, { id: "video", label: "Video", icon: "video" }, { id: "audio", label: "Audio", icon: "mic" }, { id: "library", label: `Library (${items.length})`, icon: "folder" }]} />}>
+    <Page title={t("Media Studio")} sub={t("Image, video and audio through your connected providers")} actions={<Tabs value={tab} onChange={setTab} items={[{ id: "image", label: t("Image"), icon: "image" }, { id: "video", label: t("Video"), icon: "video" }, { id: "audio", label: t("Audio"), icon: "mic" }, { id: "library", label: `${t("Library")} (${items.length})`, icon: "folder" }]} />}>
       <div className="mx-auto max-w-4xl space-y-4 p-4 sm:p-7">
         {tab === "image" && (
           <>

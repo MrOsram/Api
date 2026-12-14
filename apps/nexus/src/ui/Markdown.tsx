@@ -43,7 +43,7 @@ export function CodeBlock({ code, lang }: { code: string; lang: string }) {
           <Icon n={ok ? "check" : "copy"} className="size-3" />{ok ? t("Copied") : t("Copy")}
         </button>
       </div>
-      <pre className="overflow-x-auto p-3 font-mono text-[12.5px] leading-relaxed"><code>{highlight(code, lang.toLowerCase())}</code></pre>
+      <pre className="max-h-[28rem] overflow-auto p-3 font-mono text-[12.5px] leading-relaxed"><code>{highlight(code, lang.toLowerCase())}</code></pre>
     </div>
   );
 }

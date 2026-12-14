@@ -125,28 +125,34 @@ function Workspace() {
   const showRight = st.view === "chat" && st.rightOpen && wide;
 
   return (
-    <div className="flex h-full overflow-hidden bg-bg text-fg">
+    <div className="relative isolate flex h-full overflow-hidden bg-bg text-fg">
+      <div className="ambient" aria-hidden="true" />
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-[80] focus:m-2 focus:rounded focus:bg-accent focus:px-3 focus:py-1 focus:text-white">{t("Skip to content")}</a>
       {desktop && st.leftOpen && <aside style={{ width: st.leftW }} className="hidden shrink-0 md:block"><Sidebar /></aside>}
       {desktop && st.leftOpen && <Resizer side="left" onDrag={(dx) => patchSettings({ leftW: Math.max(220, Math.min(420, st.leftW + dx)) })} />}
       {drawer === "left" && (
-        <div className="fixed inset-0 z-40 md:hidden"><div className="absolute inset-0 bg-black/50" onClick={() => setDrawer(null)} /><aside className="fade-up absolute inset-y-0 start-0 w-[84vw] max-w-xs border-e border-line shadow-2xl"><Sidebar onNavigate={() => setDrawer(null)} /></aside></div>
+        <div className="fixed inset-0 z-40 md:hidden"><div className="absolute inset-0 bg-black/50 backdrop-blur-[2px]" onClick={() => setDrawer(null)} /><aside className="fade-up absolute inset-y-0 start-0 w-[84vw] max-w-xs border-e border-line shadow-2xl"><Sidebar onNavigate={() => setDrawer(null)} /></aside></div>
       )}
       <main id="main" className="relative flex min-w-0 flex-1 flex-col">
         <div className="flex h-11 shrink-0 items-center gap-1 border-b border-line px-2 pt-[env(safe-area-inset-top)] md:hidden" style={{ height: "calc(2.75rem + env(safe-area-inset-top))" }}>
           <IconBtn n="menu" label={t("Open menu")} onClick={() => setDrawer("left")} />
-          <span className="flex-1 truncate text-center text-sm font-semibold">Aroman</span>
+          <span className="flex flex-1 items-center justify-center gap-1.5 truncate text-sm font-semibold tracking-tight">
+            <span aria-hidden className="grid size-5 place-items-center rounded-md bg-gradient-to-br from-accent to-sky-500 text-white shadow-sm shadow-accent/30"><Icon n="spark" className="size-3" /></span>
+            Aroman
+          </span>
           <IconBtn n="search" label={t("Search (Ctrl+K)")} onClick={() => setPalette(true)} />
           <IconBtn n="layers" label={t("Context panel")} onClick={() => setDrawer("right")} className={cn(st.view !== "chat" && "invisible")} />
         </div>
         <div className="hidden h-11 shrink-0 items-center gap-2 border-b border-line px-3 md:flex">
           <IconBtn n="panelL" label={t("Toggle sidebar (Ctrl+B)")} active={st.leftOpen} onClick={() => patchSettings({ leftOpen: !st.leftOpen })} />
-          <button onClick={() => setPalette(true)}
-            className="group flex h-7 w-full max-w-sm items-center gap-2 rounded-lg border border-line bg-panel2 px-2.5 text-xs text-muted transition hover:border-accent/40 hover:text-fg">
-            <Icon n="search" className="size-3.5" />
-            <span className="flex-1 truncate text-start">{t("Search or jump to…")}</span>
-            <kbd className="rounded border border-line bg-bg px-1 py-0.5 text-[10px] text-muted">Ctrl K</kbd>
-          </button>
+          <div className="flex min-w-0 flex-1 justify-center">
+            <button onClick={() => setPalette(true)}
+              className="group flex h-7 w-full max-w-sm items-center gap-2 rounded-lg border border-line bg-panel2 px-2.5 text-xs text-muted transition hover:border-accent/40 hover:text-fg hover:shadow-sm hover:shadow-black/10">
+              <Icon n="search" className="size-3.5" />
+              <span className="flex-1 truncate text-start">{t("Search or jump to…")}</span>
+              <kbd className="rounded border border-line bg-bg px-1 py-0.5 text-[10px] font-medium text-muted">Ctrl K</kbd>
+            </button>
+          </div>
           <IconBtn n="panelR" label={t("Toggle context panel")} active={st.rightOpen} onClick={() => patchSettings({ rightOpen: !st.rightOpen })} className={cn(st.view !== "chat" && "invisible")} />
         </div>
         <div className="min-h-0 flex-1"><View id={st.view} /></div>
@@ -155,7 +161,7 @@ function Workspace() {
       {showRight && <Resizer side="right" onDrag={(dx) => patchSettings({ rightW: Math.max(260, Math.min(520, st.rightW - dx)) })} />}
       {showRight && <aside style={{ width: st.rightW }} className="hidden shrink-0 lg:block"><RightPanel /></aside>}
       {drawer === "right" && (
-        <div className="fixed inset-0 z-40"><div className="absolute inset-0 bg-black/50" onClick={() => setDrawer(null)} /><aside className="fade-up absolute inset-y-0 end-0 w-[88vw] max-w-sm border-s border-line shadow-2xl"><RightPanel /></aside></div>
+        <div className="fixed inset-0 z-40"><div className="absolute inset-0 bg-black/50 backdrop-blur-[2px]" onClick={() => setDrawer(null)} /><aside className="fade-up absolute inset-y-0 end-0 w-[88vw] max-w-sm border-s border-line shadow-2xl"><RightPanel /></aside></div>
       )}
       <CommandPalette open={palette} onClose={() => setPalette(false)} />
       <ApprovalHost /><VaultGate /><Toast />
