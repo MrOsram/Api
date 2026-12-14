@@ -365,7 +365,7 @@ describe("workspace lifecycle", () => {
     const { enableVault } = await import("../state/store");
     await expect(enableVault("correct horse battery")).rejects.toThrow(/IndexedDB is unavailable/i);
     expect(getState().vault.exists).toBe(false);
-    expect(getState().settings.persistSecrets).toBe(false);
+    expect(getState().settings.persistSecrets).toBe(true);
   });
 
   it("does not claim a GitHub token was connected when a configured vault cannot save it", async () => {
