@@ -1,6 +1,7 @@
 import http from 'node:http';
+import { unlinkSync } from 'node:fs';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { handleMcp } from './video-tools.mjs';
 import { AccountStore, accountError } from './accounts.mjs';
@@ -31,6 +32,16 @@ if (!TOKEN || TOKEN.length < 24) {
 }
 
 await mkdir(DATA_DIR, { recursive: true, mode: 0o700 });
+const instanceLockPath = path.join(DATA_DIR, '.aroman-backend.lock');
+let instanceLock;
+try {
+  instanceLock = await open(instanceLockPath, 'wx', 0o600);
+  await instanceLock.writeFile(JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
+} catch (error) {
+  if (error.code === 'EEXIST') throw new Error(`DATA_DIR is already locked by another backend process (or a stale lock). Verify no process is using this directory, then remove ${instanceLockPath} before restarting.`);
+  throw error;
+}
+process.on('exit', () => { try { unlinkSync(instanceLockPath); } catch {} });
 const accounts = await new AccountStore(DATA_DIR).init();
 try { jobs = JSON.parse(await readFile(STORE, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
 if (!Array.isArray(jobs)) throw new Error('Invalid job store: expected an array.');
@@ -41,6 +52,34 @@ for (const job of jobs) {
     if (['queued', 'running'].includes(job.status)) job.input.apiKeyEncrypted = accounts.encrypt(job.input.apiKey);
     delete job.input.apiKey;
     migrateJobStore = true;
+  }
+  if (job.input?.apiKeyEncrypted) {
+    if (accounts.hasPreviousKey) {
+      const encrypted = accounts.reencryptIfOld(job.input.apiKeyEncrypted);
+      if (encrypted !== job.input.apiKeyEncrypted) { job.input.apiKeyEncrypted = encrypted; migrateJobStore = true; }
+    } else accounts.decrypt(job.input.apiKeyEncrypted);
+  }
+  if (Array.isArray(job.input?.messages)) {
+    job.input.messagesEncrypted = accounts.encrypt(JSON.stringify(job.input.messages));
+    delete job.input.messages;
+    migrateJobStore = true;
+  }
+  if (job.input?.messagesEncrypted) {
+    if (accounts.hasPreviousKey) {
+      const encrypted = accounts.reencryptIfOld(job.input.messagesEncrypted);
+      if (encrypted !== job.input.messagesEncrypted) { job.input.messagesEncrypted = encrypted; migrateJobStore = true; }
+    } else accounts.decrypt(job.input.messagesEncrypted);
+  }
+  if (Object.hasOwn(job, 'result')) {
+    job.resultEncrypted = accounts.encrypt(JSON.stringify(job.result));
+    delete job.result;
+    migrateJobStore = true;
+  }
+  if (job.resultEncrypted) {
+    if (accounts.hasPreviousKey) {
+      const encrypted = accounts.reencryptIfOld(job.resultEncrypted);
+      if (encrypted !== job.resultEncrypted) { job.resultEncrypted = encrypted; migrateJobStore = true; }
+    } else accounts.decrypt(job.resultEncrypted);
   }
   if (!['queued', 'running'].includes(job.status) && job.input?.apiKeyEncrypted) {
     delete job.input.apiKeyEncrypted;
@@ -56,6 +95,7 @@ const persist = () => {
   return writing;
 };
 if (migrateJobStore) await persist();
+if (accounts.hasPreviousKey) await accounts.finishKeyRotation();
 const safeEqual = (a, b) => {
   const x = Buffer.from(a); const y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
@@ -85,7 +125,8 @@ function providerHeaders(input) {
   return headers;
 }
 const worker = async (job) => {
-  const { apiUrl, model, messages, protocol = 'openai-chat', maxOutput = 2048 } = job.input;
+  const { apiUrl, model, protocol = 'openai-chat', maxOutput = 2048 } = job.input;
+  const messages = JSON.parse(accounts.decrypt(job.input.messagesEncrypted));
   const apiKey = accounts.decrypt(job.input.apiKeyEncrypted);
   const headers = { 'content-type': 'application/json', ...providerHeaders(job.input.headers) };
   let payload;
@@ -110,7 +151,7 @@ async function execute(job) {
   try {
     await persist();
     const result = await worker(job);
-    job.status = 'completed'; job.result = result; job.completedAt = new Date().toISOString();
+    job.status = 'completed'; job.resultEncrypted = accounts.encrypt(JSON.stringify(result)); job.completedAt = new Date().toISOString();
   } catch (err) {
     job.error = String(err.message || err).slice(0, 1000);
     if (job.attempts < 3 && !job.cancelRequested) { job.status = 'queued'; job.runAt = Date.now() + RETRY_MS * job.attempts; }
@@ -118,6 +159,12 @@ async function execute(job) {
   }
   if (['completed', 'failed', 'cancelled'].includes(job.status) && job.input?.apiKeyEncrypted) delete job.input.apiKeyEncrypted;
   try { await persist(); } catch (err) { console.error('Unable to persist completed job:', err); }
+}
+function publicJob(job) {
+  const { input, ownerId, result, resultEncrypted, ...visible } = job;
+  if (resultEncrypted) visible.result = JSON.parse(accounts.decrypt(resultEncrypted));
+  else if (result !== undefined) visible.result = result;
+  return visible;
 }
 async function runQueue() {
   while (activeWorkers < WORKER_CONCURRENCY) {
@@ -210,7 +257,7 @@ const server = http.createServer(async (req, res) => {
       if (MAX_JOBS > 0 && pendingJobs >= MAX_JOBS) return reply(429, { error: 'Configured pending-job capacity reached. Retry later.' });
       const serializedMessages = JSON.stringify(input.messages);
       if (serializedMessages.length > MAX_MESSAGES_CHARS || input.messages.some(m => !m || !['system', 'user', 'assistant', 'tool'].includes(m.role) || typeof m.content !== 'string')) return reply(400, { error: 'Messages are invalid or exceed the 500 KB limit.' });
-      const job = { id: randomUUID(), ownerId: userAccount?.id || null, status: 'queued', attempts: 0, createdAt: new Date().toISOString(), runAt: Date.now(), input: { apiUrl: endpoint.url.toString(), apiKeyEncrypted: accounts.encrypt(input.apiKey), model: preset?.modelStyle === 'dash' ? input.model.replace(/\./g, '-').replace(/_/g, '-') : input.model, protocol, maxOutput: Math.min(8192, Math.max(1, Number(input.maxOutput) || 2048)), messages: input.messages, headers: providerHeaders(input.headers) } };
+      const job = { id: randomUUID(), ownerId: userAccount?.id || null, status: 'queued', attempts: 0, createdAt: new Date().toISOString(), runAt: Date.now(), input: { apiUrl: endpoint.url.toString(), apiKeyEncrypted: accounts.encrypt(input.apiKey), model: preset?.modelStyle === 'dash' ? input.model.replace(/\./g, '-').replace(/_/g, '-') : input.model, protocol, maxOutput: Math.min(8192, Math.max(1, Number(input.maxOutput) || 2048)), messagesEncrypted: accounts.encrypt(JSON.stringify(input.messages)), headers: providerHeaders(input.headers) } };
       jobs.push(job); await persist();
       return reply( 202, { id: job.id, status: job.status });
     }
@@ -218,11 +265,24 @@ const server = http.createServer(async (req, res) => {
     if (match) {
       const job = jobs.find(j => j.id === match[1] && (serviceAccess || j.ownerId === userAccount?.id));
       if (!job) return reply( 404, { error: 'Job not found.' });
-      if (req.method === 'DELETE' && ['queued', 'running'].includes(job.status)) { job.cancelRequested = true; if (job.status === 'queued') job.status = 'cancelled'; await persist(); return reply( 200, { id: job.id, status: job.status }); }
-      if (req.method === 'GET') { const { input, ownerId, ...publicJob } = job; return reply( 200, { ...publicJob, result: job.result }); }
+      if (req.method === 'DELETE' && ['queued', 'running'].includes(job.status)) { job.cancelRequested = true; if (job.status === 'queued') { job.status = 'cancelled'; delete job.input.apiKeyEncrypted; } await persist(); return reply(200, { id: job.id, status: job.status }); }
+      if (req.method === 'DELETE') { jobs = jobs.filter((item) => item.id !== job.id); await persist(); return reply(200, { id: job.id, deleted: true }); }
+      if (req.method === 'GET') return reply(200, publicJob(job));
     }
-    if (url.pathname === '/v1/jobs' && req.method === 'GET') return reply(200, { jobs: jobs.filter(j => serviceAccess || j.ownerId === userAccount?.id).slice(-100).reverse().map(({ input, ownerId, ...j }) => j) });
+    if (url.pathname === '/v1/jobs' && req.method === 'GET') return reply(200, { jobs: jobs.filter(j => serviceAccess || j.ownerId === userAccount?.id).slice(-100).reverse().map(publicJob) });
     return reply( 404, { error: 'Not found.' });
   } catch (error) { return reply( error.status || 500, { error: error.status ? error.message : 'Internal server error.' }); }
 });
+let shuttingDown = false;
+async function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  server.close();
+  server.closeAllConnections?.();
+  await instanceLock.close().catch(() => {});
+  await unlink(instanceLockPath).catch(() => {});
+  process.exit(0);
+}
+process.once('SIGTERM', shutdown);
+process.once('SIGINT', shutdown);
 server.listen(PORT, HOST, () => console.log(`Aroman job backend listening on http://${HOST}:${PORT}`));

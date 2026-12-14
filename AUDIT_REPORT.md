@@ -19,8 +19,8 @@ Build و suiteهای فعلی موفق‌اند. در ممیزی `npm audit` ی�
   │    └─ provider key vault رمز‌شده؛ jobها و صف پردازش اختیاری
   └─ ابزارهای رسانه‌ای اختیاری: MCP روی Node → FFmpeg / Whisper / yt-dlp و فایل‌های volume
 
-Cloudflare: Worker → D1 (account/workspace/key/job metadata) + Queue (jobs) + static assets
-Node: HTTP server → AccountStore و jobs.json روی دیسک؛ یک process و یک queue درون‌حافظه‌ای
+Cloudflare: Worker → D1 (حساب‌ها و دادهٔ workspace/job رمز‌شده) + Queue + static assets
+Node: HTTP server → AccountStore و jobs.json رمز‌شده روی دیسک؛ قفل تک‌نمونه‌ای و queue درون‌حافظه‌ای
 ```
 
 **فناوری‌ها:** TypeScript/React 19، Vite 7، Tailwind 4، Vitest، Zod، Node.js 20+، Cloudflare Workers/D1/Queues و Docker اختیاری. نقطه‌های ورود اصلی `apps/nexus/src/main.tsx`، `apps/nexus/backend/server.mjs` و `apps/nexus/backend/cloudflare/worker.mjs` هستند.
@@ -45,10 +45,10 @@ Node: HTTP server → AccountStore و jobs.json روی دیسک؛ یک process �
 - `apps/nexus/package.json`, `apps/nexus/package-lock.json`: ارتقای محدود Zod به نسخهٔ 4.6.7.
 - `apps/nexus/backend/provider-network.mjs`: بررسی DNS، رد IPهای خصوصی/reserved و pin کردن مقصد اتصال؛ درخواست HTTP(S) بدون redirect، با timeout دیواری و سقف پاسخ.
 - `apps/nexus/backend/provider-network.test.mjs`: تست شبکهٔ محلی، IP range، redirect، سقف پاسخ و timeout.
-- `apps/nexus/backend/server.mjs`, `accounts.mjs`: رمزگذاری کلیدهای job، مهاجرت دادهٔ قدیمی، محدودسازی تعداد کارهای pending، allowlist سخت‌گیرانهٔ CORS و بازیابی persistence.
-- `apps/nexus/backend/cloudflare/worker.mjs`: CORS fail-closed، رد endpointهای localhost/IP-literal، cleanup attemptهای قدیمی برای همان IP و خواندن محدود پاسخ provider.
-- تست‌های backend به‌روزرسانی شدند؛ `package.json` اکنون تست شبکهٔ provider را هم در `test:backend` اجرا می‌کند.
-- `.env.example`، Compose، Wrangler و راهنمای backend با تنظیمات امن جدید همگام شدند.
+- `apps/nexus/backend/server.mjs`, `accounts.mjs`: رمزگذاری workspace، prompt/result و کلیدهای job، چرخش امن کلید به secret file خارج از DATA_DIR با migration دادهٔ legacy، قفل انحصاری DATA_DIR، حذف صریح jobهای terminal توسط مالک، محدودسازی تعداد کارهای pending، CORS و بازیابی persistence.
+- `apps/nexus/backend/cloudflare/worker.mjs`: رمزگذاری workspace/prompt/result/key در D1 و مهاجرت legacy روی دسترسی، host allowlist دقیق برای providerهای Cloudflare، CORS fail-closed، رد localhost/IP-literal، پاسخ محدود، و حذف صریح jobهای terminal.
+- تست‌های backend به‌روزرسانی شدند؛ `package.json` اکنون تست شبکهٔ provider و چرخش کلید را هم در `test:backend` اجرا می‌کند.
+- `.env.example`، Compose، Wrangler و راهنمای backend با تنظیمات امن جدید همگام شدند؛ yt-dlp download به‌طور پیش‌فرض غیرفعال است و فقط با opt-in و کنترل egress فعال می‌شود.
 - `Dockerfile.backend` نیز فایل ماژول شبکهٔ جدید را داخل image کپی می‌کند.
 
 تغییر schema یا migration جدید D1 ایجاد نشد؛ هیچ دیتابیس Production یا کلید واقعی لمس نشد.
@@ -56,7 +56,7 @@ Node: HTTP server → AccountStore و jobs.json روی دیسک؛ یک process �
 ## نتایج اعتبارسنجی
 
 - `npm test`: **۲۲ فایل تست، ۲۲۳ تست موفق** (پس از همگام‌سازی با شش commit جدید main).
-- `npm run test:backend`: **۵ تست موفق**؛ شامل Node، Worker با MemoryD1 و کنترل‌های شبکهٔ خروجی.
+- `npm run test:backend`: **۶ تست موفق**؛ شامل Node، Worker با MemoryD1، چرخش کلید و کنترل‌های شبکهٔ خروجی.
 - `npm run build`: موفق؛ Vite build و TypeScript `tsc --noEmit` از مسیر build اجرا شدند.
 - `npm audit --prefix apps/nexus --audit-level=moderate`: **۰ آسیب‌پذیری**.
 - `npm --prefix apps/nexus run i18n:check`: پوشش فارسی کامل (۹۶۳ کلید استفاده‌شده از ۱۱۹۳ کلید دیکشنری در نسخهٔ نهایی).
@@ -64,38 +64,38 @@ Node: HTTP server → AccountStore و jobs.json روی دیسک؛ یک process �
 - Chromium: هر ۱۶ view در 1440px و 390px باز شد؛ عرض سند در تمام viewها برابر viewport بود و `pageerror` ثبت نشد. سه صفحهٔ فارسی RTL موبایل نیز عرض 390px داشتند و سرریز افقی نداشتند.
 - محدودیت‌ها: در Chromium درخواست فونت خارجی fail شد و دو درخواست `/health` در حالت Vite-only 404 شدند؛ در هر دو مورد fallback اپ کار کرد. Docker، اجرای media binaries، API واقعی provider، D1/Queue زنده و deploy واقعی در این ممیزی اجرا نشدند. آزمون cross-device واقعی به backend زنده انجام نشد.
 - lint script/config در repository تعریف نشده است؛ lint مستقل اجرا نشد. Typecheck از build اجرا شد.
-- در build نهایی پس از همگام‌سازی، هشدار Rollup مربوط به Zod تکرار نشد؛ تست‌های React همچنان هشدارهای قبلی `act()` چاپ می‌کنند، اما suite موفق است.
+- Build موفق شد، اما Rollup دو هشدار دربارهٔ annotationهای `@__PURE__` داخل فایل‌های Zod چاپ کرد؛ تست‌های React نیز هشدارهای قبلی `act()` داشتند. هیچ‌کدام موجب شکست build یا suite نشد.
 
 ## ۱۵ بُعد بررسی‌شده
 
 | بُعد | نتیجه و شواهد |
 |---|---|
-| A. Functional / logic | مسیرهای اصلی account، workspace، job و provider validation با backend tests؛ ۲۲۲ تست فرانت‌اند. |
+| A. Functional / logic | مسیرهای اصلی account، workspace، job و provider validation با backend tests؛ ۲۲۳ تست فرانت‌اند. |
 | B. Frontend / UI | Chromium روی ۱۶ view دسکتاپ/موبایل و RTL منتخب؛ بدون overflow افقی یا page exception. |
 | C. Backend / API | auth، CORS، status، input bounds، key isolation، endpoint checks و job persistence پوشش تست دارند. |
-| D. Database / integrity | optimistic version conflict و جداسازی account در تست‌ها؛ D1 واقعی و migrationهای زنده بررسی نشدند. |
+| D. Database / integrity | optimistic version conflict، جداسازی account و رمزگذاری/migration داده در تست‌ها؛ D1 واقعی و migrationهای زنده بررسی نشدند. |
 | E. State / data flow | backendSync دارای تست autosave و جلوگیری از overwrite در conflict؛ secrets از snapshot workspace حذف می‌شوند. |
-| F. Security | advisory dependency رفع شد؛ redirect/SSRF در Node، کلیدهای pending، CORS و اندازهٔ پاسخ سخت‌سازی شدند. باقی‌مانده‌ها پایین‌تر آمده‌اند. |
+| F. Security | advisory dependency رفع شد؛ redirect/SSRF در Node، egress host allowlist در Worker، محتوای ذخیره‌شده و کلیدهای pending رمز شدند، CORS سخت‌گیر شد و دانلود yt-dlp پیش‌فرض خاموش شد. باقی‌مانده‌ها پایین‌تر آمده‌اند. |
 | G. Performance | سقف پیام 500 KiB، پاسخ 1.5 MiB، pending job پیش‌فرض 1000؛ profiling CPU/RAM/latency انجام نشده است. |
-| H. Architecture / quality | تفکیک `core`, `state`, `ui`, `views` قابل‌تشخیص است؛ Node JSON store single-process و بازنویسی کامل snapshot محدودیت مقیاس است. |
+| H. Architecture / quality | تفکیک `core`, `state`, `ui`, `views` قابل‌تشخیص است؛ Node JSON store با lock تک‌processی ایمن‌تر شده اما بازنویسی کامل snapshot همچنان محدودیت مقیاس است. |
 | I. Dependency / compatibility | `npm audit` صفر؛ نسخهٔ Node حاضر 22.22.3؛ سازگاری Node 20/مجموعهٔ مرورگرها در ماتریس CI اجرا نشد. |
 | J. Build / runtime | root production site build و TypeScript check موفق؛ Docker runtime ساخته نشد. |
 | K. Deployment / infrastructure | workflowهای Pages و Cloudflare موجودند؛ secrets، DNS/TLS، D1 و deploy در حساب زنده بررسی نشدند. |
 | L. UX / accessibility | Chromium responsive و تست‌های keyboard/model picker موجودند؛ axe، screen reader و آزمون دستی کامل دسترس‌پذیری اجرا نشد. |
-| M. Testing / reliability | frontend 222/222 و backend 5/5؛ هشدارهای قبلی React `act()` در test stderr باقی‌اند ولی شکست تست نیستند. |
+| M. Testing / reliability | frontend 223/223 و backend 6/6؛ هشدارهای قبلی React `act()` در test stderr باقی‌اند ولی شکست تست نیستند. |
 | N. Logging / observability | مدیریت خطا و محدودسازی پیام وجود دارد؛ tracing، metrics، audit trail و alert عملیاتی کامل نیستند. |
 | O. Business logic / requirements | حساب/workspace و provider key به‌ازای فرد جدا هستند؛ API key فقط توسط خود کاربر وارد می‌شود و کلیدها در workspace sync نیستند. |
 
 ## ریسک‌های باقی‌مانده و اقدام‌های لازم پیش از مقیاس Production
 
-1. **P2 — رشد داده و retention:** jobهای terminal، promptها و resultها در JSON/D1 باقی می‌مانند و برای history نگه‌داری می‌شوند؛ Node اکنون فقط تعداد pending را محدود می‌کند. پاک‌سازی خودکار اضافه نشد تا سابقهٔ کاربر بدون سیاست retention/اجازه حذف نشود. سیاست مدت نگه‌داری، export/backup و cleanup صریح طراحی شود.
-2. **P2 — محرمانگی محتوای job/workspace:** کلید API در Node و Cloudflare encrypt می‌شود، اما prompt/result و workspace JSON در storage متن‌خوانا هستند (به‌جز رمزگذاری at-rest خود ارائه‌دهندهٔ سرویس). دسترسی اپراتور/storage و backup را محدود کنید؛ در صورت نیاز encryption-at-rest سطح برنامه با مدیریت/چرخش کلید طراحی شود.
-3. **P2 — Cloudflare DNS egress:** Worker IP-literal و hostnameهای local را رد می‌کند، اما کد Worker نمی‌تواند DNS پاسخ hostname دلخواه را مانند Node pin کند؛ مقصد private از راه DNS دلخواه در Worker با تست زنده ارزیابی نشد. برای محیطی با egress حساس، custom endpoint را محدودتر کنید یا سیاست egress/proxy قابل‌راستی‌آزمایی داشته باشید.
-4. **P2 — رسانه و yt-dlp:** `video-tools.mjs` برای URL دانلود DNS را بررسی می‌کند اما `yt-dlp` خودش اتصال/redirect را انجام می‌دهد و pin شبکه‌ای مشابه Node job runner ندارد. این MCP با operator token محافظت می‌شود، ولی برای agentهای غیرقابل‌اعتماد باید محدودسازی egress جداگانه اعمال شود.
-5. **P2 — backend Node single-process:** `accounts.json` و `jobs.json` snapshotهای JSON هستند؛ چند replica با یک volume امن نیست و رشد history هزینهٔ بازنویسی/حافظه را افزایش می‌دهد. برای بار چندکاربرهٔ پایدار، DB تراکنشی و queue توزیع‌شده لازم است.
-6. **P3 — Observability:** شناسهٔ درخواست، metricهای rate-limit/queue، هشدار ظرفیت/خطا و runbook بازیابی کامل نیستند.
-7. **P3 — پوشش عملیاتی:** Docker، image scanning، provider واقعی، D1/Queue واقعی، restoration/backup drill و آزمون دسترس‌پذیری تخصصی هنوز اجرا نشده‌اند.
+1. **P2 — retention و اختیار حذف:** حذف jobهای `completed`، `failed` و `cancelled` اکنون با `DELETE /v1/jobs/:id` فقط برای مالک همان حساب (یا operator مجاز) ممکن است؛ دادهٔ job تا زمان این درخواست باقی می‌ماند. پاک‌سازی زمان‌بندی‌شده اضافه نشد چون مدت نگه‌داری و حذف خودکار دادهٔ کاربر تصمیم مخرب و سیاست‌محور است. پیش از استفادهٔ عمومی باید retention period را تعیین و سپس با مجوز صریح اعمال کرد. هیچ دادهٔ production در این تغییر حذف نشده است.
+2. **P2 — کلید رمزگذاری در Node:** workspace، prompt، نتیجه و provider key در Node با AES-GCM رمز می‌شوند. `AROMAN_ENCRYPTION_KEY_FILE` اکنون امکان انتقال امن و re-encryption خودکار به secret file خارج از `DATA_DIR` را فراهم می‌کند و با تست چرخش بدون از دست‌رفتن داده بررسی شد. تا زمانی که operator این گزینه را پیکربندی نکند، پیش‌فرض `encryption.key` کنار snapshotها می‌ماند و compromise کل volume می‌تواند هر دو را افشا کند. Cloudflare کلید را به‌صورت secret خارج از D1 دریافت می‌کند؛ نگه‌داری، rotation و recovery آن همچنان نیازمند رویهٔ عملیاتی امن است.
+3. **P2 — Cloudflare DNS egress:** provider endpointهای Worker باید hostname دقیقاً مجازشده در `PROVIDER_HOST_ALLOWLIST` داشته باشند؛ redirectها رد می‌شوند. این محدودسازی جلوی hostهای دلخواه را می‌گیرد، اما Worker همچنان DNS pinning مشابه Node ندارد. برای threat model با DNS کاملاً خصمانه، یک egress proxy/policy مستقل و آزمون‌شده لازم است؛ تست شبکهٔ واقعی در این نوبت انجام نشد.
+4. **P2 — yt-dlp egress:** `video_download` در Compose به‌طور پیش‌فرض غیرفعال است و فقط با `ENABLE_VIDEO_DOWNLOADS=true` فعال می‌شود. فعال‌سازی باید پس از اعمال firewall خروجی در سطح host/container انجام شود؛ بررسی DNS کد جایگزین pin کردن همهٔ اتصال‌ها/redirectهای yt-dlp نیست. این محیط Docker یا ابزار رسانه را اجرا نکرد.
+5. **P2 — مقیاس backend Node:** قفل انحصاری `.aroman-backend.lock` از اجرای دو process روی یک `DATA_DIR` مشترک جلوگیری می‌کند و در قفل stale fail-closed است. خود store همچنان JSON تک‌پردازه است؛ برای افقی‌سازی باید به DB تراکنشی و queue توزیع‌شده مهاجرت کرد. پس از crash سخت، operator باید قبل از حذف قفل stale مطمئن شود process دیگری فعال نیست.
+6. **P3 — Observability:** محدودسازی خطا و لاگ‌های موجود حفظ شده‌اند، اما metrics/alert عملیاتی، trace id سراسری، audit trail و runbook کامل هنوز پیاده‌سازی/آزموده نشده‌اند.
+7. **P3 — آزمون Production:** تست D1/Queue زنده، egress firewall، Docker image، backup/restore، provider واقعی و ممیزی دسترس‌پذیری حرفه‌ای اجرا نشده‌اند. این‌ها به منابع و مجوزهای زیرساخت زنده نیاز دارند؛ هیچ deploy یا تغییر دادهٔ production انجام نشده است.
 
 ## ارزیابی نهایی
 
-پس از اصلاح، سطح ریسک **برای استفادهٔ آزمایشی/کنترل‌شده کاهش یافته** و شاخص‌های build، تست، dependency audit و responsive موفق‌اند. برای سرویس عمومی Production، مهم‌ترین پیش‌شرط‌ها نگه‌داری/رمزگذاری دادهٔ حساس، کنترل egress در Cloudflare و media downloader، DB/queue مقیاس‌پذیر، rate-limit آگاه از proxy، observability، backup/restore drill و آزمون روی زیرساخت واقعی هستند. هیچ نتیجه‌ای دربارهٔ دسترس‌پذیری واقعی Cloudflare یا سرویس‌های بیرونی از روی تست‌های محلی ادعا نمی‌شود.
+پس از اصلاح، ذخیره‌سازی محتوای workspace/job رمز‌شده شده، حذف دادهٔ terminal به درخواست مالک ممکن است، مقصدهای Cloudflare محدود به hostnameهای تاییدشده‌اند، دانلود yt-dlp opt-in شده و اجرای چند Node process روی یک volume قفل می‌شود. برای Production همچنان retention خودکار نیاز به سیاست/مجوز دارد؛ جداسازی کلید Node از volume، egress proxy برای DNS خصمانه، storage توزیع‌شده، observability، backup/restore drill و اعتبارسنجی روی زیرساخت واقعی نیز باقی‌اند. هیچ نتیجه‌ای دربارهٔ دسترس‌پذیری واقعی Cloudflare یا سرویس‌های بیرونی از روی تست‌های محلی ادعا نمی‌شود.

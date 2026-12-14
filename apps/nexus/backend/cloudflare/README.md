@@ -1,6 +1,6 @@
 # Deploy Aroman frontend and backend on one Cloudflare Worker
 
-This configuration serves the built Aroman frontend and its API from the same Worker URL. The Worker handles `/health` and `/v1/*`; all other page requests are served from the built static site. D1 stores separate user accounts/workspaces and encrypted provider-key records, and Cloudflare Queues run background jobs. The optional FFmpeg/Whisper media tools are not part of Workers and need a separate host.
+This configuration serves the built Aroman frontend and its API from the same Worker URL. The Worker handles `/health` and `/v1/*`; all other page requests are served from the built static site. D1 stores separate user accounts and AES-GCM-encrypted workspace snapshots, queued prompts, provider keys, and job results; Cloudflare Queues run background jobs. `PROVIDER_HOST_ALLOWLIST` limits custom provider URLs to exact operator-approved hostnames. The optional FFmpeg/Whisper media tools are not part of Workers and need a separate host.
 
 The configured Worker name is `aroman`, intended for the supplied URL `https://aroman.altiora-ir.workers.dev`. If that URL belongs to another Cloudflare account or uses a different Workers subdomain, update the Worker name and `CORS_ORIGINS` as appropriate before deploying. Deploying this config updates/replaces the Worker named `aroman` in the target account.
 
@@ -12,7 +12,7 @@ After the one-time dashboard setup below, every push to `main` automatically tes
 
 1. In Cloudflare, create a D1 database named `aroman-backend-db`. Copy its database ID.
 2. Create two Queues named `aroman-jobs` and `aroman-jobs-dlq`.
-3. Open **Workers & Pages → aroman → Settings → Variables and Secrets**. Add these as **Secret** values: `AROMAN_BACKEND_TOKEN` and `PROVIDER_ENCRYPTION_KEY`. Use a password manager to generate each as 64 random hexadecimal characters (`0-9`, `a-f`). Keep a secure backup of the encryption key; losing it makes encrypted keys unrecoverable. Never add these values to GitHub source code or frontend variables.
+3. Open **Workers & Pages → aroman → Settings → Variables and Secrets**. Add these as **Secret** values: `AROMAN_BACKEND_TOKEN` and `PROVIDER_ENCRYPTION_KEY`. Use a password manager to generate each as 64 random hexadecimal characters (`0-9`, `a-f`). `PROVIDER_ENCRYPTION_KEY` protects provider keys plus workspace and job content in D1; losing it makes that encrypted data unrecoverable. Never add these values to GitHub source code or frontend variables.
 
 If the Worker is not present in the dashboard yet, first deploy it once through the existing Cloudflare flow or create the Worker named `aroman`, then add the secrets. The user already has a Worker at the intended URL, so it should be available there.
 
@@ -70,6 +70,8 @@ An origin is only scheme plus hostname; do not include a path or trailing slash.
 CORS_ORIGINS = "https://aroman.altiora-ir.workers.dev,https://app.example.com"
 ```
 
+Provider endpoints in Cloudflare use exact-host allowlisting. `wrangler.toml` ships with the built-in provider domains only; when a user configures a different provider, add its exact DNS hostname to `PROVIDER_HOST_ALLOWLIST` and redeploy. No wildcard entries are supported. This limits arbitrary egress but does not provide DNS pinning; for higher-assurance egress, route provider requests through a network-controlled proxy.
+
 ### 3. Create queues and apply the database migration
 
 ```sh
@@ -92,7 +94,7 @@ node -p "require('node:crypto').randomBytes(32).toString('hex')"
 npx wrangler@4 secret put PROVIDER_ENCRYPTION_KEY
 ```
 
-Keep a secure backup of `PROVIDER_ENCRYPTION_KEY`; losing it makes provider keys encrypted in D1 unrecoverable. `AROMAN_BACKEND_TOKEN` is an operator secret, not an end-user login token, and must never go in the browser.
+Keep a secure backup of `PROVIDER_ENCRYPTION_KEY`; losing it makes encrypted provider keys, workspaces, prompts, and results in D1 unrecoverable. `AROMAN_BACKEND_TOKEN` is an operator secret, not an end-user login token, and must never go in the browser.
 
 ### 5. Deploy the combined frontend and backend
 
