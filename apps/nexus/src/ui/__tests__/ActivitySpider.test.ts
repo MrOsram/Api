@@ -1,7 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { solveLegJoint } from "../ActivitySpider";
+import { fleeTarget, solveLegJoint } from "../ActivitySpider";
 
 const distance = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
+
+describe("spider startle response", () => {
+  it("flees away from a nearby pointer and stays within the viewport", () => {
+    const flee = fleeTarget({ x: 120, y: 160 }, { x: 140, y: 160 }, 500, 400, 0);
+    expect(flee.direction.x).toBeLessThan(0);
+    expect(flee.target.x).toBeLessThan(120);
+    expect(flee.target.y).toBeCloseTo(160);
+    expect(flee.target.x).toBeGreaterThanOrEqual(30);
+  });
+
+  it("chooses the opposite heading if touched at the spider's center", () => {
+    const flee = fleeTarget({ x: 120, y: 160 }, { x: 120, y: 160 }, 500, 400, 0);
+    expect(flee.direction.x).toBeLessThan(0);
+    expect(flee.target.x).toBeLessThan(120);
+  });
+});
 
 describe("spider leg inverse kinematics", () => {
   it("keeps both articulated segment lengths stable for reachable foot placements", () => {
