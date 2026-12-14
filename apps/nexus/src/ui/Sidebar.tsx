@@ -27,7 +27,7 @@ const NAV_GROUPS = [
   {
     label: "System",
     items: [
-      ["providers", "plug", "Providers"], ["connections", "link", "Connections"],
+      ["commander", "spark", "COMMANDER"], ["providers", "plug", "Providers"], ["connections", "link", "Connections"],
       ["usage", "chart", "Usage"], ["settings", "settings", "Settings"],
     ] as const,
   },

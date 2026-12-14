@@ -145,3 +145,20 @@ main, aside { min-width: 0; min-height: 0; }
 @media (prefers-reduced-motion: reduce) {
   .shimmer, .dot { animation: none !important; }
 }
+
+/* Low-distraction activity companion; deliberately small, non-interactive and
+   outside layout flow. Real run state selects idle / working / approval pause. */
+.activity-spider { position: fixed; z-index: 25; left: 5vw; top: 18vh; width: 46px; height: 42px; color: color-mix(in oklab, var(--accent) 78%, #d9e7ff); pointer-events: none; opacity: .56; filter: drop-shadow(0 4px 5px #0008); animation: spiderRoute 44s ease-in-out infinite; }
+.activity-spider svg { width: 100%; height: 100%; overflow: visible; }
+.spider-body { transform-origin: 32px 33px; animation: spiderBob 1.2s ease-in-out infinite; }
+.spider-legs path { transform-box: fill-box; transform-origin: center; animation: spiderLeg .34s ease-in-out infinite alternate; }
+.spider-legs path:nth-child(even) { animation-delay: -.17s; }
+.spider-active { opacity: .88; animation-duration: 25s; color: color-mix(in oklab, var(--accent) 70%, #8df5d2); }
+.spider-active .spider-legs path { animation-duration: .18s; }
+.spider-waiting { animation-play-state: paused; color: #fbbf24; opacity: .95; }
+.spider-alert { position: absolute; top: -2px; right: -1px; width: 9px; height: 9px; border-radius: 50%; background: #fbbf24; box-shadow: 0 0 10px #fbbf2499; }
+@keyframes spiderRoute { 0%,100% { left: 5vw; top: 18vh; } 20% { left: 70vw; top: 12vh; } 43% { left: 88vw; top: 57vh; } 66% { left: 35vw; top: 82vh; } 84% { left: 8vw; top: 58vh; } }
+@keyframes spiderBob { 0%,100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-1.5px) rotate(2deg); } }
+@keyframes spiderLeg { from { rotate: -5deg; } to { rotate: 5deg; } }
+@media (max-width: 767px) { .activity-spider { width: 36px; height: 34px; opacity: .46; } @keyframes spiderRoute { 0%,100% { left: 3vw; top: 18vh; } 25% { left: 75vw; top: 14vh; } 50% { left: 82vw; top: 72vh; } 75% { left: 7vw; top: 70vh; } } }
+@media (prefers-reduced-motion: reduce) { .activity-spider, .spider-body, .spider-legs path { animation: none !important; } }

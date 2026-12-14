@@ -32,7 +32,7 @@ describe("Aroman @ 375 × 812", () => {
     await act(async () => { root.render(createElement(App)); });
     for (let i = 0; i < 80 && !getState().ready; i++) await tick();
 
-    for (const view of ["chat", "agents", "graph", "skills", "repo", "research", "media", "providers", "usage", "settings"]) {
+    for (const view of ["chat", "agents", "graph", "skills", "repo", "research", "media", "providers", "usage", "commander", "settings"]) {
       await act(async () => { patchSettings({ view }); });
       await tick();
       expect((el.textContent ?? "").length).toBeGreaterThan(20);

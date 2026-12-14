@@ -46,7 +46,7 @@ export function detectLang(): "en" | "fa" {
 export const defaultSettings: Settings = {
   theme: "dark", accent: "#8b5cf6", density: "comfortable", fontSize: 15, lang: detectLang(), leftOpen: true, rightOpen: true, leftW: 268, rightW: 320,
   activeProjectId: "", view: "chat", router: { enabled: false, preferCheap: true }, llmSummaries: false, cacheResults: true, maxParallelAgents: 3,
-  customMode: { name: "My mode", prompt: "", temperature: 0.7 }, search: { provider: "wikipedia", readerOptIn: false }, persistSecrets: false, reducedMotion: false,
+  customMode: { name: "My mode", prompt: "", temperature: 0.7 }, search: { provider: "wikipedia", readerOptIn: false }, persistSecrets: false, reducedMotion: false, commanderEnabled: true, spiderEnabled: true,
 };
 
 let state: State = {
