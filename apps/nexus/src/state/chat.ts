@@ -6,7 +6,8 @@ import { converse, callModel, pickModel, runAgent, usableModels, resolveModel, t
 import { buildContext, clipText, dedupeBlocks, type CtxMsg } from "../core/context";
 import { estimateTokens, planBudget } from "../core/tokens";
 import { modeDef } from "../core/modes";
-import { classify } from "../core/selection";
+import { selectTools } from "../core/selection";
+import { DEFAULT_POLICY, POLICIES } from "../core/rules";
 import { describeError } from "../core/providers/adapters";
 import { runResearch } from "../core/research";
 import { generateImages } from "../core/media";
@@ -181,9 +182,21 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
       if (r.verification) patchMsg(convId, asstId, { verification: r.verification });
       res = { text: r.result, transcript: r.result, usage: r.usage, cost: r.cost, toolEvents: [], warnings: r.warnings, modelKey: r.modelKey ?? model.key };
     } else {
-      // Chat may use every enabled tool. Nothing is hidden by mode, and repo tools
-      // simply report "no repository attached" if that is the truth.
-      const tools = md.tools ? allTools().filter((t) => (getState().toolConfigs[t.id]?.enabled ?? true)) : [];
+      // Select the smallest task-relevant tool set before constructing the prompt.
+      // Fewer schemas reduce input tokens and keep the model focused; explicit tool
+      // names are still honoured by selectTools, and quality policy can rank stronger
+      // candidates without exposing the entire library on every turn.
+      const availableTools = md.tools ? allTools().filter((t) => (getState().toolConfigs[t.id]?.enabled ?? true)) : [];
+      const currentSettings = getState().settings;
+      const policy = POLICIES[(currentSettings.routingPolicy as keyof typeof POLICIES) ?? DEFAULT_POLICY] ?? POLICIES[DEFAULT_POLICY];
+      const toolPlan = selectTools(lastUser.content, availableTools, {
+        mode,
+        weights: policy.weights,
+        maxTools: currentSettings.maxToolsPerRequest ?? 3,
+        hasAttachment: !!user.attachments?.length,
+      });
+      const tools = toolPlan.chosen.map((candidate) => candidate.tool);
+      if (availableTools.length !== tools.length) traceMsg(convId, asstId, { type: "route", text: `Tools: ${tools.length}/${availableTools.length}`, detail: toolPlan.rationale });
       const custom = mode === "custom" ? s.settings.customMode : null;
       const sys = [
         "You are a helpful, precise AI assistant inside a multi-agent workspace. Answer in the user's language.",
@@ -194,10 +207,10 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
       ].filter(Boolean).join("\n\n");
       res = await converse({
         modelKey: model.key, system: sys, messages: [...history, lastUser], tools, ctx: { projectId: conv.projectId, agent: null, signal: ac.signal, depth: 0, makeImage: async (p) => { const r = await generateImageFor(p, undefined, { projectId: conv.projectId, signal: ac.signal }); return `Image generated and saved to Media library (${r.urls.length}).`; } },
-        limits: { maxIterations: tools.length ? 6 : 1, maxToolCalls: 8, tokenBudget: 200_000 }, temperature: custom?.temperature ?? md.temperature, maxOutput: Math.min(md.maxOutput, model.maxOutput ?? Infinity), reasoning,
+        limits: { maxIterations: tools.length ? 5 : 1, maxToolCalls: 6, tokenBudget: Math.max(8_000, budget * 1.5) },  temperature: custom?.temperature ?? md.temperature, maxOutput: Math.min(md.maxOutput, model.maxOutput ?? Infinity), reasoning,
         signal: ac.signal, stream, onTool, meta, retries: 2,
         onStatus: () => {},
-        plan: classify(lastUser.content, { mode }),
+        plan: toolPlan.analysis,
       });
     }
     if (tm) clearTimeout(tm);
