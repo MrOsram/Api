@@ -67,7 +67,16 @@ try {
 }
 
 if (!response.ok) {
-  report(`MiaRouter returned HTTP ${response.status}; response body and key were not logged.`);
+  let detail = "provider response body unavailable";
+  try {
+    const body = await response.text();
+    let parsed;
+    try { parsed = JSON.parse(body); } catch { parsed = undefined; }
+    const message = parsed?.error?.message || parsed?.message || body;
+    const safeMessage = String(message).replaceAll(apiKey, "[redacted]").slice(0, 400);
+    detail = `diagnostic-base64:${Buffer.from(safeMessage, "utf8").toString("base64")}`;
+  } catch { /* Keep only the status if the response cannot be read. */ }
+  report(`MiaRouter returned HTTP ${response.status}; ${detail}; key was redacted.`);
   process.exit(1);
 }
 
