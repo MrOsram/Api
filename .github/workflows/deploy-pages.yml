@@ -37,6 +37,10 @@ jobs:
           npx --prefix apps/nexus tsc -p apps/nexus/tsconfig.json --noEmit
           npx --prefix apps/astra tsc -p apps/astra/tsconfig.json --noEmit
           npx --prefix launcher   tsc -p launcher/tsconfig.json --noEmit
+      - name: Persian coverage (both apps)
+        run: |
+          npm run i18n:check --prefix apps/nexus
+          npm run i18n:check --prefix apps/astra
       - name: Unit + mocked end-to-end tests
         run: npm test --prefix apps/nexus
       - name: Phone-layout tests (Nexus + Astra at 375 × 812)

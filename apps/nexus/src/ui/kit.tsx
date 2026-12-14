@@ -1,11 +1,17 @@
 import { useEffect, useId, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { cn } from "../utils/cn";
 import { useStore } from "../state/store";
-import { localeOf, translate } from "../core/i18n";
+import { localeOf, tp, translate } from "../core/i18n";
 
 export function useT() {
   const lang = useStore((s) => s.settings.lang);
   return (k: string) => translate(lang, k);
+}
+
+/** Template-aware twin of `useT`, for strings that carry `{count}`-style slots. */
+export function useTP() {
+  const lang = useStore((s) => s.settings.lang);
+  return (k: string, values: Record<string, string | number>) => tp(lang, k, values);
 }
 
 /** BCP-47 locale for Persian/Latin digits in dates, times and numbers. */
@@ -92,24 +98,39 @@ export function Badge({ children, tone = "neutral", className }: { children: Rea
   return <span className={cn("inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10.5px] font-medium leading-none", t, className)}>{children}</span>;
 }
 
+const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+
 export function Modal({ open, onClose, title, children, wide, footer }: { open: boolean; onClose: () => void; title: string; children: ReactNode; wide?: boolean; footer?: ReactNode }) {
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
+  const titleId = useId();
   useEffect(() => {
     if (!open) return;
     const prev = document.activeElement as HTMLElement | null;
-    ref.current?.querySelector<HTMLElement>("input,textarea,select,button")?.focus();
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const node = ref.current;
+    node?.querySelector<HTMLElement>("input,textarea,select,button")?.focus();
+    const k = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { onClose(); return; }
+      // Tab must cycle inside the dialog: the page behind it is inert to the eye
+      // but still reachable by keyboard without this.
+      if (e.key !== "Tab" || !node) return;
+      const items = [...node.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null || el === document.activeElement);
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+      if (e.shiftKey && (active === first || !node.contains(active))) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (active === last || !node.contains(active))) { e.preventDefault(); first.focus(); }
+    };
     window.addEventListener("keydown", k);
     return () => { window.removeEventListener("keydown", k); prev?.focus(); };
   }, [open, onClose]);
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 backdrop-blur-sm sm:grid sm:place-items-center sm:p-3" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={ref} role="dialog" aria-modal="true" aria-label={title}
+      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId}
         className={cn("fade-up flex max-h-[92dvh] w-full flex-col border border-line bg-panel shadow-2xl max-sm:rounded-t-2xl max-sm:pb-[env(safe-area-inset-bottom)] sm:rounded-2xl", wide ? "sm:max-w-3xl" : "sm:max-w-lg")}>
         <div className="flex items-center justify-between border-b border-line px-4 py-3 sm:px-5 sm:py-3.5">
-          <h2 className="text-[15px] font-semibold">{title}</h2>
+          <h2 id={titleId} className="text-[15px] font-semibold">{title}</h2>
           <IconBtn n="x" label={t("Close")} onClick={onClose} className="max-sm:size-9" />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">{children}</div>

@@ -2,7 +2,7 @@ import { memo, useState, type ReactNode } from "react";
 import type { Citation } from "../core/types";
 import { diffLines } from "../core/diff";
 import { stripMarkup } from "../core/tools";
-import { Icon } from "./kit";
+import { Icon, useT } from "./kit";
 import { cn } from "../utils/cn";
 
 const KW = new Set("const let var function return if else for while switch case break continue class extends new import export from default async await try catch throw typeof instanceof interface type enum implements public private protected static void null undefined true false def lambda None True False self pass yield with as in is not and or fn pub mut impl struct use mod match loop go func package defer chan select SELECT FROM WHERE INSERT UPDATE DELETE JOIN GROUP BY ORDER".split(" "));
@@ -33,13 +33,14 @@ function highlight(code: string, lang: string): ReactNode[] {
 }
 
 export function CodeBlock({ code, lang }: { code: string; lang: string }) {
+  const t = useT();
   const [ok, setOk] = useState(false);
   return (
     <div dir="ltr" className="group my-3 overflow-hidden rounded-xl border border-line bg-bg/70 text-left">
       <div className="flex items-center justify-between border-b border-line bg-panel2/60 px-3 py-1.5 text-[11px] text-muted">
         <span className="font-mono">{lang || "text"}</span>
         <button className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-line hover:text-fg" onClick={() => { void navigator.clipboard?.writeText(code); setOk(true); setTimeout(() => setOk(false), 1200); }}>
-          <Icon n={ok ? "check" : "copy"} className="size-3" />{ok ? "Copied" : "Copy"}
+          <Icon n={ok ? "check" : "copy"} className="size-3" />{ok ? t("Copied") : t("Copy")}
         </button>
       </div>
       <pre className="overflow-x-auto p-3 font-mono text-[12.5px] leading-relaxed"><code>{highlight(code, lang.toLowerCase())}</code></pre>

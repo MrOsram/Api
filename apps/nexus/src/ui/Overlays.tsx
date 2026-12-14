@@ -13,7 +13,7 @@ export function ApprovalHost() {
   return (
     <Modal open onClose={() => cur.resolve(false)} title={t("Approval required")} footer={<><Btn v="ghost" onClick={() => cur.resolve(false)}>{t("Deny")}</Btn><Btn v="primary" onClick={() => cur.resolve(true)}>{t("Approve")}</Btn></>}>
       <div className="space-y-3">
-        <div className="flex items-center gap-2"><Icon n="shield" className="size-5 text-accent" /><div className="font-semibold">{cur.title}</div><Badge tone={cur.risk === "high" ? "err" : cur.risk === "medium" ? "warn" : "ok"}>{cur.risk} risk</Badge>{q.length > 1 && <Badge>{q.length - 1} more</Badge>}</div>
+        <div className="flex items-center gap-2"><Icon n="shield" className="size-5 text-accent" /><div className="font-semibold">{cur.title}</div><Badge tone={cur.risk === "high" ? "err" : cur.risk === "medium" ? "warn" : "ok"}>{t(cur.risk === "high" ? "high risk" : cur.risk === "medium" ? "medium risk" : "low risk")}</Badge>{q.length > 1 && <Badge>{q.length - 1} {t("more")}</Badge>}</div>
         <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line bg-bg/70 p-3 text-xs" dir="auto">{cur.detail}</pre>
         <p className="text-xs text-muted">{t("Content produced by models, web pages or repositories can never approve actions by itself. Only you can.")}</p>
       </div>
@@ -37,7 +37,7 @@ export function VaultGate() {
         <div className="text-center"><h2 className="text-lg font-semibold">{t("Workspace locked")}</h2><p className="text-sm text-muted">{t("Enter your passphrase to decrypt API keys. They stay in memory only.")}</p></div>
         <Input type="password" autoFocus value={pass} onChange={(e) => setPass(e.target.value)} placeholder={t("Passphrase")} aria-label={t("Passphrase")} />
         {err && <div role="alert" className="text-sm text-red-400">{err}</div>}
-        <Btn v="primary" className="w-full" type="submit" disabled={!pass || busy}>{busy ? "Unlocking…" : "Unlock"}</Btn>
+        <Btn v="primary" className="w-full" type="submit" disabled={!pass || busy}>{busy ? t("Unlocking…") : t("Unlock")}</Btn>
         <Btn v="ghost" className="w-full" type="button" onClick={() => setState({ vault: { exists: true, locked: false } })}>{t("Continue without keys")}</Btn>
       </form>
     </div>

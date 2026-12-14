@@ -72,9 +72,14 @@ pulse whenever IndexedDB is written.
 ## Test
 
 ```bash
-npm --prefix apps/nexus run test        # 48 unit, mocked e2e and UX tests
-npm --prefix apps/nexus run test:phone  # 7 phone-layout + UX tests (375 × 812), both apps
+npm --prefix apps/nexus run test        # 56 unit, mocked e2e, UX and resilience tests
+npm --prefix apps/nexus run test:phone  # 10 phone-layout, UX and Persian tests (375 × 812), both apps
+npm --prefix apps/nexus run i18n:check  # fails if any UI string lacks Persian copy
+npm --prefix apps/astra run i18n:check  # same check for the Astra console
 ```
+
+`i18n:check` is part of the Pages workflow, so a new English string without a
+Persian translation fails the build instead of shipping as a residue of English.
 
 `test:phone` stages `apps/astra/src` inside the Nexus project for the duration of
 the run so both apps share one React instance, then removes the copy. The suite
@@ -87,6 +92,28 @@ proves that:
 * **Ctrl+K opens a working command palette** that lists views, sessions, agents and
   actions (also verified with a Persian/RTL query);
 * a toast renders with an **Undo** button that actually restores the deleted item.
+
+## Failure paths
+
+A static, local-first app has no server to fall back on, so both consoles own
+their failure states:
+
+* **A render error can't blank the page.** Nexus and Astra wrap the workspace in an
+  error boundary with a localized fallback (`Something broke in this view`), the
+  error message behind a *details* disclosure, and a reload button. The workspace
+  in IndexedDB is untouched, so reloading loses nothing.
+* **A blocked database is reported.** If IndexedDB refuses to open (private window,
+  blocked site data), `boot()` surfaces the reason on a recovery screen with a
+  retry action instead of sitting on `OPENING WORKSPACE…` forever.
+* **Dialogs trap focus.** `Modal` moves focus inside, cycles Tab and Shift+Tab within
+  the dialog, restores focus to the invoking control on close, and is labelled by
+  its visible title (`aria-labelledby`).
+* **Interrupted sessions recover.** A run left in `running`, or a message left
+  `streaming` when the tab was killed, is marked cancelled/interrupted on the next
+  boot rather than spinning forever.
+* **Seeded data is localized at render.** The default project is stored as
+  `Personal` and translated on the way out, so a user who renames it keeps exactly
+  what they typed.
 
 ## Mobile
 

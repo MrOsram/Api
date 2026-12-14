@@ -13,6 +13,7 @@ import ConnectView from './ui/ConnectView';
 import SettingsView from './ui/SettingsView';
 import { cx, Icon, ICONS } from './ui/primitives';
 import { dirOf, setActiveLang } from './lib/i18n';
+import { ErrorBoundary } from './ui/ErrorBoundary';
 
 const VIEWS_MAP: Record<ViewId, () => ReactNode> = {
   chat: ChatView, agents: AgentsView, graph: GraphView,
@@ -188,10 +189,25 @@ function Body() {
   );
 }
 
+/** Inside the provider so the fallback speaks the selected language. */
+function Guarded() {
+  const T = useT();
+  return (
+    <ErrorBoundary labels={{
+      title: T('Something broke in this view'),
+      body: T('Your workspace and keys are untouched — nothing was lost. Reload to continue.'),
+      reload: T('Reload'),
+      details: T('Error details'),
+    }}>
+      <Body />
+    </ErrorBoundary>
+  );
+}
+
 export default function App() {
   return (
     <WorkspaceProvider>
-      <Body />
+      <Guarded />
     </WorkspaceProvider>
   );
 }

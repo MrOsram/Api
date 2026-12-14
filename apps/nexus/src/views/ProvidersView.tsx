@@ -81,12 +81,12 @@ function ProviderCard({ p }: { p: ProviderConn }) {
           <div className="truncate text-xs text-muted" dir="ltr">{p.baseUrl} · {all.length} models · spent {fmtUsd(spend)}{p.budgetUsd ? ` / $${p.budgetUsd}` : ""}</div>
         </div>
         <Toggle on={p.enabled} label={t("Enabled")} onChange={(v) => set({ enabled: v })} />
-        <Btn s="sm" v="ghost" onClick={() => setOpen(!open)}>{open ? "Less" : "Configure"}</Btn>
+        <Btn s="sm" v="ghost" onClick={() => setOpen(!open)}>{open ? t("Less") : t("Configure")}</Btn>
       </div>
       {p.lastError && p.status === "error" && <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300 break-words">{p.lastError}</div>}
       {needPolicy && <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"><span className="line-clamp-2">{p.policyNotice}</span><Btn s="sm" onClick={() => setPolicy(true)}>{t("Review")}</Btn></div>}
       <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
-        <div><Input type="password" autoComplete="off" spellCheck={false} dir="ltr" value={key} placeholder={secret ? `Saved: ${maskKey(secret)} — paste to replace` : "Paste API key"} onChange={(e) => setKey(e.target.value)} aria-label={t("API key")} /></div>
+        <div><Input type="password" autoComplete="off" spellCheck={false} dir="ltr" value={key} placeholder={secret ? `${t("Saved:")} ${maskKey(secret)} ${t("— paste to replace")}` : t("Paste API key")} onChange={(e) => setKey(e.target.value)} aria-label={t("API key")} /></div>
         <div className="flex gap-2">
           <Btn v="primary" disabled={!key.trim()} onClick={() => { setSecret("provider:" + p.id, key.trim()); setKey(""); toast("API key stored for this session" + (persist ? " (encrypted vault)" : ""), "ok"); }}>{t("Save key")}</Btn>
           {secret && <Btn v="ghost" onClick={() => setSecret("provider:" + p.id, undefined)}>{t("Remove")}</Btn>}

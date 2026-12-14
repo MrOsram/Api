@@ -310,9 +310,9 @@ export function GraphView() {
               </svg>
               {graph.groups.map((g) => { const b = groupBox(g.id); if (!b) return null; return (
                 <div key={g.id} data-gh style={{ left: b.x + 8, top: b.y + (g.collapsed ? 6 : 6) }} className="absolute flex items-center gap-1.5 text-xs font-medium" >
-                  <button aria-label={g.collapsed ? "Expand group" : "Collapse group"} className="grid size-5 place-items-center rounded bg-panel2/80 hover:bg-line" onClick={() => commit({ ...graph, groups: graph.groups.map((x) => (x.id === g.id ? { ...x, collapsed: !x.collapsed } : x)) })}><Icon n={g.collapsed ? "right" : "down"} className="size-3" /></button>
+                  <button aria-label={g.collapsed ? t("Expand group") : t("Collapse group")} className="grid size-5 place-items-center rounded bg-panel2/80 hover:bg-line" onClick={() => commit({ ...graph, groups: graph.groups.map((x) => (x.id === g.id ? { ...x, collapsed: !x.collapsed } : x)) })}><Icon n={g.collapsed ? "right" : "down"} className="size-3" /></button>
                   <input aria-label={t("Group name")} value={g.name} onChange={(e) => saveGraph({ ...graph, groups: graph.groups.map((x) => (x.id === g.id ? { ...x, name: e.target.value } : x)) })} className="w-28 rounded bg-transparent px-1 outline-none focus:bg-panel2" style={{ color: g.color }} />
-                  {g.collapsed ? <span className="text-muted">{g.members.length} agents</span> : <button aria-label={t("Ungroup")} className="text-muted hover:text-red-400" onClick={() => commit({ ...graph, groups: graph.groups.filter((x) => x.id !== g.id) })}>✕</button>}
+                  {g.collapsed ? <span className="text-muted">{g.members.length} {t("agents")}</span> : <button aria-label={t("Ungroup")} className="text-muted hover:text-red-400" onClick={() => commit({ ...graph, groups: graph.groups.filter((x) => x.id !== g.id) })}>✕</button>}
                 </div>); })}
               {nodeIds.map((id) => {
                 const a = agents[id]; if (!a || hidden.has(id)) return null;

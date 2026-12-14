@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { patchSettings, setState, update, useStore } from "../state/store";
-import { Badge, Card, Icon, Meter, Spinner, Tabs, Toggle, useT, useLocale } from "./kit";
+import { Badge, Card, Icon, Meter, Spinner, Tabs, Toggle, useT, useTP, useLocale } from "./kit";
 import { estimateTokens, fmtNum, fmtUsd } from "../core/tokens";
 import { CapBadges } from "./ModelPicker";
 import { allTools } from "../core/tools";
@@ -13,6 +13,7 @@ const statusTone = (s: string) => (s === "completed" ? "ok" : s === "failed" ? "
 export function RunTimeline({ run, compact }: { run: Run; compact?: boolean }) {
   const loc = useLocale();
   const t = useT();
+  const tp = useTP();
   const agents = useStore((s) => s.agents), busy = useStore((s) => !!s.busy["run:" + run.id]);
   const tasks = Object.values(run.tasks);
   const done = tasks.filter((t) => ["completed", "skipped"].includes(t.status)).length;
@@ -21,23 +22,23 @@ export function RunTimeline({ run, compact }: { run: Run; compact?: boolean }) {
   return (
     <div className="space-y-2.5">
       <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0"><div className="truncate text-sm font-medium">{run.title}</div><div className="text-[11px] text-muted">{done}/{tasks.length} tasks · {fmtNum(tokens)} tok · {fmtUsd(cost)}</div></div>
-        <Badge tone={run.status === "completed" ? "ok" : run.status === "running" ? "accent" : run.status === "failed" ? "err" : "warn"}>{run.status}</Badge>
+        <div className="min-w-0"><div className="truncate text-sm font-medium">{run.title}</div><div className="text-[11px] text-muted">{tp("{done}/{total} tasks · {tokens} tok · {cost}", { done: fmtNum(done), total: fmtNum(tasks.length), tokens: fmtNum(tokens), cost: fmtUsd(cost) })}</div></div>
+        <Badge tone={run.status === "completed" ? "ok" : run.status === "running" ? "accent" : run.status === "failed" ? "err" : "warn"}>{t(run.status)}</Badge>
       </div>
       <Meter value={done} max={tasks.length} />
       <div className="space-y-1">
-        {tasks.map((t) => {
-          const a = agents[t.agentId];
-          const active = ["planning", "running", "tool", "waiting_approval"].includes(t.status);
+        {tasks.map((task) => {
+          const a = agents[task.agentId];
+          const active = ["planning", "running", "tool", "waiting_approval"].includes(task.status);
           return (
-            <div key={t.id} className="rounded-lg border border-line bg-panel2/50 px-2.5 py-1.5 text-xs">
+            <div key={task.id} className="rounded-lg border border-line bg-panel2/50 px-2.5 py-1.5 text-xs">
               <div className="flex items-center gap-2">
                 {active ? <Spinner className="text-accent" /> : <span className="size-2 rounded-full" style={{ background: a?.color ?? "#888" }} />}
-                <span className="min-w-0 flex-1 truncate font-medium">{a?.avatar} {a?.name ?? t.agentId}{t.phase === "synth" ? " · synthesis" : ""}</span>
-                <Badge tone={statusTone(t.status)}>{t.status.replace("_", " ")}</Badge>
+                <span className="min-w-0 flex-1 truncate font-medium">{a?.avatar} {a?.name ?? task.agentId}{task.phase === "synth" ? " · " + t("synthesis") : ""}</span>
+                <Badge tone={statusTone(task.status)}>{t(task.status.replace("_", " "))}</Badge>
               </div>
-              {!compact && (t.modelKey || t.result) && <div className="mt-0.5 ps-4 text-[10.5px] text-muted">{t.modelKey?.split("::")[1]} {t.result && `· ${fmtNum(t.result.usage.input + t.result.usage.output)} tok`}{t.loop > 0 && ` · loop ${t.loop}`}</div>}
-              {t.error && <div className="mt-0.5 ps-4 text-[10.5px] text-red-400">{t.error}</div>}
+              {!compact && (task.modelKey || task.result) && <div className="mt-0.5 ps-4 text-[10.5px] text-muted">{task.modelKey?.split("::")[1]} {task.result && `· ${fmtNum(task.result.usage.input + task.result.usage.output)} ${t("tok")}`}{task.loop > 0 && ` · ${t("loop")} ${fmtNum(task.loop)}`}</div>}
+              {task.error && <div className="mt-0.5 ps-4 text-[10.5px] text-red-400">{task.error}</div>}
             </div>
           );
         })}
@@ -57,6 +58,7 @@ export function RunTimeline({ run, compact }: { run: Run; compact?: boolean }) {
 
 export function RightPanel() {
   const t = useT();
+  const tp = useTP();
   const [tab, setTab] = useState<"ctx" | "act" | "tools">("ctx");
   const cid = useStore((s) => s.settings.activeConversationId), pid = useStore((s) => s.settings.activeProjectId);
   const conv = useStore((s) => (cid ? s.conversations[cid] : undefined));
@@ -100,15 +102,15 @@ export function RightPanel() {
             </Card>
             <Card className="space-y-2 p-3">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">{t("Context usage")}</div>
-              <div className="flex justify-between text-xs"><span>~{fmtNum(est)} tokens in conversation</span><span className="text-muted">budget {fmtNum(budget)}</span></div>
+              <div className="flex justify-between text-xs"><span>{tp("~{count} tokens in conversation", { count: fmtNum(est) })}</span><span className="text-muted">{tp("budget {count}", { count: fmtNum(budget) })}</span></div>
               <Meter value={est} max={budget} />
-              {conv?.summary && <div className="text-[11px] text-muted">History condensed: {conv.summary.upTo} older messages are replaced by a recoverable summary.</div>}
+              {conv?.summary && <div className="text-[11px] text-muted">{tp("History condensed: {count} older messages are replaced by a recoverable summary.", { count: fmtNum(conv.summary.upTo) })}</div>}
               <div className="grid grid-cols-3 gap-2 pt-1 text-center text-xs">
                 <div><div className="font-semibold">{fmtNum(cu.i)}</div><div className="text-[10px] text-muted">{t("input")}</div></div>
                 <div><div className="font-semibold">{fmtNum(cu.o)}</div><div className="text-[10px] text-muted">{t("output")}</div></div>
                 <div><div className="font-semibold">{fmtUsd(cu.$)}</div><div className="text-[10px] text-muted">{t("cost")}</div></div>
               </div>
-              {project?.tokenBudget ? <><div className="flex justify-between pt-1 text-xs"><span>{t("Project budget")}</span><span>{fmtNum(pu)} / {fmtNum(project.tokenBudget)}</span></div><Meter value={pu} max={project.tokenBudget} /></> : <div className="text-[11px] text-muted">Project usage: {fmtNum(pu)} tokens (no budget set)</div>}
+              {project?.tokenBudget ? <><div className="flex justify-between pt-1 text-xs"><span>{t("Project budget")}</span><span>{fmtNum(pu)} / {fmtNum(project.tokenBudget)}</span></div><Meter value={pu} max={project.tokenBudget} /></> : <div className="text-[11px] text-muted">{tp("Project usage: {count} tokens (no budget set)", { count: fmtNum(pu) })}</div>}
             </Card>
             {conv && conv.messages.some((m) => m.attachments?.length) && (
               <Card className="space-y-1 p-3"><div className="text-[11px] font-semibold uppercase tracking-wide text-muted">{t("Attached files")}</div>

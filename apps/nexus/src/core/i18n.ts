@@ -403,7 +403,6 @@ const fa: Record<string, string> = {
 
 
   /* ---------------- research / repo / media ---------------- */
-  "Deep research": "پژوهش عمیق",
  Report: "گزارش",
  Sources: "منابع",
  "Add repository": "افزودن مخزن",
@@ -742,7 +741,6 @@ const fa: Record<string, string> = {
   "Pull request #{n} created": "درخواست ادغام #{n} ساخته شد",
   "Imported “{name}” as untrusted guidance — review it before assigning": "«{name}» به‌عنوان راهنمای نامطمئن وارد شد — پیش از واگذاری آن را بازبینی کنید",
   "That connection already exists": "این اتصال از قبل وجود دارد",
-  "That would create a cycle. Use a Feedback edge for loops.": "این کار یک چرخه می‌سازد؛ برای حلقه‌ها از یال بازخورد استفاده کنید.",
   "Describe the objective first": "ابتدا هدف را توصیف کنید",
   "Repository indexed locally": "مخزن به‌صورت محلی نمایه شد",
   "Saved": "ذخیره شد",
@@ -812,6 +810,70 @@ const fa: Record<string, string> = {
   "Everything is stored locally in this browser": "همه‌چیز به‌صورت محلی در همین مرورگر ذخیره می‌شود",
   "Extend agents with reusable instructions and governed tools": "ایجنت‌ها را با دستورهای قابل استفادهٔ مجدد و ابزارهای تحت نظارت گسترش دهید",
   "Image, video and audio through your connected providers": "تصویر، ویدیو و صدا از طریق ارائه‌دهندگان متصل شما",
+
+  /* ---------------- additions 8 ---------------- */
+  "Collapse group": "بستن گروه",
+  "Configure": "پیکربندی",
+  "Expand group": "باز کردن گروه",
+  "Less": "بستن",
+  "Paste API key": "کلید API را بچسبانید",
+  "Saved:": "ذخیره‌شده:",
+  "Switch repository": "تغییر مخزن",
+  "URL template — use {param}": "قالب نشانی — از {param} استفاده کنید",
+  "Unlocking…": "در حال باز کردن…",
+  "agents": "ایجنت",
+  "more": "مورد دیگر",
+  "— paste to replace": "— برای جایگزینی بچسبانید",
+  "high risk": "ریسک بالا",
+  "medium risk": "ریسک متوسط",
+  "low risk": "ریسک پایین",
+  /* ---------------- additions 9 ---------------- */
+  "Show {count} earlier messages": "{count} پیام پیشین را نشان بده",
+  "Something broke in this view": "در این نمای چیزی خراب شد",
+  "Your workspace and keys are untouched — nothing was lost. Reload to continue.":
+    "فضای کاری و کلیدهای شما دست‌نخورده‌اند — چیزی از دست نرفت. برای ادامه، صفحه را دوباره بارگذاری کنید.",
+  "Reload": "بارگذاری دوباره",
+  "Error details": "جزئیات خطا",
+  "Plan a product launch": "برنامه‌ریزی برای عرضهٔ محصول",
+  "Explain a concept": "توضیح یک مفهوم",
+  "Deep research": "پژوهش عمیق",
+  "Review my code": "بازبینی کد من",
+  "/plan Plan the launch of a developer tool in 6 weeks": "/plan عرضهٔ یک ابزار توسعه‌دهنده را در ۶ هفته برنامه‌ریزی کن",
+  "Explain how CRDTs work, with a short example": "توضیح بده CRDT‌ها چگونه کار می‌کنند، با یک مثال کوتاه",
+  "/research What are the trade-offs of local-first software?": "/research مزایا و معایب نرم‌افزار محلی‌محور چیست؟",
+  "/code Review this function for bugs:": "/code این تابع را از نظر باگ بررسی کن:",
+  "That would create a cycle. Use a Feedback edge for loops.": "این کار یک حلقه ایجاد می‌کند. برای حلقه‌ها از یال Feedback استفاده کنید.",
+  /* ---------------- additions 11 ---------------- */
+  "Personal": "شخصی",
+  "The workspace could not be opened": "فضای کاری باز نشد",
+  "This browser refused access to local storage. Private windows and blocked site data both cause this; your existing data is not deleted.":
+    "این مرورگر اجازهٔ دسترسی به حافظهٔ محلی را نداد. حالت ناشناس و مسدود بودن داده‌های سایت هر دو این را ایجاد می‌کنند؛ داده‌های فعلی شما پاک نمی‌شوند.",
+  "Try again": "دوباره تلاش کنید",
+  /* ---------------- additions 10 ---------------- */
+  "{done}/{total} tasks · {tokens} tok · {cost}": "{done}/{total} کار · {tokens} توکن · {cost}",
+  "running": "در حال اجرا",
+  "queued": "در نوبت",
+  "planning": "در حال برنامه‌ریزی",
+  "tool": "ابزار",
+  "waiting approval": "در انتظار تأیید",
+  "completed": "انجام‌شده",
+  "failed": "ناموفق",
+  "cancelled": "لغوشده",
+  "skipped": "ردشده",
+  "partial": "ناقص",
+  "synthesis": "جمع‌بندی",
+  "tok": "توکن",
+  "loop": "دور",
+  "~{count} tokens in conversation": "~{count} توکن در گفتگو",
+  "budget {count}": "سقف {count}",
+  "Project usage: {count} tokens (no budget set)": "مصرف پروژه: {count} توکن (سقفی تعیین نشده)",
+  "History condensed: {count} older messages are replaced by a recoverable summary.":
+    "تاریخ فشرده شد: {count} پیام قدیمی‌تر با یک خلاصهٔ قابل‌بازیابی جایگزین شده‌اند.",
+  "Local-first multi-agent workspace": "فضای کاری چند‌ایجنتِ محلی‌محور",
+  "Bring your own API keys; nothing leaves your browser except calls to the providers you choose.":
+    "کلیدهای API خودتان را بیاورید؛ هیچ‌چیز از مرورگر شما خارج نمی‌شود جز فراخوانی ارائه‌دهنده‌هایی که خودتان انتخاب می‌کنید.",
+  "OpenAI, Anthropic, Gemini, DeepSeek, Mistral, xAI, Qwen, OpenRouter, MiaRouter, Coarena, local models, or any custom endpoint.":
+    "OpenAI، Anthropic، Gemini، DeepSeek، Mistral، xAI، Qwen، OpenRouter، MiaRouter، Coarena، مدل‌های محلی یا هر نقطه‌پایان سفارشی.",
 };
 
 const dicts: Record<Lang, Record<string, string>> = { en: {}, fa };
@@ -844,6 +906,13 @@ export function tp(lang: Lang, template: string, values: Record<string, string |
   const out = translate(lang, template);
   return out.replace(/\{(\w+)\}/g, (m, k) => (k in values ? String(values[k]) : m));
 }
+
+/**
+ * Seeded record names are stored in English; translate them at render time so
+ * a renamed project keeps exactly what the user typed.
+ */
+export const seededName = (lang: Lang, name: string) =>
+  name === "Personal" ? dicts[lang][name] ?? name : name;
 
 /** Locale used for dates and numbers; Persian renders its own digits. */
 export const localeOf = (lang: Lang) => (lang === "fa" ? "fa-IR" : "en-US");

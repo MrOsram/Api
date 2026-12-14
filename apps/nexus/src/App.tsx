@@ -18,6 +18,7 @@ import { SettingsView } from "./views/SettingsView";
 import { createConversation, undoLast } from "./state/actions";
 import { CommandPalette, usePaletteHotkey, onPaletteRequest } from "./ui/CommandPalette";
 import { cn } from "./utils/cn";
+import { ErrorBoundary } from "./ui/ErrorBoundary";
 
 bindEngine();
 
@@ -52,9 +53,25 @@ function View({ id }: { id: string }): ReactNode {
   }
 }
 
-export default function App() {
+/** Shown when IndexedDB itself fails: the splash would otherwise hang forever. */
+function BootFailure({ message, onRetry }: { message: string; onRetry: () => void }) {
+  const t = useT();
+  return (
+    <div role="alert" className="grid h-full place-items-center overflow-y-auto bg-bg p-5 text-fg">
+      <div className="w-full max-w-lg space-y-4 rounded-2xl border border-line bg-panel p-6">
+        <div className="text-lg font-semibold">{t("The workspace could not be opened")}</div>
+        <p className="text-sm text-muted">{t("This browser refused access to local storage. Private windows and blocked site data both cause this; your existing data is not deleted.")}</p>
+        <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line bg-bg/60 p-3 text-[11px] text-red-400" dir="ltr">{message}</pre>
+        <button className="w-full rounded-xl bg-accent px-4 py-2 text-sm font-medium text-white" onClick={onRetry}>{t("Try again")}</button>
+      </div>
+    </div>
+  );
+}
+
+function Workspace() {
   const t = useT();
   const ready = useStore((s) => s.ready);
+  const bootError = useStore((s) => s.bootError);
   const st = useStore((s) => s.settings);
   const [drawer, setDrawer] = useState<null | "left" | "right">(null);
   const [palette, setPalette] = useState(false);
@@ -88,6 +105,7 @@ export default function App() {
     return () => { window.removeEventListener("resize", on); window.removeEventListener("keydown", key); };
   }, [st.leftOpen]);
 
+  if (bootError) return <BootFailure message={bootError} onRetry={() => { window.location.reload(); }} />;
   if (!ready) return <div className="grid h-full place-items-center text-muted"><Icon n="spark" className="size-8 animate-pulse text-accent" /></div>;
   const desktop = vw >= 768;
   const showRight = st.view === "chat" && st.rightOpen && wide;
@@ -127,5 +145,20 @@ export default function App() {
       <CommandPalette open={palette} onClose={() => setPalette(false)} />
       <ApprovalHost /><VaultGate /><Toast />
     </div>
+  );
+}
+
+/** Root: a render error anywhere in the workspace must not leave a blank page. */
+export default function App() {
+  const t = useT();
+  return (
+    <ErrorBoundary labels={{
+      title: t("Something broke in this view"),
+      body: t("Your workspace and keys are untouched — nothing was lost. Reload to continue."),
+      reload: t("Reload"),
+      details: t("Error details"),
+    }}>
+      <Workspace />
+    </ErrorBoundary>
   );
 }
