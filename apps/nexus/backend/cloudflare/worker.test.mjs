@@ -147,6 +147,14 @@ const req = (path, { method = "GET", token, body, origin = "https://aroman.altio
     assert.equal(sameOriginWithoutConfig.status, 200, "the combined frontend and API remain same-origin");
   });
 
+  it("runs the cron trigger's queued-run sweep and daily cleanup without throwing", async () => {
+    const bindings = env();
+    await worker.scheduled({ cron: "*/2 * * * *", scheduledTime: Date.now() }, bindings);
+    await worker.scheduled({ cron: "0 3 * * *", scheduledTime: Date.now() }, bindings);
+    // no DB configured: must return quietly instead of crashing the cron job
+    await worker.scheduled({ cron: "*/2 * * * *", scheduledTime: Date.now() }, {});
+  });
+
   it("serves built frontend assets from the same Worker without swallowing API misses", async () => {
     const bindings = env();
     let requestedPath = "";
