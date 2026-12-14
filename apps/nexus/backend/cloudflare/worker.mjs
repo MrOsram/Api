@@ -778,7 +778,8 @@ export default {
           
           if (!providerKeys.miarouter && !providerKeys.coarena && !providerKeys.openai && !providerKeys.anthropic) {
             await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ? WHERE id = ?")
-              .bind('No provider API keys configured', nowIso(), runId);
+              .bind('No provider API keys configured. Set MIAROUTER_API_KEY, COARENA_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY in Cloudflare Workers settings.', nowIso(), runId);
+            await addEvent(db, runId, 'run_failed', 'No provider API keys configured');
             message.ack();
             continue;
           }
@@ -797,95 +798,193 @@ export default {
           let completedCount = 0;
           let failedCount = 0;
           
-          for (const task of tasks) {
-            try {
-              const agent = agents[task.agent_id] || agents['agent-1'];
-              if (!agent) throw new Error(`Agent not found: ${task.agent_id}`);
-              
-              const providerId = agent.provider_id || 'miarouter';
-              const apiKey = providerKeys[providerId];
-              if (!apiKey) throw new Error(`No API key for provider: ${providerId}`);
-              
-              // Build system prompt
-              const systemPrompt = `You are ${agent.name}, a ${agent.role || 'helpful assistant'}.\n${agent.description || ''}\n${task.objective || ''}\n${task.instructions || ''}\n${task.constraints ? 'Constraints: ' + task.constraints : ''}\nOutput format: ${task.output_format || 'Provide a clear, concise response.'}`;
-              
-              // Call provider
-              const endpoint = providerId === 'anthropic' 
-                ? 'https://api.anthropic.com/v1/messages'
-                : providerId === 'miarouter'
-                  ? 'https://miarouter.online/v1/chat/completions'
-                  : providerId === 'coarena'
-                    ? 'https://coarena.ai/api/v1/chat/completions'
-                    : `https://${providerId}/v1/chat/completions`;
-              
-              const headers = {
-                'content-type': 'application/json',
-                ...(providerId === 'anthropic' ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' } : { authorization: `Bearer ${apiKey}` }),
-              };
-              
-              const payload = providerId === 'anthropic' ? {
-                model: agent.model || 'claude-3-haiku',
-                max_tokens: 4096,
-                messages: [{ role: 'user', content: systemPrompt + '\n\n' + (task.objective || 'Execute this task.') }],
-              } : {
-                model: agent.model || 'gpt-4o',
-                messages: [
-                  { role: 'system', content: systemPrompt },
-                  { role: 'user', content: task.objective || task.description || 'Execute this task.' },
-                ],
-                max_tokens: 4096,
-              };
-              
-              const response = await fetch(endpoint, {
-                method: 'POST',
-                headers,
-                body: JSON.stringify(payload),
+          // Process tasks with dependency handling
+          for (let i = 0; i < tasks.length; i++) {
+            const task = tasks[i];
+            
+            // Check if dependencies are met
+            const deps = JSON.parse(task.depends_on || '[]');
+            if (deps.length > 0) {
+              const depsMet = deps.every(depId => {
+                const depTask = tasks.find(t => t.id === depId);
+                if (!depTask) return false;
+                // Check if dependency was completed or skipped
+                return depTask.status === 'completed' || depTask.status === 'skipped';
               });
               
-              if (response.status >= 400) {
-                const errorText = await readBoundedPrefix(response, 16384);
-                throw new Error(`Provider error ${response.status}: ${errorText}`);
+              if (!depsMet) {
+                // Skip this task - dependencies not met
+                await db.prepare(`
+                  UPDATE tasks SET status = 'skipped', error = ?, completed_at = ? WHERE id = ?
+                `).bind(`Dependencies not met: ${deps.join(', ')}`, nowIso(), task.id);
+                await addEvent(db, runId, 'task_skipped', `Task ${task.id} skipped: dependencies not met`, task.id);
+                failedCount++;
+                continue;
               }
-              
-              const data = await response.json();
-              const text = providerId === 'anthropic' 
-                ? data.content?.[0]?.text || ''
-                : data.choices?.[0]?.message?.content || '';
-              
-              await db.prepare(`
-                UPDATE tasks SET status = 'completed', result = ?, completed_at = ? WHERE id = ?
-              `).bind(JSON.stringify({
-                taskId: task.id,
-                agentId: task.agent_id,
-                result: text,
-                summary: text.slice(0, 500),
-                completedAt: nowIso(),
-              }), nowIso(), task.id);
-              
-              completedCount++;
-            } catch (err) {
-              console.error('Task failed:', task.id, err.message);
+            }
+            
+            // Skip if already processed
+            if (task.status !== 'queued') continue;
+            
+            // Try to execute task with retry
+            let lastError = null;
+            const maxRetries = 2;
+            
+            for (let attempt = 0; attempt <= maxRetries; attempt++) {
+              try {
+                const agent = agents[task.agent_id] || agents['agent-1'];
+                if (!agent) throw new Error(`Agent not found: ${task.agent_id}`);
+                
+                const providerId = agent.provider_id || 'miarouter';
+                const apiKey = providerKeys[providerId];
+                if (!apiKey) throw new Error(`No API key for provider: ${providerId}. Configure it in Cloudflare Workers settings.`);
+                
+                // Build system prompt
+                const systemPrompt = `You are ${agent.name}, a ${agent.role || 'helpful assistant'}.\n\n${agent.description || ''}\n\nObjective:\n${task.objective || ''}\n\nInstructions:\n${task.instructions || ''}\n\n${task.constraints ? 'Constraints: ' + task.constraints : ''}\n\nOutput format: ${task.output_format || 'Provide a clear, concise response.'}`;
+                
+                // Call provider
+                let endpoint;
+                if (providerId === 'anthropic') {
+                  endpoint = 'https://api.anthropic.com/v1/messages';
+                } else if (providerId === 'miarouter') {
+                  endpoint = 'https://miarouter.online/v1/chat/completions';
+                } else if (providerId === 'coarena') {
+                  endpoint = 'https://coarena.ai/api/v1/chat/completions';
+                } else {
+                  endpoint = `https://${providerId}/v1/chat/completions`;
+                }
+                
+                const headers = {
+                  'content-type': 'application/json',
+                  ...(providerId === 'anthropic' 
+                    ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' } 
+                    : { authorization: `Bearer ${apiKey}` }),
+                };
+                
+                const payload = providerId === 'anthropic' ? {
+                  model: agent.model || 'claude-3-haiku',
+                  max_tokens: 4096,
+                  messages: [{ role: 'user', content: systemPrompt + '\n\n' + (task.objective || 'Execute this task.') }],
+                } : {
+                  model: agent.model || 'gpt-4o',
+                  messages: [
+                    { role: 'system', content: systemPrompt },
+                    { role: 'user', content: task.objective || task.description || 'Execute this task.' },
+                  ],
+                  max_tokens: 4096,
+                };
+                
+                const response = await fetch(endpoint, {
+                  method: 'POST',
+                  headers,
+                  body: JSON.stringify(payload),
+                });
+                
+                if (response.status === 401 || response.status === 403) {
+                  // Auth errors - don't retry
+                  const errorText = await readBoundedPrefix(response, 16384);
+                  throw new Error(`Authentication failed (HTTP ${response.status}): ${errorText}`);
+                }
+                
+                if (response.status >= 400) {
+                  const errorText = await readBoundedPrefix(response, 16384);
+                  throw new Error(`Provider error ${response.status}: ${errorText}`);
+                }
+                
+                const data = await response.json();
+                const text = providerId === 'anthropic' 
+                  ? data.content?.[0]?.text || ''
+                  : data.choices?.[0]?.message?.content || '';
+                
+                await db.prepare(`
+                  UPDATE tasks SET status = 'completed', result = ?, completed_at = ? WHERE id = ?
+                `).bind(JSON.stringify({
+                  taskId: task.id,
+                  agentId: task.agent_id,
+                  result: text,
+                  summary: text.slice(0, 500),
+                  completedAt: nowIso(),
+                  attempts: attempt + 1,
+                }), nowIso(), task.id);
+                
+                await addEvent(db, runId, 'task_complete', `Task ${task.id} completed`, task.id);
+                completedCount++;
+                break; // Success - exit retry loop
+              } catch (err) {
+                lastError = err;
+                console.error(`Task ${task.id} attempt ${attempt + 1} failed:`, err.message);
+                
+                // Don't retry auth errors
+                if (err.message.includes('Authentication failed') || err.message.includes('401') || err.message.includes('403')) {
+                  break;
+                }
+                
+                // Wait before retry (exponential backoff)
+                if (attempt < maxRetries) {
+                  await new Promise(resolve => setTimeout(resolve, 1000 * Math.pow(2, attempt)));
+                }
+              }
+            }
+            
+            // If all retries failed
+            if (lastError) {
               await db.prepare(`
                 UPDATE tasks SET status = 'failed', error = ? WHERE id = ?
-              `).bind(err.message, task.id);
+              `).bind(lastError.message.slice(0, 500), task.id);
+              await addEvent(db, runId, 'task_failed', `Task ${task.id} failed: ${lastError.message.slice(0, 200)}`, task.id);
               failedCount++;
             }
           }
           
           // Update run status
-          const newStatus = failedCount > 0 && completedCount === 0 ? 'failed' :
-                           failedCount > 0 || tasks.length > completedCount ? 'partial' : 'completed';
+          const totalTasks = tasks.length;
+          const skippedCount = totalTasks - completedCount - failedCount;
+          
+          let newStatus;
+          let statusMessage;
+          
+          if (failedCount === 0 && completedCount === totalTasks) {
+            newStatus = 'completed';
+            statusMessage = `All ${totalTasks} tasks completed successfully`;
+          } else if (completedCount === 0 && failedCount > 0) {
+            newStatus = 'failed';
+            statusMessage = `All tasks failed`;
+          } else if (completedCount > 0 && failedCount > 0) {
+            newStatus = 'partial';
+            statusMessage = `${completedCount}/${totalTasks} tasks succeeded, ${failedCount} failed`;
+          } else if (completedCount > 0 && skippedCount > 0) {
+            newStatus = 'partial';
+            statusMessage = `${completedCount}/${totalTasks} tasks completed, ${skippedCount} skipped`;
+          } else {
+            newStatus = 'failed';
+            statusMessage = 'No tasks completed';
+          }
+          
+          await db.prepare("UPDATE runs SET status = ?, completed_at = ? WHERE id = ?")
+            .bind(newStatus, nowIso(), runId);
+          
+          const completedTasks = await db.prepare("SELECT result FROM tasks WHERE run_id = ? AND status = 'completed'").bind(runId).all();
+          const summary = completedTasks.length > 0
+            ? completedTasks.map(t => JSON.parse(t.result).summary).join('\n\n')
+            : statusMessage;
           
           const result = JSON.stringify({
             ok: completedCount > 0,
-            summary: completedCount > 0 ? (await db.prepare("SELECT result FROM tasks WHERE run_id = ? AND status = 'completed'").bind(runId).all())
-              .map(t => JSON.parse(t.result).summary).join('\n\n') : '',
+            summary: summary,
+            status: newStatus,
+            message: statusMessage,
             stats: {
-              total: tasks.length,
+              total: totalTasks,
               completed: completedCount,
               failed: failedCount,
+              skipped: skippedCount,
             },
           });
+          
+          await db.prepare("UPDATE runs SET result = ? WHERE id = ?")
+            .bind(result, runId);
+          
+          await addEvent(db, runId, 'run_complete', statusMessage);
           
           await db.prepare(`
             UPDATE runs SET status = ?, result = ?, completed_at = ? WHERE id = ?
