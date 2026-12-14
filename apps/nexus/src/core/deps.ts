@@ -17,6 +17,7 @@ export interface EngineDeps {
   repo(projectId: string): RepoRef | undefined;
   saveMemory(projectId: string, text: string): void;
   logTool(l: ToolLog): void;
+  toolLogs(): ToolLog[];
   saveMedia(m: MediaItem): void;
 }
 

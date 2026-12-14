@@ -117,3 +117,39 @@ describe("execution trace", () => {
     el.remove();
   });
 });
+
+describe("verification verdict", () => {
+  it("shows a failed verification instead of a confident checkmark", async () => {
+    const { el, root } = await mount();
+    const convId = createConversation();
+    await tick();
+    act(() => {
+      update("conversations", convId, (c) => ({
+        ...c!,
+        messages: [
+          { id: "u2", role: "user", content: "what is the latest version?", ts: Date.now() },
+          {
+            id: "a2", role: "assistant", content: "Version 20.", ts: Date.now(),
+            usage: { input: 10, output: 5, cached: 0, estimated: false },
+            verification: {
+              ok: false, unverified: true, score: 0.5,
+              checks: [
+                { name: "answer", status: "pass", detail: "3 words" },
+                { name: "tool execution", status: "fail", detail: "1 call(s) failed: web_search (429)" },
+                { name: "evidence", status: "fail", detail: "the task needed external evidence but the answer cites none" },
+              ],
+            },
+          },
+        ],
+      }));
+      patchSettings({ activeConversationId: convId, view: "chat" });
+    });
+    await tick(60);
+    const v = el.querySelector('[data-testid="verify-a2"]');
+    expect(v).not.toBeNull();
+    expect(v!.textContent).toContain("50%");
+    expect(v!.textContent).toContain("web_search");
+    await act(async () => root.unmount());
+    el.remove();
+  });
+});

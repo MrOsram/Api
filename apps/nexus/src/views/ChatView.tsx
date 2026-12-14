@@ -46,13 +46,46 @@ function ToolEvents({ m }: { m: Message }) {
  * this reply, in order, with timestamps. Ported from Astra: the point is that a
  * slow or odd answer can be explained without opening devtools.
  */
+/**
+ * Verification verdict.
+ *
+ * Shown above the trace because it is the answer to "did this actually work?".
+ * A run that produced text but failed a tool is not a success, and saying so is
+ * more useful than a green checkmark.
+ */
+function Verification({ m }: { m: Message }) {
+  const t = useT();
+  const v = m.verification;
+  if (!v) return null;
+  const bad = v.checks.filter((c) => c.status === "fail" || c.status === "warn");
+  return (
+    <details className="mt-2 rounded-lg border border-line bg-panel2/50" data-testid={`verify-${m.id}`} open={!v.ok}>
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-2.5 py-1.5 text-[11px]">
+        <Icon n={v.ok ? "check" : "alert"} className={cn("size-3.5", v.ok ? "text-emerald-400" : "text-amber-400")} />
+        <span>{t("Verification")}</span>
+        <Badge tone={v.ok ? "ok" : "warn"}>{Math.round(v.score * 100)}%</Badge>
+        {bad.length > 0 && <span className="text-muted">{bad.length} {t("issue(s)")}</span>}
+      </summary>
+      <ul className="border-t border-line px-2.5 py-1.5 text-[11px]">
+        {v.checks.map((c) => (
+          <li key={c.name} className="flex gap-2 py-0.5">
+            <span className={cn("w-14 shrink-0 font-mono uppercase", c.status === "pass" ? "text-emerald-400" : c.status === "fail" ? "text-red-400" : c.status === "warn" ? "text-amber-400" : "text-muted")}>{t(c.status)}</span>
+            <span className="min-w-0 flex-1"><b>{c.name}</b> — {c.detail}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function Trace({ m }: { m: Message }) {
   const t = useT();
   const loc = useLocale();
   const testId = `trace-${m.id}`;
   if (!m.trace?.length) return null;
   const tone = (k: string) =>
-    k === "error" ? "text-red-400" : k === "route" ? "text-sky-400" : k === "model" ? "text-emerald-400" : k === "approval" ? "text-amber-400" : "text-muted";
+    k === "error" ? "text-red-400" : k === "route" ? "text-sky-400" : k === "model" ? "text-emerald-400" : k === "approval" ? "text-amber-400"
+      : k === "plan" ? "text-accent" : k === "verify" ? "text-emerald-300" : k === "skill" ? "text-fuchsia-400" : "text-muted";
   return (
     <details className="mt-2 rounded-lg border border-line bg-panel2/50" data-testid={testId}>
       <summary className="flex cursor-pointer list-none items-center gap-2 px-2.5 py-1.5 text-[11px] text-muted hover:text-fg">
@@ -101,6 +134,7 @@ function MessageView({ m, conv, last }: { m: Message; conv: Conversation; last: 
         ) : user ? <div dir="auto" className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{m.content}</div>
           : m.content ? <Markdown text={m.content} citations={m.citations} /> : m.streaming && !m.toolEvents?.length ? <Dots /> : null}
         {!user && <ToolEvents m={m} />}
+        {!user && <Verification m={m} />}
         {!user && <Trace m={m} />}
         {m.media?.map((x, i) => x.type === "image" ? <img key={i} src={x.url} alt={x.prompt ?? "generated"} className="my-2 max-h-[28rem] rounded-xl border border-line" /> : x.type === "video" ? <video key={i} src={x.url} controls className="my-2 max-h-96 rounded-xl" /> : <audio key={i} src={x.url} controls className="my-2" />)}
         {m.streaming && m.content && <span className="ms-1 inline-block"><Dots /></span>}

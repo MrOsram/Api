@@ -189,6 +189,7 @@ export function bindEngine() {
     customTools: () => Object.values(state.customTools), confirm: requestApproval, skills: () => Object.values(state.skills), agents: () => Object.values(state.agents),
     project: (id) => state.projects[id], repo: (pid) => { const r = state.projects[pid]?.repoId; return r ? state.repos[r] : undefined; },
     saveMemory: (pid, text) => update("projects", pid, (p) => ({ ...p!, memory: [...p!.memory, text].slice(-100) })),
+    toolLogs: () => Object.values(state.toolLogs),
     logTool: (l) => setState((s) => { const t = { ...s.toolLogs, [l.id]: l }; const ids = Object.keys(t); if (ids.length > 300) ids.sort((a, b) => t[a].ts - t[b].ts).slice(0, ids.length - 300).forEach((k) => delete t[k]); return { toolLogs: t }; }),
     saveMedia: (m) => update("media", m.id, m),
   });
