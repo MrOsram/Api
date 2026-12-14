@@ -122,7 +122,7 @@ function Workspace() {
       <main id="main" className="relative flex min-w-0 flex-1 flex-col">
         <div className="flex h-11 shrink-0 items-center gap-1 border-b border-line px-2 pt-[env(safe-area-inset-top)] md:hidden" style={{ height: "calc(2.75rem + env(safe-area-inset-top))" }}>
           <IconBtn n="menu" label={t("Open menu")} onClick={() => setDrawer("left")} />
-          <span className="flex-1 truncate text-center text-sm font-semibold">Nexus</span>
+          <span className="flex-1 truncate text-center text-sm font-semibold">Aroman</span>
           <IconBtn n="search" label={t("Search (Ctrl+K)")} onClick={() => setPalette(true)} />
           <IconBtn n="layers" label={t("Context panel")} onClick={() => setDrawer("right")} className={cn(st.view !== "chat" && "invisible")} />
         </div>

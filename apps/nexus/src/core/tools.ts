@@ -153,7 +153,7 @@ export function toolRegistry(): ToolManifestEntry[] {
   return [...builtins, ...custom];
 }
 
-/** Tools Nexus deliberately does not ship, each with the reason. */
+/** Tools Aroman deliberately does not ship, each with the reason. */
 export const UNAVAILABLE_TOOLS: ToolManifestEntry[] = [
   { id: "browser.read", name: "browser.read", category: "browser", description: "Read a page in a real browser tab.", readOnly: true, sensitive: false, availability: "unavailable", availabilityNote: "No extension or automation provider is connected, so there is no tab to read.", schema: "{}" },
   { id: "browser.screenshot", name: "browser.screenshot", category: "browser", description: "Capture a screenshot of a live page.", readOnly: true, sensitive: false, availability: "unavailable", availabilityNote: "Screenshots need a browser-automation transport; a static page has none.", schema: "{}" },

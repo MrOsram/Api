@@ -3,11 +3,10 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "Nexus \u2014 a local-first, browser-only multi-agent AI workspace.",
+  "description": "Aroman — a local-first, browser-only multi-agent AI workspace.",
   "scripts": {
     "build": "node scripts/build-site.mjs",
     "test": "npm --prefix apps/nexus run test",
-    "dev:launcher": "npm --prefix launcher run dev",
     "dev:nexus": "npm --prefix apps/nexus run dev"
   }
 }

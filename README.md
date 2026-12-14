@@ -1,23 +1,25 @@
-# Nexus
+# Aroman
 
 One complete, local-first, browser-only multi-agent AI workspace.
 
 ```
-/                landing page — opens the workspace (EN / FA)
-/nexus/          Nexus — dark, dense, chat-first console with instruments
+/                Aroman — dark, dense, chat-first console with instruments
 ```
 
-Astra Workbench used to ship beside Nexus as a second app. Its distinguishing
-features were ported into Nexus (see [What Astra added](#what-astra-added--and-where-it-lives-now))
+Astra Workbench used to ship beside Aroman as a second app. Its distinguishing
+features were ported into Aroman (see [What Astra added](#what-astra-added--and-where-it-lives-now))
 and the app was removed, so there is one workspace to maintain instead of two.
 
 Live site: **https://mrosram.github.io/Api/**
 
-Every build is a single self-contained `index.html` (assets inlined), so each app
-also works when opened from disk, from a phone's home screen, or from any static
+Every build is a single self-contained `index.html` (assets inlined), so it also
+works when opened from disk, from a phone's home screen, or from any static
 host. There is **no backend and no telemetry** — API keys live in your browser
 (memory by default, optional AES-GCM vault) and requests go straight from the
 browser to the providers you add.
+
+The site has **no landing/banner page**: the root URL opens the workspace
+directly (EN / FA switch lives in the sidebar).
 
 ---
 
@@ -25,23 +27,20 @@ browser to the providers you add.
 
 | Path | What it is |
 |---|---|
-| `launcher/` | Dependency-free landing page with an EN/FA switch |
-| `apps/nexus/` | Nexus — 20+ providers, Agent Studio, graph orchestrator, token budgeting, research, media, repo index, instrument strip |
-| `scripts/build-site.mjs` | Builds `site/` = landing page + `/nexus/` + a `404.html` redirect |
+| `apps/nexus/` | Aroman — 20+ providers, Agent Studio, graph orchestrator, token budgeting, research, media, repo index, instrument strip |
+| `scripts/build-site.mjs` | Builds `site/` = Aroman at the root + a `404.html` redirect |
 | `.github/workflows/deploy-pages.yml` | Typecheck → test → build → deploy to GitHub Pages on every push to `main` |
 
 ## Develop
 
 ```bash
-npm --prefix launcher   install
 npm --prefix apps/nexus install
 
-npm run dev:launcher     # http://localhost:5173  (links to /nexus)
 npm run dev:nexus        # the workspace itself
 ```
 
-The dev servers are independent; to preview the *whole* site the way Pages serves
-it, build it and serve the folder:
+To preview the *whole* site the way Pages serves it, build it and serve the
+folder:
 
 ```bash
 npm run build            # writes ./site
@@ -52,7 +51,7 @@ npx serve site -l 4173
 
 Speed is part of the design, not an afterthought:
 
-| | Nexus |
+| | Aroman |
 |---|---|
 | Command palette | **Ctrl/⌘ K** or `/` or the search field |
 | New chat | **Ctrl ⇧ O** |
@@ -96,17 +95,17 @@ The suite proves that:
 Astra Workbench was a second, more instrumented console. Each thing it did better
 was ported rather than dropped:
 
-| Astra feature | Now in Nexus |
+| Astra feature | Now in Aroman |
 |---|---|
 | Instrument strip: live tokens in/out/cached, cost, context pressure, provider health, keys in RAM, failed calls, clock | `ui/InstrumentStrip.tsx`, a footer under every view (`CTX` reads the active conversation, `PROVIDERS LIVE` counts enabled providers with a key in memory) |
 | `LOCAL → SAVED` write indicator | `saving`/`savedAt` in the store, fed by the real IndexedDB flush; click the chip to flush now |
 | Per-message execution trace (route → model → tool → error) with timestamps | `Message.trace`, written by `state/chat.ts` and rendered by the *Execution trace* disclosure on every assistant reply — persisted, so it survives a reload |
 | **Honest tool registry**: every tool declares `native` / `provider` / `network-limited` / `unavailable` | `toolRegistry()` + `UNAVAILABLE_TOOLS` in `core/tools.ts`, shown at the top of **Skills & Tools → Tools** with the reason each impossible tool is impossible |
 | Inline *Diagnose* action on a failed reply | The error card now offers Retry · Copy · Check providers · **Diagnose**, which asks the model to explain the failure and the next step |
-| Write-gated external actions (approve once / deny) | Already stronger in Nexus: `requestApproval` gates every sensitive tool, with the same "the requesting agent cannot approve itself" rule |
+| Write-gated external actions (approve once / deny) | Already stronger in Aroman: `requestApproval` gates every sensitive tool, with the same "the requesting agent cannot approve itself" rule |
 
 What did **not** come across: the vellum/paper theme, the second set of
-Persian strings, and a duplicate graph canvas, since Nexus already had a full
+Persian strings, and a duplicate graph canvas, since Aroman already had a full
 graph editor with its own undo history.
 
 ## Failure paths
@@ -133,7 +132,7 @@ their failure states:
 
 ## Mobile
 
-Nexus is phone-first, not phone-tolerated:
+Aroman is phone-first, not phone-tolerated:
 
 * a drawer-based layout with a slim top bar: the sidebar and context panel become
   overlays, and the composer docks above the keyboard;
@@ -154,5 +153,7 @@ Nexus is phone-first, not phone-tolerated:
 * Tests use mocked APIs; they do not prove connectivity to a real provider.
 * The source archives are ignored (`*.zip`) and the original copies in the zip are
   not kept in Git — `apps/nexus` is the extracted source.
-* Astra Workbench was removed in this round; its features now live in Nexus, so
-  existing `/astra/` bookmarks fall through to the `404.html` redirect.
+* Astra Workbench was removed in this round; its features now live in Aroman, so
+  existing `/astra/` bookmarks fall through to the `404.html` redirect. The old
+  `/nexus/` path and the former landing page are gone too — the root URL is the
+  workspace itself, and `404.html` bounces any stale deep link back to it.

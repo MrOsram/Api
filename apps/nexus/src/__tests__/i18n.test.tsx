@@ -66,7 +66,7 @@ async function mount(lang: "en" | "fa"): Promise<{ el: HTMLElement; root: Root }
 const LATIN_OK = new Set([
   "ESC", "Tavily", "CORS:", "sk-…", "src/index.ts", "model-id",
   "OpenAI Chat Completions", "OpenAI Responses", "Anthropic Messages",
-  "Authorization: Bearer", "GET", "POST", "JSON", "Nexus", "GitHub",
+  "Authorization: Bearer", "GET", "POST", "JSON", "Aroman", "Nexus", "GitHub",
 ]);
 
 describe("persian dictionary", () => {
