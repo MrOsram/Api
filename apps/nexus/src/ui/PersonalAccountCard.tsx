@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { COLLS, getState, saveSecret, type State, useStore } from "../state/store";
+import { translate } from "../core/i18n";
 import { applyWorkspace, beginWorkspaceSync, normalizedWorkspace, sameWorkspace, stopWorkspaceSync, workspaceSnapshot } from "../state/backendSync";
 import { Btn, Card, Field, Input, useT } from "./kit";
 
@@ -19,8 +20,13 @@ async function callApi<T>(base: string, token: string | undefined, route: string
     headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...init.headers },
     signal: AbortSignal.timeout(30_000),
   });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `Backend returned HTTP ${response.status}`);
+  const data = await response.json().catch(() => ({})) as { error?: string };
+  if (!response.ok) {
+    const message = response.status === 404
+      ? `${translate(getState().settings.lang, "The backend route was not found. Set Backend URL to the backend root only (not /health or /v1/...), and verify this host serves the Aroman API.")} (${route})`
+      : data.error || `Backend returned HTTP ${response.status}`;
+    throw Object.assign(new Error(message), { status: response.status });
+  }
   return data as T;
 }
 
@@ -101,11 +107,18 @@ export function PersonalAccountCard() {
       setAccount(current);
       try { await bootstrapRemote(base, token); }
       catch (error) { if (active) setMessage(error instanceof Error ? error.message : t("Could not connect to the backend.")); }
-    }).catch(() => {
+    }).catch((error: unknown) => {
       if (!active) return;
-      stopWorkspaceSync();
-      setAccount(null); setToken("");
-      try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* best effort */ }
+      const status = (error as { status?: number })?.status;
+      if (status === 401) {
+        stopWorkspaceSync();
+        setAccount(null); setToken("");
+        try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* best effort */ }
+      } else {
+        // A missing route or offline backend is not proof that the user's
+        // credentials are invalid; keep the session so it can be retried.
+        setMessage(error instanceof Error ? error.message : t("Could not connect to the backend."));
+      }
     });
     return () => { active = false; };
   }, [base]); // restore the account and cloud workspace after the backend URL is loaded
@@ -202,7 +215,7 @@ export function PersonalAccountCard() {
         <h2 className="font-semibold">{t("Personal account & workspace")}</h2>
         <p className="mt-1 text-xs text-muted">{t("Workspace data syncs automatically after you sign in and choose an initial copy. API keys stay local unless you explicitly use the encrypted account vault.")}</p>
       </div>
-      <Field label={t("Backend URL")}><Input dir="ltr" value={base} placeholder="https://api.example.com" onChange={(event) => rememberBase(event.target.value)} /></Field>
+      <Field label={t("Backend URL")} hint={t("Enter the backend root URL only; do not add /health or /v1 paths.")}><Input dir="ltr" value={base} placeholder="https://api.example.com" onChange={(event) => rememberBase(event.target.value)} /></Field>
       {account ? (
         <div className="space-y-3">
           <div className="text-sm">{t("Signed in as")} <span className="font-medium">{account.email}</span></div>

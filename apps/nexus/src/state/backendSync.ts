@@ -1,4 +1,5 @@
 import { COLLS, defaultSettings, getState, setState, subscribe, type State } from "./store";
+import { translate } from "../core/i18n";
 
 type Workspace = { collections: Record<string, unknown>; settings: State["settings"] };
 type RemoteWorkspace = { workspace: Workspace | null; version: number };
@@ -63,7 +64,12 @@ async function api<T>(base: string, token: string, init?: RequestInit): Promise<
     signal: AbortSignal.timeout(30_000),
   });
   const body = await response.json().catch(() => ({})) as { error?: string };
-  if (!response.ok) throw Object.assign(new Error(body.error || `Backend returned HTTP ${response.status}`), { status: response.status });
+  if (!response.ok) {
+    const message = response.status === 404
+      ? `${translate(getState().settings.lang, "The backend route was not found. Set Backend URL to the backend root only (not /health or /v1/...), and verify this host serves the Aroman API.")} (/v1/workspace)`
+      : body.error || `Backend returned HTTP ${response.status}`;
+    throw Object.assign(new Error(message), { status: response.status });
+  }
   return body as T;
 }
 
