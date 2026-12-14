@@ -23,6 +23,12 @@ class MemoryD1 {
         if (sql.includes("SELECT base_url,protocol,key_iv,key_ciphertext FROM providers")) return db.providers.get(`${a[0]}:${a[1]}`) || null;
         if (sql.includes("SELECT * FROM jobs WHERE id=?")) return db.jobs.get(a[0]) || null;
         if (sql.includes("SELECT attempts FROM jobs WHERE id=?")) return db.jobs.has(a[0]) ? { attempts: db.jobs.get(a[0]).attempts } : null;
+        if (sql.includes("UPDATE jobs SET status='running',attempts=attempts+1")) {
+          const row = db.jobs.get(a[1]);
+          if (!row || row.status !== "queued") return null;
+          row.status = "running"; row.attempts += 1; row.started_at = a[0];
+          return { id: row.id };
+        }
         if (sql.includes("INSERT INTO workspaces")) {
           const old = db.workspaces.get(a[0]);
           if ((old?.version ?? 0) !== a[4]) return null;
@@ -42,6 +48,26 @@ class MemoryD1 {
         if (sql.includes("INSERT INTO jobs")) {
           db.jobs.set(a[0], { id: a[0], owner_id: a[1], status: a[2], attempts: a[3], created_at: a[4], run_at: a[5], input_json: a[6], key_iv: a[7], key_ciphertext: a[8] });
           return { meta: { changes: 1 } };
+        }
+        if (sql.includes("UPDATE jobs SET status='completed'")) {
+          const row = db.jobs.get(a[2]);
+          if (row) { row.status = "completed"; row.result_json = a[0]; row.completed_at = a[1]; row.key_iv = null; row.key_ciphertext = null; row.error = null; }
+          return { meta: { changes: row ? 1 : 0 } };
+        }
+        if (sql.includes("UPDATE jobs SET status='queued',error=?")) {
+          const row = db.jobs.get(a[1]);
+          if (row) { row.status = "queued"; row.error = a[0]; }
+          return { meta: { changes: row ? 1 : 0 } };
+        }
+        if (sql.includes("UPDATE jobs SET status='failed'")) {
+          const row = db.jobs.get(a[2]);
+          if (row) { row.status = "failed"; row.error = a[0]; row.completed_at = a[1]; row.key_iv = null; row.key_ciphertext = null; }
+          return { meta: { changes: row ? 1 : 0 } };
+        }
+        if (sql.includes("UPDATE jobs SET input_json=?")) {
+          const row = db.jobs.get(a[1]);
+          if (row) row.input_json = a[0];
+          return { meta: { changes: row ? 1 : 0 } };
         }
         if (sql.includes("UPDATE jobs SET status='cancelled'")) {
           const row = db.jobs.get(a[0]); if (row?.status === "queued") { row.status = "cancelled"; row.key_iv = null; row.key_ciphertext = null; }
@@ -180,5 +206,56 @@ const req = (path, { method = "GET", token, body, origin = "https://aroman.altio
     const purged = await worker.fetch(req(`/v1/jobs/${jobId}`, { method: "DELETE", token: first }), bindings);
     assert.equal((await purged.json()).deleted, true, "the owner can explicitly purge terminal job data");
     assert.equal(bindings.DB.jobs.has(jobId), false);
+  });
+
+  it("keeps the provider error message and request id on failed background jobs and retries only transient statuses", async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => { globalThis.fetch = originalFetch; });
+    const bindings = env();
+    const register = async (email) => {
+      const response = await worker.fetch(req("/v1/auth/register", { method: "POST", body: { email, password: "a-strong-personal-password" } }), bindings);
+      return (await response.json()).token;
+    };
+    const token = await register("jobs@example.com");
+    const submit = async (model) => {
+      const response = await worker.fetch(req("/v1/jobs", { method: "POST", token, body: { provider: "miarouter", apiKey: "per-user-job-key", model, messages: [{ role: "user", content: "hello there" }] } }), bindings);
+      assert.equal(response.status, 202);
+      return (await response.json()).id;
+    };
+    const deliver = async (id, attempts = 1) => {
+      const message = { body: { id }, attempts, acked: false, retried: null, ack() { this.acked = true; }, retry(options) { this.retried = options; return true; } };
+      await worker.queue({ messages: [message] }, bindings);
+      return message;
+    };
+
+    globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: "MiaRouter is temporarily unable to serve this request. Please try again shortly. (request id: 20261214161928357635347965124bdyGj1DS9p)" } }), { status: 503, headers: { "content-type": "application/json" } });
+    const transientId = await submit("test-model");
+    const retried = await deliver(transientId, 1);
+    assert.deepEqual(retried.retried, { delaySeconds: 5 }, "a gateway 503 is retried through the queue");
+    const queuedRow = bindings.DB.jobs.get(transientId);
+    assert.equal(queuedRow.status, "queued");
+    assert.match(queuedRow.error, /Provider returned HTTP 503: MiaRouter is temporarily unable to serve this request/);
+    assert.match(queuedRow.error, /request id: 20261214161928357635347965124bdyGj1DS9p/);
+    assert.ok(queuedRow.key_ciphertext, "the key stays available while the job is retried");
+
+    await deliver(transientId, 1);
+    const exhausted = await deliver(transientId, 1);
+    assert.equal(exhausted.acked, true, "the final attempt is acknowledged once the job is failed");
+    assert.equal(exhausted.retried, null);
+    const failedRow = bindings.DB.jobs.get(transientId);
+    assert.equal(failedRow.status, "failed");
+    assert.match(failedRow.error, /request id: 20261214161928357635347965124bdyGj1DS9p/);
+    assert.equal(failedRow.key_ciphertext, null, "the job key is wiped after the final failure");
+    const status = await worker.fetch(req(`/v1/jobs/${transientId}`, { token }), bindings);
+    assert.match((await status.json()).error, /Provider returned HTTP 503/);
+
+    globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: "Invalid API key", type: "authentication_error" } }), { status: 401 });
+    const fatalId = await submit("test-model");
+    const fatal = await deliver(fatalId, 1);
+    assert.equal(fatal.acked, true, "a 401 is not retried");
+    assert.equal(fatal.retried, null);
+    const fatalRow = bindings.DB.jobs.get(fatalId);
+    assert.equal(fatalRow.status, "failed");
+    assert.equal(fatalRow.error, "Provider returned HTTP 401: Invalid API key");
   });
 });

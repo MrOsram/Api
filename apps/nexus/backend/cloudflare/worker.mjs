@@ -5,7 +5,45 @@ const json = (value, status = 200, headers = {}) => new Response(JSON.stringify(
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const MAX_PROVIDER_RESPONSE_BYTES = 1_500_000;
+const MAX_PROVIDER_ERROR_BYTES = 16_384;
+const PROVIDER_REQUEST_ID = /request[ _-]?id\s*[:=]\s*([A-Za-z0-9._-]{4,})/i;
 const nowIso = () => new Date().toISOString();
+/** Read at most `maxBytes` of a response body without failing on oversized payloads. */
+async function readBoundedPrefix(response, maxBytes) {
+  if (!response.body) return "";
+  const reader = response.body.getReader(), chunks = [];
+  let size = 0;
+  try {
+    while (size < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const piece = value.byteLength > maxBytes - size ? value.subarray(0, maxBytes - size) : value;
+      chunks.push(piece);
+      size += piece.byteLength;
+    }
+  } catch { /* keep whatever arrived */ }
+  await reader.cancel().catch(() => {});
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return decoder.decode(bytes);
+}
+/** Keep the provider's own error text and support request id instead of a bare status. */
+async function providerErrorMessage(response) {
+  const text = await readBoundedPrefix(response, MAX_PROVIDER_ERROR_BYTES);
+  let detail = "";
+  try {
+    const parsed = JSON.parse(text);
+    const e = parsed?.error ?? parsed;
+    const raw = typeof e === "string" ? e : e?.message ?? e?.error ?? parsed?.message;
+    detail = typeof raw === "string" ? raw : raw ? JSON.stringify(raw) : "";
+  } catch { detail = text; }
+  detail = String(detail || "").replace(/\s+/g, " ").trim().slice(0, 300);
+  const headerId = response.headers.get("x-request-id") || response.headers.get("request-id") || response.headers.get("x-amzn-requestid");
+  const requestId = (headerId && headerId.trim()) || PROVIDER_REQUEST_ID.exec(detail)?.[1] || PROVIDER_REQUEST_ID.exec(text)?.[1];
+  const message = `Provider returned HTTP ${response.status}${detail ? `: ${detail}` : "."}`;
+  return requestId && !message.includes(requestId) ? `${message} (request id: ${requestId})` : message;
+}
 async function readLimitedText(response, maxBytes = MAX_PROVIDER_RESPONSE_BYTES) {
   const declared = Number(response.headers.get("content-length") || 0);
   if (declared > maxBytes) { await response.body?.cancel(); throw new Error("Provider response exceeded the 1.5 MB result limit."); }
@@ -365,13 +403,19 @@ async function runJob(id, env) {
         : { model: input.model, messages: input.messages, max_tokens: input.maxOutput };
     }
     const response = await fetch(input.apiUrl, { method: "POST", headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(120_000), redirect: "error" });
-    if (!response.ok) { await response.body?.cancel(); throw new Error(`Provider returned HTTP ${response.status}.`); }
+    if (!response.ok) {
+      const error = new Error(await providerErrorMessage(response));
+      error.status = response.status;
+      // 401/400/404 will not fix themselves on retry; 408/409/429 and 5xx are retried.
+      error.retryable = !(response.status >= 400 && response.status < 500 && ![408, 409, 429].includes(response.status));
+      throw error;
+    }
     const text = await readLimitedText(response);
     const result = JSON.parse(text);
     await env.DB.prepare("UPDATE jobs SET status='completed',result_json=?,completed_at=?,key_iv=NULL,key_ciphertext=NULL,error=NULL WHERE id=?").bind(await encryptJson(result, env), nowIso(), id).run();
   } catch (error) {
     const latest = await env.DB.prepare("SELECT attempts FROM jobs WHERE id=?").bind(id).first();
-    const retry = Number(latest?.attempts || 1) < 3;
+    const retry = Number(latest?.attempts || 1) < 3 && error?.retryable !== false;
     const message = String(error?.message || error).slice(0, 1000);
     if (retry) {
       await env.DB.prepare("UPDATE jobs SET status='queued',error=? WHERE id=?").bind(message, id).run();

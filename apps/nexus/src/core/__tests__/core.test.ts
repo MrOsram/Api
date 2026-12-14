@@ -4,7 +4,7 @@ import { buildContext, extractiveSummary, compactSummary, dedupeBlocks } from ".
 import { buildPlan, loopSegment, validateGraph, topoLayers } from "../graph";
 import { decide } from "../permissions";
 import { routeModel, classifyTask } from "../router";
-import { ApiError, authHeaders, chat, joinUrl, resolveEffort, validateEndpoint, wireId, withRetry } from "../providers/adapters";
+import { ApiError, authHeaders, chat, describeError, joinUrl, resolveEffort, retryDelayMs, validateEndpoint, wireId, withRetry } from "../providers/adapters";
 import { newConn, presetById, seedModels, mergeLive, PRESETS } from "../providers/catalog";
 import { decryptSecrets, encryptSecrets } from "../crypto";
 import { diffLines, unifiedDiff } from "../diff";
@@ -399,5 +399,92 @@ describe("limiter & agents", () => {
     expect(TEMPLATES.length).toBeGreaterThanOrEqual(18);
     expect(many[149].limits.priority).toBe(149);
     expect(many[0].limits).not.toBe(many[1].limits);
+  });
+});
+
+describe("provider 5xx resilience (MiaRouter-style gateway outages)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const miaConn = (over: Record<string, unknown> = {}) => newConn("miarouter", "mia", { retries: 0, ...over });
+  const miaModel = () => seedModels("miarouter", "mia").find((m) => m.id === "gpt-6.3-astra")!;
+
+  it("keeps the gateway request id and provider message on a 503", async () => {
+    const body = { error: { message: "MiaRouter is temporarily unable to serve this request. Please try again shortly. (request id: 20261214161928357635347965124bdyGj1DS9p)", type: "server_error" } };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status: 503, statusText: "Service Unavailable" })));
+    const err = await chat({ conn: miaConn(), apiKey: "k", model: miaModel(), messages: [{ role: "user", content: "hi" }] }).catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.kind).toBe("server");
+    expect(err.status).toBe(503);
+    expect(err.requestId).toBe("20261214161928357635347965124bdyGj1DS9p");
+    expect(err.message).toContain("503: MiaRouter is temporarily unable to serve this request");
+    expect(err.message).toContain("request id: 20261214161928357635347965124bdyGj1DS9p");
+    const d = describeError(err);
+    expect(d).toMatchObject({ kind: "server", status: 503, requestId: "20261214161928357635347965124bdyGj1DS9p" });
+  });
+
+  it("reads the request id from headers or structured fields and does not duplicate it", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { message: "Overloaded" } }), { status: 503, headers: { "x-request-id": "req_header_123" } })));
+    const headerErr = await chat({ conn: miaConn(), apiKey: "k", model: miaModel(), messages: [{ role: "user", content: "hi" }] }).catch((e) => e);
+    expect(headerErr.requestId).toBe("req_header_123");
+    expect(headerErr.message).toMatch(/\(request id: req_header_123\)$/);
+
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { message: "Gateway busy", request_id: "req_body_456" } }), { status: 502 })));
+    const bodyErr = await chat({ conn: miaConn(), apiKey: "k", model: miaModel(), messages: [{ role: "user", content: "hi" }] }).catch((e) => e);
+    expect(bodyErr.requestId).toBe("req_body_456");
+    expect(bodyErr.message.match(/request id/g)).toHaveLength(1);
+
+  });
+
+  it("retries 500, 503 and 529 with bounded backoff before a response exists", async () => {
+    vi.useFakeTimers();
+    try {
+      for (const status of [500, 503, 529]) {
+        let attempts = 0;
+        const p = withRetry(async () => {
+          attempts++;
+          if (attempts < 3) throw new ApiError("server", `${status}: busy`, status);
+          return "ok";
+        }, 2);
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(await p).toBe("ok");
+        expect(attempts).toBe(3);
+      }
+      // a caller that bounds retries gets that bound, not a hidden one
+      let calls = 0;
+      const failing = withRetry(async () => { calls++; throw new ApiError("server", "503: down", 503); }, 1);
+      const assertion = expect(failing).rejects.toMatchObject({ status: 503 });
+      await vi.advanceTimersByTimeAsync(15_000);
+      await assertion;
+      expect(calls).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retryDelayMs honours Retry-After and grows with a cap", () => {
+    expect(retryDelayMs(0, 2)).toBe(2000);
+    expect(retryDelayMs(10, 120)).toBe(30_000);
+    for (let n = 0; n < 4; n++) {
+      const d = retryDelayMs(n);
+      expect(d).toBeGreaterThanOrEqual(1000 * 2 ** n);
+      expect(d).toBeLessThanOrEqual(1000 * 2 ** n + 400);
+    }
+    expect(retryDelayMs(10)).toBeLessThanOrEqual(15_000);
+    expect(retryDelayMs(10)).toBeGreaterThanOrEqual(15_000);
+  });
+
+  it("does not retry 400/401/404 on the same provider", async () => {
+    vi.useFakeTimers();
+    try {
+      for (const [status, kind] of [[400, "bad_request"], [401, "auth"], [404, "not_found"]] as const) {
+        let calls = 0;
+        const failing = withRetry(async () => { calls++; throw new ApiError(kind, `${status}: nope`, status); }, 3);
+        const assertion = expect(failing).rejects.toMatchObject({ status });
+        await vi.advanceTimersByTimeAsync(15_000);
+        await assertion;
+        expect(calls).toBe(1);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

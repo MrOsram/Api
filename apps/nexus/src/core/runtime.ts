@@ -80,26 +80,59 @@ async function callOnce(o: CallOpts, key: string): Promise<CallResult> {
   const release = await acquire(conn.id, conn.maxConcurrency, o.signal).catch(() => { throw new ApiError("aborted", "Aborted"); });
   try {
     const r = await chat({ conn: o.retries !== undefined ? { ...conn, retries: Math.min(conn.retries, o.retries) } : conn, apiKey, model, system: o.system, messages: o.messages, temperature: o.temperature, maxOutput: o.maxOutput, reasoning: o.reasoning, json: o.json, signal: o.signal, onDelta: o.onDelta, cacheSystem: true });
+    // A real answer proves the provider works this session; keep its health badge honest.
+    if (conn.status !== "ok") D().markProvider?.(conn.id, { status: "ok", lastError: undefined, lastCheck: Date.now() });
     const cost = costOf(model, r.usage);
     D().recordUsage({ id: uid(), ts: Date.now(), providerId: conn.id, modelKey: model.key, ...o.meta, ...r.usage, cost, kind: o.meta.kind });
     const res: CallResult = { ...r, cost, modelKey: model.key, failedOver: false, cached: false };
     if (ck) { cache.set(ck, { ts: Date.now(), res }); if (cache.size > 100) cache.delete(cache.keys().next().value!); }
     return res;
+  } catch (e) {
+    // Provider/connectivity faults used to leave the provider "untested" and the
+    // FAILED cell at 0. Request-shape errors (bad_request/not_found) say nothing
+    // about provider health, so they do not flip the badge.
+    if (e instanceof ApiError && HEALTH_FAILURE_KINDS.has(e.kind)) D().markProvider?.(conn.id, { status: "error", lastError: e.message, lastCheck: Date.now() });
+    throw e;
   } finally { release(); }
 }
 
 const FAILOVER_KINDS = new Set(["rate_limit", "server", "network", "quota", "auth"]);
+const HEALTH_FAILURE_KINDS = new Set(["rate_limit", "server", "network", "quota", "auth", "timeout"]);
+/** The provider's configured fallback model, used when a call does not name one (plain chat, research). */
+export function defaultFallbackKey(modelKey: string): string | undefined {
+  const d = D();
+  const model = d.models().find((m) => m.key === modelKey);
+  if (!model) return undefined;
+  const configured = d.conns().find((c) => c.id === model.providerId)?.fallbackModel;
+  if (!configured || configured === modelKey) return undefined;
+  const fb = d.models().find((m) => m.key === configured);
+  if (!fb || fb.kind !== "chat") return undefined;
+  const fbConn = d.conns().find((c) => c.id === fb.providerId);
+  if (!fbConn || !fbConn.enabled) return undefined;
+  if (fbConn.auth !== "none" && !d.secret("provider:" + fbConn.id)) return undefined;
+  if (fbConn.policyNotice && !fbConn.policyAck) return undefined;
+  return fb.key;
+}
 /** Central model call: budget checks, limiter, retries, usage accounting and capability-aware failover. */
 export async function callModel(o: CallOpts): Promise<CallResult> {
   let got = false;
   const wrapped = o.onDelta ? { ...o, onDelta: (d: string) => { got = true; o.onDelta!(d); } } : o;
   try { return await callOnce(wrapped, o.modelKey); } catch (e) {
-    if (!(e instanceof ApiError) || !FAILOVER_KINDS.has(e.kind) || !o.fallbackKey || o.fallbackKey === o.modelKey || got || o.signal?.aborted) throw e;
-    const fb = D().models().find((m) => m.key === o.fallbackKey);
+    const fallbackKey = o.fallbackKey ?? defaultFallbackKey(o.modelKey);
+    if (!(e instanceof ApiError) || !FAILOVER_KINDS.has(e.kind) || !fallbackKey || fallbackKey === o.modelKey || got || o.signal?.aborted) throw e;
+    const fb = D().models().find((m) => m.key === fallbackKey);
     const needsImg = o.messages.some((m) => m.images?.length);
     const est = estimateTokens((o.system ?? "") + o.messages.map((m) => m.content).join(""));
     if (!fb || fb.kind !== "chat" || (needsImg && fb.caps.imageInput !== true) || (fb.contextWindow && fb.contextWindow < est * 1.2)) throw e;
-    const r = await callOnce(o, fb.key);
+    let r: CallResult;
+    try { r = await callOnce(o, fb.key); }
+    catch (fallbackError) {
+      if (o.signal?.aborted) throw fallbackError;
+      // Neither model answered: keep the primary error (and its request id) and
+      // say that the fallback failed too, instead of hiding one behind the other.
+      const detail = (fallbackError as Error)?.message ?? String(fallbackError);
+      throw new ApiError(e.kind, `${e.message} (fallback ${fb.id} also failed: ${detail})`, e.status, e.retryAfter, e.requestId);
+    }
     return { ...r, failedOver: true };
   }
 }
@@ -132,13 +165,15 @@ export async function converse(o: ConverseOpts): Promise<ConverseResult> {
   for (let it = 0; it < Math.max(1, o.limits.maxIterations); it++) {
     o.onStatus?.(it === 0 ? "running" : "running");
     let cur = "";
+    // Once failover happened, the remaining tool-loop turns stay on the model
+    // that actually answered instead of re-failing against the unhealthy one.
     const res = await callModel({
-      modelKey: o.modelKey, fallbackKey: o.fallbackKey, system, messages: msgs, temperature: o.temperature, maxOutput: o.maxOutput, reasoning: o.reasoning, signal: o.signal, retries: o.retries,
+      modelKey, fallbackKey: o.fallbackKey, system, messages: msgs, temperature: o.temperature, maxOutput: o.maxOutput, reasoning: o.reasoning, signal: o.signal, retries: o.retries,
       cacheable: o.cacheable && o.tools.length === 0, meta: o.meta,
       onDelta: o.stream ? (d) => { cur += d; o.stream!(committed, stripMarkup(cur)); } : undefined,
     });
     usage = addUsage(usage, res.usage); cost += res.cost; modelKey = res.modelKey; reported = res.modelReported ?? reported; o.onModel?.(res);
-    if (res.failedOver) warnings.push(`Failed over to ${res.modelKey}`);
+    if (res.failedOver) { const w = `Failed over to ${res.modelKey}`; if (!warnings.includes(w)) warnings.push(w); }
     if (res.finish === "length" || res.finish === "max_output_tokens" || res.finish === "max_tokens") warnings.push("Output truncated by max output tokens");
     const call = o.tools.length ? parseToolCall(res.text) : null;
     last = stripToolCalls(res.text);

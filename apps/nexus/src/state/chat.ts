@@ -351,7 +351,7 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
       res = await converse({
         modelKey: model.key, system: sys, messages: [...history, lastUser], tools, ctx: { projectId: conv.projectId, agent: null, signal: ac.signal, depth: 0, makeImage: async (p) => { const r = await generateImageFor(p, undefined, { projectId: conv.projectId, signal: ac.signal }); return `Image generated and saved to Media library (${r.urls.length}).`; } },
         limits: { maxIterations: tools.length ? 5 : 1, maxToolCalls: 6, tokenBudget: Math.max(8_000, budget * 1.5) },  temperature: custom?.temperature ?? md.temperature, maxOutput: Math.min(md.maxOutput, model.maxOutput ?? Infinity), reasoning,
-        signal: ac.signal, stream, onTool, meta, retries: 2,
+        signal: ac.signal, stream, onTool, meta,
         onStatus: () => {},
         plan: toolPlan.analysis,
       });

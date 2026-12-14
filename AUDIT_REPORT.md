@@ -190,3 +190,29 @@ PR [#80](https://github.com/MrOsram/Api/pull/80) ادغام شد. اجرای ا�
 - **CI:** `cancel-in-progress` در workflow دیپلوی Worker روی `false` تنظیم شد تا push بعدی وسط migration/deploy آن را نیمه‌کاره لغو نکند.
 
 محدودیت: در این محیط نصب وابستگی‌های فرانت‌اند ممکن نبود، پس تست‌های Vitest/ساخت Vite اجرا نشدند (فقط تغییرات backend/CI اعمال شد و typecheck کامل باید در CI اجرا شود). تست backend برای `coarena.ai` به DNS واقعی نیاز دارد و بدون اینترنت با ۴۰۰ شکست می‌خورد.
+
+## اصلاح خطای 503 میزبان MiaRouter (۱۴ دسامبر ۲۰۲۶)
+
+**گزارش کاربر:** `server — 503: MiaRouter is temporarily unable to serve this request. Please try again shortly. (request id: 20261214161928357635347965124bdyGj1DS9p)`
+
+**علت ریشه‌ای:** پاسخ 503 از خود درگاه MiaRouter آمده و متن آن بدون تغییر از `toApiError` عبور کرده بود. در کد اپلیکیشن چهار نقص باعث می‌شد این خطا بدون تلاش مجدد مؤثر یا جایگزینی مدل به کاربر برسد:
+
+1. **Failover برای چت ساده هرگز اجرا نمی‌شد.** `chat.ts` در `converse(...)` هیچ `fallbackKey` نمی‌فرستاد و `ProviderConn.fallbackModel` (که در Providers قابل انتخاب است) هیچ مصرف‌کنندهٔ زمان اجرا نداشت. فقط `agent.fallbackModelKey` منتقل می‌شد. طبق مستندات خطاهای MiaRouter، راه‌حل توصیه‌شده برای 502/503 «انتخاب مدل سالم دیگر یا تلاش دوبارهٔ محدود» است.
+2. **سقف retry ثابت بود.** چت `retries: 2` را ثابت می‌فرستاد و `callOnce` مقدار `Math.min(conn.retries, o.retries)` را می‌گرفت؛ پس تنظیم Retries ارائه‌دهنده بیش از ۲ اعمال نمی‌شد و مقدار کمتر از ۲ (خاموش‌کردن retry) در چت نادیده گرفته می‌شد.
+3. **`withRetry` فقط 502/503/504 را دوباره تلاش می‌کرد** (نه 500/529) و فاصلهٔ انتظار ۰٫۶ و ۱٫۲ ثانیه‌ای برای قطعی گذرای درگاه کوتاه بود. `request_id` ساختاریافته نیز در `ApiError` حفظ نمی‌شد.
+4. **job runner بک‌اند متن خطای ارائه‌دهنده را دور می‌ریخت.** `provider-network.mjs` بدنهٔ پاسخ غیر 2xx را پیش از خواندن نابود می‌کرد و `server.mjs` / `worker.mjs` فقط `Provider returned HTTP <status>.` را ثبت می‌کردند؛ retry نیز برای خطاهای دائمی 4xx انجام می‌شد.
+
+**اصلاحات:**
+
+- `src/core/providers/adapters.ts`: افزودن `requestId` به `ApiError` و `describeError`؛ استخراج request id از هدر (`x-request-id`/`request-id`/`x-amzn-requestid`)، فیلد JSON (`request_id`/`requestId`/`id`) یا متن پیام `(request id: …)` بدون تکرار آن در پیام؛ retry برای 500/502/503/504/529 پیش از دریافت پاسخ؛ backoff نمایی با jitter از ~۱ ثانیه و سقف ۱۵ ثانیه (Retry-After همچنان اولویت دارد و سقف ۳۰ ثانیه دارد)؛ عدم retry هنگام abort.
+- `src/core/runtime.ts`: خواندن `fallbackModel` تنظیم‌شدهٔ ارائه‌دهنده به‌عنوان fallback پیش‌فرض وقتی فراخوان `fallbackKey` نداده است (با بررسی فعال بودن، کلید و تأیید policy ارائه‌دهندهٔ fallback)؛ هنگام شکست fallback نیز خطای اصلی و request id آن حفظ و خطای fallback به آن اضافه می‌شود؛ در حلقهٔ ابزار پس از failover روی همان مدل جایگزین می‌ماند و هشدار `Failed over to …` یک بار ثبت می‌شود؛ موفقیت/شکست واقعی فراخوانی‌ها وضعیت سلامت ارائه‌دهنده (`status`/`lastError`) را به‌روز می‌کند تا نشانگر FAILED در InstrumentStrip و برچسب Providers واقعی بماند (خطاهای `aborted`، `invalid_config`، `bad_request` و `not_found` وضعیت ارائه‌دهنده را تغییر نمی‌دهند).
+- `src/core/deps.ts`, `src/state/store.ts`: افزودن `markProvider` به تزریق وابستگی‌ها که فقط وقتی وضعیت/آخرین خطا تغییر کند state را به‌روز می‌کند (بدون نوشتن اضافی در هر درخواست).
+- `src/state/chat.ts`: حذف `retries: 2` ثابت تا تنظیم Retries ارائه‌دهنده (پیش‌فرض ۲) ملاک باشد؛ fallback از تنظیم ارائه‌دهنده به‌طور خودکار برای چت ساده و planner اعمال می‌شود.
+- `backend/provider-network.mjs`: خواندن محدود حداکثر ۱۶ KiB از بدنهٔ پاسخ‌های 4xx/5xx (بدون دنبال‌کردن redirect و بدون تغییر رفتار 3xx) و برگرداندن هدرها؛ تابع مشترک `providerErrorMessage` که پیام خود ارائه‌دهنده و request id را نگه می‌دارد.
+- `backend/server.mjs`, `backend/cloudflare/worker.mjs`: استفاده از `providerErrorMessage` در job runner؛ خطاهای 4xx غیرگذرا (به‌جز 408/409/429) دیگر تا ۳ بار در صف تکرار نمی‌شوند و خطاهای 5xx مانند 503 همچنان با تأخیر کوتاه retry می‌شوند؛ متن خطا و request id در `job.error` و پاسخ `GET /v1/jobs/:id` باقی می‌ماند.
+
+**تست‌های جدید:** `core.test.ts` (حفظ پیام و request id در 503، استخراج از هدر/فیلد/متن بدون تکرار، retry برای 500/503/529، عدم retry برای 400/401/404، سقف backoff)؛ `failover.test.ts` (استفادهٔ خودکار از Fallback model ارائه‌دهنده، نادیده‌گرفتن fallback غیرفعال/بی‌کلید/بدون تأیید policy، حفظ خطای اصلی وقتی fallback هم شکست می‌خورد، ماندن روی مدل جایگزین در ادامهٔ حلقهٔ ابزار)؛ `provider-network.test.mjs` (بدنهٔ خطای درگاه، هدر request id، سقف ۱۶ KiB، متن ساده و Retry-After)؛ `worker.test.mjs` (retry صف برای 503 با پیام و request id در `job.error`، پاک‌شدن کلید پس از شکست نهایی، عدم retry برای 401).
+
+**محدودیت:** درگاه MiaRouter از این محیط sandbox قابل اتصال مستقیم نبود (خطای TLS در curl)؛ رفتار با fetch شبیه‌سازی‌شده و سرور محلی تست شد، نه تماس واقعی با MiaRouter.
+
+**اعتبارسنجی:** frontend **۲۷ فایل / ۲۶۷ تست موفق**؛ backend **۸ تست موفق**؛ `tsc --noEmit`، `i18n:check` (۹۶۴ کلید، پوشش کامل) و `npm run build` موفق.

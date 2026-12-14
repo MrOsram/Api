@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { isPublicAddress, resolveProviderEndpoint, requestProvider } from './provider-network.mjs';
+import { isPublicAddress, resolveProviderEndpoint, requestProvider, providerErrorMessage } from './provider-network.mjs';
 
 test('provider outbound networking', async (t) => {
   assert.equal(isPublicAddress('8.8.8.8'), true);
@@ -43,4 +43,56 @@ test('provider outbound networking', async (t) => {
   await assert.rejects(requestProvider(bounded, { headers: {}, body: '{}', timeoutMs: 1000, maxBytes: 1024 }), /exceeded the 1024 byte limit/);
   const hanging = await resolveProviderEndpoint(`http://127.0.0.1:${port}/hang`, { allowLocal: true });
   await assert.rejects(requestProvider(hanging, { headers: {}, body: '{}', timeoutMs: 50 }), /timed out/);
+});
+
+test('provider error bodies keep the gateways message and support request id', async (t) => {
+  const longError = JSON.stringify({ error: { message: 'x'.repeat(40_000) } });
+  const server = http.createServer((request, response) => {
+    if (request.url === '/gateway-503') {
+      response.writeHead(503, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ error: { message: 'MiaRouter is temporarily unable to serve this request. Please try again shortly. (request id: 20261214161928357635347965124bdyGj1DS9p)', type: 'server_error' } }));
+    } else if (request.url === '/header-502') {
+      response.writeHead(502, { 'content-type': 'application/json', 'x-request-id': 'req_header_abc123' });
+      response.end(JSON.stringify({ error: { message: 'Bad gateway' } }));
+    } else if (request.url === '/huge-error') {
+      response.writeHead(500, { 'content-type': 'application/json' });
+      response.end(longError);
+    } else if (request.url === '/plain-429') {
+      response.writeHead(429, { 'content-type': 'text/plain', 'retry-after': '3' });
+      response.end('Rate limit exceeded for this key');
+    } else {
+      response.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const { port } = server.address();
+  const request = async (path) => requestProvider(
+    await resolveProviderEndpoint(`http://127.0.0.1:${port}${path}`, { allowLocal: true }),
+    { headers: {}, body: '{}', timeoutMs: 1000 },
+  );
+
+  const gateway = await request('/gateway-503');
+  assert.equal(gateway.status, 503);
+  assert.match(gateway.text, /MiaRouter is temporarily unable to serve this request/);
+  const gatewayMessage = providerErrorMessage(gateway);
+  assert.equal(
+    gatewayMessage,
+    'Provider returned HTTP 503: MiaRouter is temporarily unable to serve this request. Please try again shortly. (request id: 20261214161928357635347965124bdyGj1DS9p)',
+  );
+  assert.equal(gatewayMessage.match(/request id/g).length, 1, 'the request id is never duplicated');
+
+  const headerMessage = providerErrorMessage(await request('/header-502'));
+  assert.equal(headerMessage, 'Provider returned HTTP 502: Bad gateway (request id: req_header_abc123)');
+
+  const huge = await request('/huge-error');
+  assert.ok(huge.text.length <= 16_384, 'error bodies are bounded');
+  assert.ok(providerErrorMessage(huge).length <= 400, 'the surfaced message is bounded');
+
+  const plain = await request('/plain-429');
+  assert.equal(providerErrorMessage(plain), 'Provider returned HTTP 429: Rate limit exceeded for this key');
+  assert.equal(plain.headers['retry-after'], '3');
+
+  assert.equal(providerErrorMessage({ status: 503, text: '' }), 'Provider returned HTTP 503.');
 });

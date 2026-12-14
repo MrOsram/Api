@@ -47,6 +47,25 @@ export async function resolveProviderEndpoint(value, { allowLocal = false } = {}
   return { url, hostname, address: addresses[0].address, family: addresses[0].family };
 }
 
+const MAX_ERROR_BODY_BYTES = 16_384;
+const PROVIDER_REQUEST_ID = /request[ _-]?id\s*[:=]\s*([A-Za-z0-9._-]{4,})/i;
+
+/** Turn a non-2xx provider response into an error message that keeps its text and support request id. */
+export function providerErrorMessage({ status, text = '', headers = {} }) {
+  let detail = '';
+  try {
+    const parsed = JSON.parse(text);
+    const e = parsed?.error ?? parsed;
+    const raw = typeof e === 'string' ? e : e?.message ?? e?.error ?? parsed?.message;
+    detail = typeof raw === 'string' ? raw : raw ? JSON.stringify(raw) : '';
+  } catch { detail = text; }
+  detail = String(detail || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  const headerId = headers['x-request-id'] || headers['request-id'] || headers['x-amzn-requestid'];
+  const requestId = (typeof headerId === 'string' && headerId.trim()) || PROVIDER_REQUEST_ID.exec(detail)?.[1] || PROVIDER_REQUEST_ID.exec(String(text || ''))?.[1];
+  const message = `Provider returned HTTP ${status}${detail ? `: ${detail}` : '.'}`;
+  return requestId && !message.includes(requestId) ? `${message} (request id: ${requestId})` : message;
+}
+
 export function requestProvider({ url, hostname, address, family }, { headers, body, timeoutMs = 120_000, maxBytes = 1_500_000 }) {
   const transport = url.protocol === 'https:' ? https : http;
   return new Promise((resolve, reject) => {
@@ -63,8 +82,28 @@ export function requestProvider({ url, hostname, address, family }, { headers, b
     }, (response) => {
       const status = response.statusCode || 0;
       if (status < 200 || status >= 300) {
-        response.destroy();
-        finish(resolve, { status, text: '' });
+        // Redirects are never followed with credentials, and their bodies are
+        // not useful; error responses (4xx/5xx) carry the provider's message and
+        // support request id, which the job API must surface instead of
+        // discarding it behind "Provider returned HTTP <status>.".
+        if (status < 400) {
+          response.destroy();
+          finish(resolve, { status, text: '', headers: response.headers });
+          return;
+        }
+        const errorChunks = [];
+        let errorSize = 0;
+        const done = () => finish(resolve, { status, text: Buffer.concat(errorChunks, errorSize).toString('utf8'), headers: response.headers });
+        response.on('data', (chunk) => {
+          const room = MAX_ERROR_BODY_BYTES - errorSize;
+          if (room <= 0) return;
+          const piece = chunk.length > room ? chunk.subarray(0, room) : chunk;
+          errorChunks.push(piece);
+          errorSize += piece.length;
+          if (errorSize >= MAX_ERROR_BODY_BYTES) { response.destroy(); done(); }
+        });
+        response.on('end', done);
+        response.on('error', (error) => finish(reject, error));
         return;
       }
       const chunks = [];
@@ -78,7 +117,7 @@ export function requestProvider({ url, hostname, address, family }, { headers, b
         }
         chunks.push(chunk);
       });
-      response.on('end', () => finish(resolve, { status, text: Buffer.concat(chunks, size).toString('utf8') }));
+      response.on('end', () => finish(resolve, { status, text: Buffer.concat(chunks, size).toString('utf8'), headers: response.headers }));
       response.on('error', (error) => finish(reject, error));
     });
     deadline = setTimeout(() => request.destroy(new Error('Provider request timed out.')), timeoutMs);
