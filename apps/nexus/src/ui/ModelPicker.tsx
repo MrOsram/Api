@@ -51,7 +51,9 @@ export function ModelPicker({ value, auto, onChange, kind = "chat", allowAuto = 
     const rect = ref.current?.getBoundingClientRect();
     const dir = ref.current ? getComputedStyle(ref.current).direction : document.documentElement.dir;
     const menuWidth = Math.min(window.innerWidth * 0.92, 432);
-    const roomAtStart = dir === "rtl" ? window.innerWidth - (rect?.right ?? 0) : window.innerWidth - (rect?.left ?? 0);
+    // The popover aligns its inline-start edge to the trigger by default.
+    // In RTL that edge is on the right, so available space is to the left.
+    const roomAtStart = dir === "rtl" ? (rect?.right ?? 0) : window.innerWidth - (rect?.left ?? 0);
     setAlignEnd(roomAtStart < menuWidth);
     setOpen(true);
   };

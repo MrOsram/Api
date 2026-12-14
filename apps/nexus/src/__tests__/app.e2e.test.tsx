@@ -74,17 +74,35 @@ describe("app smoke + mocked end-to-end", () => {
     expect(el.textContent).toContain("Hello from gpt-6.3-astra");
   });
 
-  it("opens the model chooser with searchable provider groups and an explicit selected option", async () => {
+  it("opens the model chooser with searchable provider groups, selected state and correct RTL/LTR alignment", async () => {
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { value: 375, writable: true, configurable: true });
     const trigger = el.querySelector<HTMLButtonElement>('button[aria-label="Select model"]');
     expect(trigger).toBeTruthy();
+    const anchor = trigger!.parentElement!;
+    const rect = { left: 290, right: 360, top: 200, bottom: 240, width: 70, height: 40, x: 290, y: 200, toJSON: () => ({}) } as DOMRect;
+    const rectSpy = vi.spyOn(anchor, "getBoundingClientRect").mockReturnValue(rect);
+
     await act(async () => { trigger!.click(); });
-    const dialog = el.querySelector<HTMLElement>('[role="dialog"][aria-label="Select model"]');
+    let dialog = el.querySelector<HTMLElement>('[role="dialog"][aria-label="Select model"]');
     expect(dialog).toBeTruthy();
+    expect(dialog?.className).toContain("end-0"); // LTR aligns to the right edge near the viewport boundary.
     expect(dialog?.querySelector('input[aria-label="Search models…"]')).toBeTruthy();
     expect(dialog?.querySelector('[role="group"][aria-label="OpenAI"]')).toBeTruthy();
     expect(dialog?.querySelector('[role="option"][aria-selected="true"]')).toBeTruthy();
     await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+
+    document.documentElement.dir = "rtl";
+    await act(async () => { trigger!.click(); });
+    dialog = el.querySelector<HTMLElement>('[role="dialog"][aria-label="Select model"]');
+    expect(dialog).toBeTruthy();
+    expect(dialog!.className).toContain("start-0"); // RTL start is physically right; the menu opens leftward and stays in view.
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     expect(el.querySelector('[role="dialog"][aria-label="Select model"]')).toBeNull();
+
+    rectSpy.mockRestore();
+    document.documentElement.dir = "ltr";
+    Object.defineProperty(window, "innerWidth", { value: originalWidth, writable: true, configurable: true });
   });
 
   it("switches models per conversation and honours the chosen model", async () => {
