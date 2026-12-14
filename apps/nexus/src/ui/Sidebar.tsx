@@ -49,7 +49,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <div className="mb-3 flex items-center gap-2.5 px-1">
           <div className="grid size-8 place-items-center rounded-xl bg-gradient-to-br from-accent via-accent to-sky-500 text-white shadow-md shadow-accent/30 ring-1 ring-white/10"><Icon n="spark" /></div>
           <div className="text-[15px] font-semibold tracking-tight">Aroman</div>
-          <span className="ms-auto rounded-full border border-line bg-panel2 px-2 py-0.5 text-[10px] font-medium text-muted">{t("local-first")}</span>
+
         </div>
         {/* the language switch belongs where every session sees it, not three
             clicks deep in settings — and it is the first thing a Persian user

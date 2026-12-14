@@ -23,7 +23,7 @@ async function callApi<T>(base: string, token: string | undefined, route: string
 
 export function PersonalAccountCard() {
   const t = useT();
-  const [base, setBase] = useState(() => { try { return localStorage.getItem(URL_KEY) || ""; } catch { return ""; } });
+  const [base, setBase] = useState(() => { try { return localStorage.getItem(URL_KEY) || window.location.origin; } catch { return window.location.origin; } });
   const [token, setToken] = useState(() => { try { return sessionStorage.getItem(TOKEN_KEY) || ""; } catch { return ""; } });
   const [account, setAccount] = useState<Account | null>(null);
   const [email, setEmail] = useState("");
@@ -103,7 +103,7 @@ export function PersonalAccountCard() {
     <Card className="space-y-3">
       <div>
         <h2 className="font-semibold">{t("Personal account & workspace")}</h2>
-        <p className="mt-1 text-xs text-muted">{t("Each person has a private account and workspace. API keys are added manually in Providers and stay in this browser's encrypted vault or session.")}</p>
+        <p className="mt-1 text-xs text-muted">{t("Connect to the full-stack service to create a personal account and sync your workspace across devices. API keys are currently managed separately in Providers.")}</p>
       </div>
       <Field label={t("Backend URL")}><Input dir="ltr" value={base} placeholder="https://api.example.com" onChange={(event) => rememberBase(event.target.value)} /></Field>
       {account ? (

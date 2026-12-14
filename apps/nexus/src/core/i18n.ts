@@ -23,7 +23,7 @@ const fa: Record<string, string> = {
  Usage: "مصرف",
  Settings: "تنظیمات",
  "Personal account & workspace": "حساب شخصی و فضای کار",
- "Each person has a private account and workspace. API keys are added manually in Providers and stay in this browser's encrypted vault or session.": "هر فرد حساب و فضای کار خصوصی خود را دارد. کلیدهای API را دستی در بخش ارائه‌دهندگان وارد کنید؛ این کلیدها در خزانهٔ رمزگذاری‌شده یا نشست همین مرورگر می‌مانند.",
+ "Connect to the full-stack service to create a personal account and sync your workspace across devices. API keys are currently managed separately in Providers.": "برای ساخت حساب شخصی و همگام‌سازی فضای کار بین دستگاه‌ها به سرویس فول‌استک وصل شوید. کلیدهای API فعلاً جداگانه در بخش ارائه‌دهندگان مدیریت می‌شوند.",
  "Backend URL": "نشانی بک‌اند",
  "Signed in as": "واردشده با حساب",
  "Save workspace to account": "ذخیرهٔ فضای کار در حساب",
@@ -168,7 +168,9 @@ const fa: Record<string, string> = {
   "Device login page": "صفحهٔ ورود دستگاه",
   "Disconnect": "قطع اتصال",
   "Done": "انجام شد",
-  "Each tile says honestly whether a browser-only page can connect it. “Needs relay” ones stay listed with the reason — no button that fails halfway.": "هر کارت صادقانه می‌گوید آیا یک صفحهٔ فقط‌مرورگری می‌تواند آن را وصل کند. موارد «نیازمند واسط» با دلیلشان فهرست می‌شوند — نه دکمه‌ای که نیمه‌کاره شکست بخورد.",
+  "Each service tile explains whether the current deployment can connect it. Services that need an OAuth relay or server credentials stay listed with the reason.": "هر کارت سرویس توضیح می‌دهد که آیا استقرار فعلی می‌تواند به آن وصل شود. سرویس‌های نیازمند واسط OAuth یا اطلاعات ورود سمت سرور، همراه با دلیلشان نمایش داده می‌شوند.",
+  "GitHub connection details": "جزئیات اتصال GitHub",
+  "This GitHub connection currently uses a fine-grained token generated on GitHub because the server-side OAuth relay is not configured yet. GitHub's API allows these credentialed requests from this origin (CORS *). Credentials are scoped to this workspace, and every write still needs your approval.": "این اتصال GitHub فعلاً از توکن محدودساختاری استفاده می‌کند که در GitHub ساخته می‌شود، چون واسط OAuth سمت سرور هنوز پیکربندی نشده است. API گیت‌هاب این درخواست‌های دارای اعتبار را از این مبدأ می‌پذیرد (CORS *). اعتبارها به این فضای کار محدود هستند و هر عملیات نوشتن همچنان به تأیید شما نیاز دارد.",
   "GitHub": "GitHub",
   "GitHub answered {message}": "پاسخ GitHub: {message}",
   "GitHub connected": "GitHub وصل شد",
@@ -1096,7 +1098,7 @@ const fa: Record<string, string> = {
   /* ---------------- additions 6 ---------------- */
   ": happens in Chat — attach a file to a model that declares the capability (shown as badges in the model picker).": "‏: در گفتگو انجام می‌شود — فایلی را به مدلی پیوست کنید که این توانمندی را اعلام کرده است (در انتخاب‌گر مدل با نشان نمایش داده می‌شود).",
   "and therefore only works for sites that allow CORS (or through the opt-in reader in Settings). For real automation, a future optional extension or a browser-automation provider API would be required.": "و بنابراین فقط برای سایت‌هایی کار می‌کند که CORS را مجاز می‌کنند (یا از طریق خوانندهٔ اختیاری در تنظیمات). برای اتوماسیون واقعی، یک افزونهٔ اختیاری یا API اتوماسیون مرورگر لازم است.",
-  "providers that do not allow browser requests cannot be called directly (no proxy is included on purpose).": "ارائه‌دهندگانی که درخواست‌های مرورگری را مجاز نمی‌کنند مستقیماً قابل فراخوانی نیستند (هیچ پراکسی‌ای عمداً گنجانده نشده است).",
+  "Provider calls currently go directly to provider endpoints and require CORS. The backend gateway handles accounts and workspace services; server-side provider proxying is a separate deployment capability.": "فراخوانی ارائه‌دهنده‌ها فعلاً مستقیم از مرورگر انجام می‌شود و به CORS نیاز دارد. درگاه بک‌اند حساب‌ها و فضای کار را مدیریت می‌کند؛ پراکسی سمت سرور برای ارائه‌دهنده‌ها قابلیت جداگانه‌ای است.",
   "— a web page cannot control tabs. Page reading works via fetch (CORS-limited) or the optional reader.": "— یک صفحهٔ وب نمی‌تواند تب‌ها را کنترل کند. خواندن صفحه با fetch (محدود به CORS) یا خوانندهٔ اختیاری کار می‌کند.",
   "Image, audio and video": "تصویر، صدا و ویدیو",
   ": they are stored as text, HTML is stripped, they can only add prompt guidance, and installing one never grants tool access. Permissions stay under the Permission Manager.": "‏: به‌صورت متن ذخیره می‌شوند، HTML حذف می‌شود، فقط می‌توانند راهنمای پرامپت اضافه کنند و نصب یکی هرگز دسترسی ابزار نمی‌دهد. دسترسی‌ها زیر نظر مدیر دسترسی می‌مانند.",
@@ -1148,7 +1150,7 @@ const fa: Record<string, string> = {
   "PROVIDERS LIVE": "سرویس‌دهندهٔ فعال",
   "KEYS IN RAM": "کلید در حافظه",
   "FAILED": "ناموفق",
-  "Local-first · no backend": "محلی‌محور · بدون بک‌اند",
+  "Workspace status": "وضعیت فضای کار",
   "Writes to this browser only. Click to flush now.": "فقط در همین مرورگر ذخیره می‌شود. برای ذخیرهٔ فوری کلیک کنید.",
   "Execution trace": "رد اجرا",
   "step": "گام",
@@ -1202,7 +1204,7 @@ const fa: Record<string, string> = {
   "Project usage: {count} tokens (no budget set)": "مصرف پروژه: {count} توکن (سقفی تعیین نشده)",
   "History condensed: {count} older messages are replaced by a recoverable summary.":
     "تاریخ فشرده شد: {count} پیام قدیمی‌تر با یک خلاصهٔ قابل‌بازیابی جایگزین شده‌اند.",
-  "Local-first multi-agent workspace": "فضای کاری چند‌ایجنتِ محلی‌محور",
+  "Full-stack multi-agent workspace": "فضای کاری چند‌ایجنتی فول‌استک",
   "Bring your own API keys; nothing leaves your browser except calls to the providers you choose.":
     "کلیدهای API خودتان را بیاورید؛ هیچ‌چیز از مرورگر شما خارج نمی‌شود جز فراخوانی ارائه‌دهنده‌هایی که خودتان انتخاب می‌کنید.",
   "OpenAI, Anthropic, Gemini, DeepSeek, Mistral, xAI, Qwen, OpenRouter, MiaRouter, Coarena, local models, or any custom endpoint.":

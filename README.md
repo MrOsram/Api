@@ -1,6 +1,6 @@
 # Aroman
 
-One complete, local-first, browser-only multi-agent AI workspace.
+A full-stack multi-agent AI workspace: a fast React frontend backed by a private API for accounts, synced workspaces, encrypted provider-key storage, and background jobs.
 
 ```
 /                Aroman — dark, dense, chat-first console with instruments
@@ -10,20 +10,29 @@ Astra Workbench used to ship beside Aroman as a second app. Its distinguishing
 features were ported into Aroman (see [What Astra added](#what-astra-added--and-where-it-lives-now))
 and the app was removed, so there is one workspace to maintain instead of two.
 
-Live site: **https://mrosram.github.io/Api/**
+Static demo: **https://mrosram.github.io/Api/** (the recommended production stack is the frontend + backend deployment below).
 
-Every build is a single self-contained `index.html` (assets inlined), so it also
-works when opened from disk, from a phone's home screen, or from any static
-host. The default experience remains local-first with no telemetry: API keys live in
-your browser (memory by default, optional AES-GCM vault) and requests go straight
-to providers. An optional, separately deployed backend provides per-person accounts, isolated
-workspace snapshots, a manually managed encrypted provider-key vault, and
-background jobs that continue after the phone/browser disconnects; see
-[`apps/nexus/backend/README.md`](apps/nexus/backend/README.md). Configure its URL
-in **Settings → Personal account & workspace** to sign in and sync that person's
-workspace across devices. Provider keys used by the static app are still added
-manually in **Providers** and stay local to each browser (or its encrypted vault);
-the backend's encrypted key-vault endpoints are available for direct API clients.
+## Production deployment
+
+The recommended deployment is the **full-stack site**: one public HTTPS origin,
+with Caddy routing the React frontend and the Node API together. This gives the
+site a same-origin backend for account sign-in, workspace sync, encrypted key
+storage endpoints, and background jobs. Deployment files live in
+[`apps/nexus/backend/`](apps/nexus/backend/); see its README for production setup,
+secrets, storage, and backup requirements.
+
+```sh
+cp apps/nexus/backend/.env.example apps/nexus/backend/.env
+# Set SITE_DOMAIN, SITE_ORIGIN and a unique AROMAN_BACKEND_TOKEN in .env.
+docker compose --env-file apps/nexus/backend/.env \
+  -f apps/nexus/backend/docker-compose.production.yml up --build -d
+```
+
+The single-file static build and GitHub Pages workflow remain available for
+demos. They do not include a backend; production should use the full-stack
+deployment above. Provider requests currently call provider endpoints directly
+from the frontend and require provider CORS permission; the API gateway does not
+pretend to proxy them yet.
 
 The site has **no landing/banner page**: the root URL opens the workspace
 directly (EN / FA switch lives in the sidebar).
@@ -238,8 +247,8 @@ graph editor with its own undo history.
 
 ## Failure paths
 
-A static, local-first app has no server to fall back on, so both consoles own
-their failure states:
+The frontend and API each own their failure states, so a rendering, storage, or
+network issue cannot silently blank the workspace:
 
 * **A render error can't blank the page.** The workspace is wrapped in an
   error boundary with a localized fallback (`Something broke in this view`), the

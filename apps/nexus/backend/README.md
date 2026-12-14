@@ -1,8 +1,8 @@
-# Aroman personal-workspace and background service (opt-in)
+# Aroman full-stack API and background service
 
 A standalone Node.js 20+ backend provides individual accounts, tenant-isolated workspace snapshots, a per-account encrypted API-key vault, account-scoped jobs, and the optional background job runner and video-tool MCP server. Every person creates their own account and manually supplies their own provider API keys; there are no shared or preloaded user keys. API keys are encrypted at rest with a private 32-byte key in `DATA_DIR/encryption.key`, and the API returns a key only to its authenticated owner on the explicit `/key` route. Workspace snapshots are isolated by account and protected with optimistic version checks.
 
-The browser workspace remains local-first by default. The service is opt-in; its REST API can be used independently. This is **not** a server-side copy of the full Aroman runtime: browser tools, local files, and the UI's multi-step orchestration still run in the browser. The `provider` aliases `miarouter`, `coarena`, and `coarena-anthropic` preconfigure their endpoints for background jobs; other providers can use the supported protocols directly.
+The production deployment serves the frontend and service behind one HTTPS origin. The API complements the interactive frontend; it is **not** a server-side copy of the full Aroman runtime: browser tools, local files, and the UI's multi-step orchestration still run in the browser. The `provider` aliases `miarouter`, `coarena`, and `coarena-anthropic` preconfigure their endpoints for background jobs; other providers can use the supported protocols directly.
 
 ## Deploy
 
@@ -17,6 +17,26 @@ node apps/nexus/backend/server.mjs
 ```
 
 Run behind a TLS reverse proxy on an always-on host; bind only through your infrastructure firewall. `DATA_DIR` must be private durable storage and backed up securely. Accounts and jobs use atomic JSON snapshots; the service is a **single-process** queue and store, so do not run multiple replicas against one data directory. Protect the full data volume: `encryption.key` is required to decrypt users' provider keys and must be included in protected backups. Use a strong unique `AROMAN_BACKEND_TOKEN` for trusted operator/MCP access; never put it in public client-side source. End users authenticate with their own account tokens, which are distinct from the operator token. Add TLS, monitoring, backup/restore drills, and retention policies before public production deployment.
+
+## Recommended full-stack site (frontend + backend)
+
+This is the production path: Caddy terminates HTTPS and routes the app API to
+Node and all other paths to the built frontend. Use a host with Docker and a
+public DNS record pointing at it; Caddy obtains and renews certificates.
+
+```sh
+cp apps/nexus/backend/.env.example apps/nexus/backend/.env
+# Edit SITE_DOMAIN, SITE_ORIGIN and AROMAN_BACKEND_TOKEN in that file.
+docker compose --env-file apps/nexus/backend/.env \\
+  -f apps/nexus/backend/docker-compose.production.yml up --build -d
+```
+
+Open `https://$SITE_DOMAIN`, then go to Settings → Personal account & workspace.
+The backend URL defaults to the same site origin; register or sign in there.
+The API operator token is server-only and must never be entered into the UI.
+Persistent backend data and Caddy certificates live in named Docker volumes.
+GitHub Pages remains a static demo/development path; it does not provide accounts
+or backend features.
 
 ### Container deployment
 

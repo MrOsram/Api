@@ -77,7 +77,7 @@ export function InstrumentStrip() {
       {totals.failed > 0 && cell(t("FAILED"), String(totals.failed), "text-red-400", true)}
       <div className="hidden flex-1 md:block" />
       <div className="hidden shrink-0 items-center gap-2 border-s border-line px-2.5 md:flex">
-        <span className="text-[10px] uppercase tracking-wide text-muted">{t("Local-first · no backend")}</span>
+        <span className="text-[10px] uppercase tracking-wide text-muted">{t("Workspace status")}</span>
         <span className="font-mono text-[11px]">{clock.toTimeString().slice(0, 8)}</span>
       </div>
     </footer>

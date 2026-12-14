@@ -192,7 +192,7 @@ export function ChatView() {
             <div>
               <div className="mx-auto mb-4 grid size-14 place-items-center rounded-2xl bg-gradient-to-br from-accent via-accent to-sky-500 text-white shadow-2xl shadow-accent/30 ring-1 ring-white/10"><Icon n="spark" className="size-7" /></div>
               <h1 className="text-3xl font-semibold tracking-tight">{t("Welcome")} <span className="bg-gradient-to-r from-accent to-sky-400 bg-clip-text text-transparent">Aroman</span></h1>
-              <p className="mx-auto mt-2 max-w-lg text-balance text-muted">{t("Local-first multi-agent workspace")} · {project ? seededName(activeLangOf(), project.name) : ""}. {t("Bring your own API keys; nothing leaves your browser except calls to the providers you choose.")}</p>
+              <p className="mx-auto mt-2 max-w-lg text-balance text-muted">{t("Full-stack multi-agent workspace")} · {project ? seededName(activeLangOf(), project.name) : ""}. {t("Bring your own API keys; nothing leaves your browser except calls to the providers you choose.")}</p>
             </div>
             {noProv ? (
               <div className="rounded-2xl border border-line bg-panel p-5 text-start shadow-sm shadow-black/5">
