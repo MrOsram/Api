@@ -71,7 +71,7 @@ const dirty = new Map<Coll, { put: Set<string>; del: Set<string> }>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 let settingsTimer: ReturnType<typeof setTimeout> | undefined;
 let vaultPass: string | null = null;
-let vaultTimer: ReturnType<typeof setTimeout> | undefined;
+let secretsTimer: ReturnType<typeof setTimeout> | undefined;
 
 function track(prev: State, next: State) {
   for (const c of COLLS) {
@@ -82,7 +82,7 @@ function track(prev: State, next: State) {
     for (const k in a) if (!(k in b)) { d.del.add(k); d.put.delete(k); }
     dirty.set(c, d);
   }
-  if (dirty.size && !timer) timer = setTimeout(flush, 500);
+  if (dirty.size && !timer) timer = setTimeout(() => { void flush(); }, 100);
 }
 let activeFlush: Promise<void> | undefined;
 async function flush(forceRetry = false): Promise<void> {
@@ -129,10 +129,36 @@ async function flush(forceRetry = false): Promise<void> {
   try { await task; }
   finally {
     activeFlush = undefined;
-    if (dirty.size && !state.storageError && !timer) timer = setTimeout(() => { void flush(); }, 500);
+    if (dirty.size && !state.storageError && !timer) timer = setTimeout(() => { void flush(); }, 100);
   }
 }
 export const flushNow = () => flush(true);
+
+/** Start any pending durable writes as soon as the tab is backgrounded or navigated away. */
+export function flushOnPageLifecycle() {
+  if (!state.ready) return;
+  void flushNow().catch((error) => {
+    const message = error instanceof Error ? error.message : String(error);
+    setState({ storageError: message, persistenceError: message, storageMode: getStorageMode() });
+  });
+  if (secretsTimer) {
+    clearTimeout(secretsTimer);
+    secretsTimer = undefined;
+    void enqueueVaultChange(async () => {
+      if (!await hasDurableStorage()) throw new Error("Browser storage is unavailable; API keys cannot survive a refresh.");
+      await setDoc("meta/secrets", state.secrets);
+    }).catch((error) => {
+      const message = error instanceof Error ? error.message : String(error);
+      setState({ storageError: message, persistenceError: message, storageMode: getStorageMode() });
+    });
+  }
+}
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", flushOnPageLifecycle);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushOnPageLifecycle();
+  });
+}
 
 export function setState(p: Partial<State> | ((s: State) => Partial<State>)) {
   const prev = state;
@@ -141,11 +167,24 @@ export function setState(p: Partial<State> | ((s: State) => Partial<State>)) {
     track(prev, state);
     if (prev.settings !== state.settings) {
       clearTimeout(settingsTimer);
-      settingsTimer = setTimeout(() => { void setDoc("meta/settings", state.settings).then(() => setState({ storageMode: getStorageMode(), storageDurable: getStorageMode() === "indexeddb" || getStorageMode() === "localStorage" })).catch((e) => { const message = e instanceof Error ? e.message : String(e); setState({ storageError: message, persistenceError: message, storageMode: getStorageMode() }); }); }, 300);
+      settingsTimer = setTimeout(() => { void setDoc("meta/settings", state.settings).then(() => setState({ storageMode: getStorageMode(), storageDurable: getStorageMode() === "indexeddb" || getStorageMode() === "localStorage" })).catch((e) => { const message = e instanceof Error ? e.message : String(e); setState({ storageError: message, persistenceError: message, storageMode: getStorageMode() }); }); }, 100);
     }
-    if (prev.secrets !== state.secrets && state.settings.persistSecrets && vaultPass && !state.vault.locked) {
-      clearTimeout(vaultTimer);
-      vaultTimer = setTimeout(() => { void saveVault().catch((error) => { const message = error instanceof Error ? error.message : String(error); setState({ storageError: message, persistenceError: message, storageMode: getStorageMode() }); toast("Could not save encrypted tokens. Check browser storage and try again.", "error"); }); }, 400);
+    if (prev.secrets !== state.secrets) {
+      clearTimeout(secretsTimer);
+      secretsTimer = setTimeout(() => {
+        secretsTimer = undefined;
+        void enqueueVaultChange(async () => {
+          if (!await hasDurableStorage()) throw new Error("Browser storage is unavailable; API keys cannot survive a refresh.");
+          await setDoc("meta/secrets", state.secrets);
+        }).then(() => {
+          const storageMode = getStorageMode();
+          setState({ savedAt: Date.now(), storageMode, storageDurable: storageMode === "indexeddb" || storageMode === "localStorage" });
+        }).catch((error) => {
+          const message = error instanceof Error ? error.message : String(error);
+          setState({ storageError: message, persistenceError: message, storageMode: getStorageMode() });
+          toast("Could not save API keys in this browser.", "error");
+        });
+      }, 100);
     }
   }
   listeners.forEach((l) => l());
@@ -168,15 +207,6 @@ export function toastT(template: string, values: Record<string, string | number>
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-3);
 
 // ---- vault (encrypted secrets) ----
-async function saveVault(secrets = state.secrets) {
-  const pass = vaultPass;
-  if (!pass) return;
-  if (!await hasDurableStorage()) throw new Error("IndexedDB is unavailable; encrypted credentials cannot survive a reload in this browser.");
-  const prev = await getDoc<VaultBlob>("meta/vault");
-  await setDoc("meta/vault", await encryptSecrets(secrets, pass, prev?.salt));
-  const storageMode = getStorageMode();
-  setState({ storageMode, storageDurable: storageMode === "indexeddb" || storageMode === "localStorage", savedAt: Date.now() });
-}
 async function persistSettingsNow() {
   clearTimeout(settingsTimer);
   settingsTimer = undefined;
@@ -222,7 +252,16 @@ async function disableVaultNow() {
   await persistSettingsNow();
 }
 export function disableVault(): Promise<void> { return enqueueVaultChange(disableVaultNow); }
-export function lockVault() { if (!state.vault.exists) return; vaultPass = null; setState({ secrets: {}, vault: { exists: true, locked: true } }); }
+export function lockVault() {
+  if (!state.vault.exists) return;
+  vaultPass = null;
+  clearTimeout(secretsTimer);
+  secretsTimer = undefined;
+  setState({ secrets: {}, vault: { exists: true, locked: true } });
+  // Locking only clears this tab's decrypted copy; it must not erase the saved local credentials.
+  clearTimeout(secretsTimer);
+  secretsTimer = undefined;
+}
 export async function unlockVault(pass: string) {
   const blob = await getDoc<VaultBlob>("meta/vault");
   if (!blob) throw new Error("No vault");
@@ -233,7 +272,7 @@ export async function unlockVault(pass: string) {
 export function setSecret(name: string, value: string | undefined) {
   setState((s) => { const n = { ...s.secrets }; if (value) n[name] = value; else delete n[name]; return { secrets: n }; });
 }
-/** Set a credential and wait for encrypted persistence when the vault is enabled. */
+/** Set a credential and wait for its local browser persistence. */
 let secretSaveQueue: Promise<void> = Promise.resolve();
 function enqueueVaultChange<T>(change: () => Promise<T>): Promise<T> {
   const operation = secretSaveQueue.then(change);
@@ -244,20 +283,23 @@ export function saveSecrets(next: Record<string, string> | ((previous: Record<st
   return enqueueVaultChange(async () => {
     const previous = state.secrets;
     const updated = typeof next === "function" ? next(previous) : next;
-    const persistNow = state.settings.persistSecrets && state.vault.exists;
-    if (persistNow && (!vaultPass || state.vault.locked)) {
-      throw new Error("The encrypted vault is not unlocked. Unlock it before changing credentials.");
+    if (!await hasDurableStorage()) {
+      throw new Error("Browser storage is unavailable; API keys cannot survive a refresh.");
     }
     setState({ secrets: updated });
-    if (!persistNow) return;
-    clearTimeout(vaultTimer);
-    try { await saveVault(updated); }
-    catch (e) {
+    clearTimeout(secretsTimer);
+    secretsTimer = undefined;
+    try {
+      await setDoc("meta/secrets", updated);
+      const storageMode = getStorageMode();
+      setState({ savedAt: Date.now(), storageMode, storageDurable: storageMode === "indexeddb" || storageMode === "localStorage" });
+    } catch (e) {
       if (state.secrets === updated) setState({ secrets: previous });
-      clearTimeout(vaultTimer);
+      clearTimeout(secretsTimer);
+      secretsTimer = undefined;
       const message = e instanceof Error ? e.message : String(e);
       setState({ storageError: message, persistenceError: message, storageMode: getStorageMode() });
-      throw new Error(`The credentials could not be saved to the encrypted vault: ${message}`);
+      throw new Error(`The API key could not be saved in this browser: ${message}`);
     }
   });
 }
@@ -273,8 +315,14 @@ export const connectionOf = (service: ConnectionService, projectId?: string) =>
   projectId ? findConnection(state.connections, service, projectId) : undefined;
 export function deleteAllKeys(): Promise<void> {
   return enqueueVaultChange(async () => {
-    if (state.vault.exists) await disableVaultNow();
+    // Also remove any old encrypted-vault blob after migrating to the plaintext local store.
+    await disableVaultNow();
+    clearTimeout(secretsTimer);
+    secretsTimer = undefined;
     setState({ secrets: {} });
+    clearTimeout(secretsTimer);
+    secretsTimer = undefined;
+    await delDoc("meta/secrets");
   });
 }
 
@@ -508,6 +556,7 @@ async function loadWorkspace() {
   await Promise.all(COLLS.map(async (c) => { (loaded as Record<string, unknown>)[c] = await getAll(c); }));
   const settings = { ...defaultSettings, ...(await getDoc<Settings>("meta/settings")) };
   const vault = await getDoc<VaultBlob>("meta/vault");
+  const persistedSecrets = await getDoc<Record<string, string>>("meta/secrets");
   const storageDurable = await hasDurableStorage();
   let projects = (loaded.projects ?? {}) as M<Project>;
   if (!Object.keys(projects).length) {
@@ -530,7 +579,13 @@ async function loadWorkspace() {
   // reviewed here. Imported skills are the ones that need inspecting first.
   const skills = { ...((loaded.skills ?? {}) as M<Skill>) };
   for (const s of seedLibrarySkills()) if (!Object.values(skills).some((x) => x.name === s.name)) skills[s.id] = s;
-  state = { ...state, ...loaded, skills, runs, projects, settings, ready: true, storageDurable, storageMode: getStorageMode(), vault: { exists: !!vault, locked: !!vault } } as State;
+  const hasPersistedSecrets = persistedSecrets !== undefined;
+  state = {
+    ...state, ...loaded, skills, runs, projects, settings,
+    secrets: persistedSecrets ?? {}, ready: true, storageDurable, storageMode: getStorageMode(),
+    // Prefer the explicit plaintext local store; retain the old passphrase vault only for legacy profiles not yet migrated.
+    vault: { exists: !!vault && !hasPersistedSecrets, locked: !!vault && !hasPersistedSecrets },
+  } as State;
   dirty.set("projects", { put: new Set(Object.keys(projects)), del: new Set() });
   timer = setTimeout(flush, 100);
   listeners.forEach((l) => l());

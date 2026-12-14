@@ -57,7 +57,7 @@ function ModelEditor({ m, onClose }: { m: ModelInfo; onClose: () => void }) {
 
 function ProviderCard({ p }: { p: ProviderConn }) {
   const t = useT();
-  const models = useStore((s) => s.models), secret = useStore((s) => s.secrets["provider:" + p.id]), usage = useStore((s) => s.usage), persist = useStore((s) => s.settings.persistSecrets && s.vault.exists && !s.vault.locked);
+  const models = useStore((s) => s.models), secret = useStore((s) => s.secrets["provider:" + p.id]), usage = useStore((s) => s.usage);
   const [open, setOpen] = useState(false), [key, setKey] = useState(""), [busy, setBusy] = useState(""), [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [edit, setEdit] = useState<ModelInfo | null>(null), [policy, setPolicy] = useState(false), [q, setQ] = useState(""), [newId, setNewId] = useState(""), [tm, setTm] = useState("");
   const [hdr, setHdr] = useState(JSON.stringify(p.headers, null, 1));
@@ -90,13 +90,12 @@ function ProviderCard({ p }: { p: ProviderConn }) {
         <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
           <div><Input type="password" autoComplete="off" spellCheck={false} dir="ltr" value={key} placeholder={secret ? `${t("Saved:")} ${maskKey(secret)} ${t("— paste to replace")}` : t("Paste API key here")} onChange={(e) => setKey(e.target.value)} aria-label={t("API key")} /></div>
         <div className="flex gap-2">
-          <Btn v="primary" disabled={!key.trim()} onClick={async () => { try { await saveSecret("provider:" + p.id, key.trim()); setKey(""); toast(persist ? "API key saved to the encrypted vault" : "API key stored for this session", "ok"); } catch (e) { toast((e as Error).message, "error"); } }}>{t("Save key")}</Btn>
+          <Btn v="primary" disabled={!key.trim()} onClick={async () => { try { await saveSecret("provider:" + p.id, key.trim()); setKey(""); toast("Saved in this browser", "ok"); } catch (e) { toast((e as Error).message, "error"); } }}>{t("Save key")}</Btn>
           {secret && <Btn v="ghost" onClick={async () => { try { await saveSecret("provider:" + p.id, undefined); toast("API key removed", "ok"); } catch (e) { toast((e as Error).message, "error"); } }}>{t("Remove")}</Btn>}
           </div>
         </div>
         <p className="mt-2 text-xs text-muted">{t("Paste your provider API key in this field, then choose Save key. Your key stays in this browser.")}</p>
       </div>
-      {!persist && <div className="text-[11px] text-muted">{t("Keys live in memory for this session only. Enable the encrypted vault in Settings → Privacy to keep them across reloads.")}</div>}
       <div className="flex flex-wrap gap-2">
         <Btn s="sm" icon="zap" disabled={!!busy} onClick={() => run("test", () => testProvider(p.id))}>{busy === "test" ? <Spinner /> : null}Test connection</Btn>
         <Btn s="sm" icon="refresh" disabled={!!busy} onClick={() => run("fetch", () => testProvider(p.id))}>{t("Fetch models")}</Btn>

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { deleteAllKeys, disableVault, enableVault, flushNow, lockVault, patchSettings, saveSecret, toast, useStore } from "../state/store";
+import { deleteAllKeys, flushNow, patchSettings, saveSecret, toast, useStore } from "../state/store";
 import { exportData, importData, updateProject, wipeEverything } from "../state/actions";
 import { Badge, Btn, Card, Field, Input, Page, Row, Select, Textarea, Toggle, useT } from "../ui/kit";
 import { cn } from "../utils/cn";
@@ -11,12 +11,11 @@ const download = (name: string, data: unknown) => { const a = document.createEle
 
 export function SettingsView() {
   const t = useT();
-  const st = useStore((s) => s.settings), vault = useStore((s) => s.vault), secrets = useStore((s) => s.secrets);
+  const st = useStore((s) => s.settings), secrets = useStore((s) => s.secrets);
   const storageMode = useStore((s) => s.storageMode), persistenceError = useStore((s) => s.persistenceError);
-  const vaultOpen = st.persistSecrets && vault.exists && !vault.locked;
   const pid = st.activeProjectId, project = useStore((s) => s.projects[pid]), skills = useStore((s) => s.skills), providers = useStore((s) => s.providers);
   const conns = useStore((s) => s.connections), githubConn = conns[`github:${pid}`];
-  const [pass, setPass] = useState(""), [pass2, setPass2] = useState(""), [tav, setTav] = useState("");
+  const [tav, setTav] = useState("");
   const file = useRef<HTMLInputElement>(null);
   return (
     <Page title={t("Settings")} sub={t("Workspace data syncs across devices when signed in; browser files and tools remain local to keep them private.")}>
@@ -65,7 +64,7 @@ export function SettingsView() {
         <Card className="space-y-3">
           <h2 className="font-semibold">{t("Search, browser & GitHub")}</h2>
           <Row label={t("Web search provider")} hint={st.search.provider === "wikipedia" ? "Wikipedia only — keyless, CORS-friendly, limited coverage" : "Tavily — general web search (your key)"}><Select value={st.search.provider} onChange={(e) => patchSettings({ search: { ...st.search, provider: e.target.value as "wikipedia" | "tavily" } })} className="w-36"><option value="wikipedia">{t("Wikipedia")}</option><option value="tavily">{t("Tavily")}</option></Select></Row>
-          <div className="grid gap-2 sm:grid-cols-[1fr_auto]"><Input type="password" dir="ltr" value={tav} onChange={(e) => setTav(e.target.value)} placeholder={secrets.tavily ? `Tavily key saved: ${maskKey(secrets.tavily)}` : "Tavily API key (tvly-…)"} aria-label={t("Tavily key")} /><Btn disabled={!tav} onClick={async () => { try { await saveSecret("tavily", tav.trim()); setTav(""); toast(vaultOpen ? "Saved to encrypted vault" : "Saved for this session", "ok"); } catch (e) { toast((e as Error).message, "error"); } }}>{t("Save")}</Btn></div>
+          <div className="grid gap-2 sm:grid-cols-[1fr_auto]"><Input type="password" dir="ltr" value={tav} onChange={(e) => setTav(e.target.value)} placeholder={secrets.tavily ? `Tavily key saved: ${maskKey(secrets.tavily)}` : "Tavily API key (tvly-…)"} aria-label={t("Tavily key")} /><Btn disabled={!tav} onClick={async () => { try { await saveSecret("tavily", tav.trim()); setTav(""); toast("Saved in this browser", "ok"); } catch (e) { toast((e as Error).message, "error"); } }}>{t("Save")}</Btn></div>
           <Row label={t("Third-party page reader (r.jina.ai)")} hint={t("Opt-in. Lets agents read pages blocked by CORS — the URL is sent to Jina.")}><Toggle on={st.search.readerOptIn} label={t("Reader")} onChange={(v) => patchSettings({ search: { ...st.search, readerOptIn: v } })} /></Row>
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-bg/50 p-3">
             <div className="min-w-0">
@@ -77,16 +76,12 @@ export function SettingsView() {
         </Card>
 
         <Card className="space-y-3">
-          <h2 className="flex items-center gap-2 font-semibold">{t("Privacy")} <Badge tone={vault.exists ? "ok" : "neutral"}>{vault.exists ? t("Encrypted vault") : t("Session only")}</Badge></h2>
+          <h2 className="flex items-center gap-2 font-semibold">{t("Privacy")} <Badge tone="ok">{t("Saved in this browser")}</Badge></h2>
           <p className="text-xs text-muted">{t("Browser storage")}: <b>{t(storageMode === "indexeddb" ? "IndexedDB" : storageMode === "localStorage" ? "localStorage fallback" : storageMode === "memory" ? "memory only (browser storage unavailable)" : "checking…")}</b></p>
-          {storageMode === "memory" && <p role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300">{t("This browser blocks persistent storage. Workspace data and encrypted keys will be lost when the page closes.")}</p>}
+          {storageMode === "memory" && <p role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300">{t("This browser blocks persistent storage. Workspace data and API keys will be lost when the page closes.")}</p>}
           {persistenceError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-300"><span>{t("Could not save locally")}: {persistenceError}</span><Btn s="sm" v="ghost" onClick={() => void flushNow()}>{t("Retry save")}</Btn></div>}
-          <Row label={t("Keep secrets after reload")} hint={t("On: encrypted with your passphrase and stored in browser storage. Off: memory only — closing the tab deletes every key.")}><Toggle on={!!st.persistSecrets && vault.exists} label={t("Keep secrets after reload")} onChange={async (v) => { if (!v) { if (vault.exists) { try { await disableVault(); } catch (e) { toast((e as Error).message, "error"); } } else patchSettings({ persistSecrets: false }); } }} /></Row>
-          <p className="text-xs text-muted">{t("By default API keys exist only in memory and vanish on reload. You can persist them encrypted (PBKDF2 → AES-GCM) with a passphrase that is never stored. Local encryption cannot protect against malicious scripts running in this page — keep the site origin clean.")}</p>
-          {!vault.exists ? (
-            <div className="grid gap-2 md:grid-cols-3"><Input type="password" placeholder={t("Passphrase")} value={pass} onChange={(e) => setPass(e.target.value)} aria-label={t("New passphrase")} /><Input type="password" placeholder={t("Repeat")} value={pass2} onChange={(e) => setPass2(e.target.value)} aria-label={t("Repeat passphrase")} /><Btn v="primary" icon="lock" disabled={pass.length < 8 || pass !== pass2} onClick={async () => { try { await enableVault(pass); setPass(""); setPass2(""); toast("Vault enabled — keys are now saved encrypted", "ok"); } catch (e) { toast((e as Error).message, "error"); } }}>{t("Enable vault (min 8 chars)")}</Btn></div>
-          ) : <div className="flex flex-wrap gap-2"><Btn icon="lock" onClick={lockVault}>{t("Lock")}</Btn><Btn v="danger" onClick={() => { if (confirm("Remove the vault? Keys stay in memory until you close the tab.")) void disableVault().catch((e) => toast((e as Error).message, "error")); }}>{t("Disable vault")}</Btn></div>}
-          <Btn v="danger" icon="trash" onClick={() => { if (confirm("Delete ALL API keys and tokens (memory and vault)?")) void deleteAllKeys().then(() => toast("All keys deleted", "ok")).catch((e) => toast((e as Error).message, "error")); }}>{t("Delete all keys")}</Btn>
+          <p className="text-xs text-muted">{t("API keys and tokens are automatically saved in this browser without encryption and restored after refresh. Anyone with access to this browser profile may read them. Clearing this site's browser data removes them.")}</p>
+          <Btn v="danger" icon="trash" onClick={() => { if (confirm("Delete ALL API keys and tokens from this browser?")) void deleteAllKeys().then(() => toast("All keys deleted", "ok")).catch((e) => toast((e as Error).message, "error")); }}>{t("Delete all keys")}</Btn>
         </Card>
 
         <Card className="space-y-3">
