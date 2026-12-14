@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import App from "../App";
 import { getState, patchSettings } from "../state/store";
 import { createConversation, deleteConversation, undoLast } from "../state/actions";
+import { Field, Input } from "../ui/kit";
 
 beforeAll(() => {
   Object.defineProperty(window, "innerWidth", { value: 1280, writable: true, configurable: true });
@@ -35,6 +36,21 @@ async function mount(): Promise<{ el: HTMLElement; root: Root }> {
 
 const press = (key: string, mods: Partial<KeyboardEventInit> = {}) =>
   act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...mods })); });
+
+describe("form field semantics", () => {
+  it("associates the visible label and hint with its control", async () => {
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    await act(async () => root.render(createElement(Field, { label: "Project name", hint: "Used in this workspace", children: createElement(Input) })));
+    const input = el.querySelector("input")!;
+    expect(input.id).toBeTruthy();
+    expect(el.querySelector("label")?.htmlFor).toBe(input.id);
+    expect(input.getAttribute("aria-describedby")).toBeTruthy();
+    await act(async () => root.unmount());
+    el.remove();
+  });
+});
 
 describe("keyboard shortcuts", () => {
   it("Ctrl+K opens the command palette and Escape closes it", async () => {
