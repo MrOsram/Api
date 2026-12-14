@@ -197,3 +197,18 @@ export function graphForAgentTeam(projectId: string, agents: Agent[], specs: Age
 export function allowedAgentTools(requested: string[], safeToolIds: Set<string>): string[] {
   return [...new Set(requested)].filter((id) => safeToolIds.has(id)).slice(0, 8);
 }
+
+function normalizeIdentity(value: string): string {
+  return value.normalize("NFKC").trim().toLocaleLowerCase().replace(/[\s\p{P}\p{S}]+/gu, " ");
+}
+
+/** Find an existing generated specialist so repeated team plans reuse saved agents, not clones. */
+export function findReusableAutoAgent(spec: Pick<AgentSpec, "role" | "category">, agents: Agent[], projectId: string, excludedIds: ReadonlySet<string> = new Set()): Agent | undefined {
+  const role = normalizeIdentity(spec.role);
+  const category = normalizeIdentity(spec.category || "General");
+  return agents.find((agent) => agent.projectId === projectId
+    && agent.templateId === "auto-generated"
+    && !excludedIds.has(agent.id)
+    && normalizeIdentity(agent.role) === role
+    && normalizeIdentity(agent.category || "General") === category);
+}
