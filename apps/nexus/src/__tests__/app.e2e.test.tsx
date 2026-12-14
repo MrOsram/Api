@@ -85,6 +85,27 @@ describe("app smoke + mocked end-to-end", () => {
     expect(el.textContent).toContain("Hello from gpt-6.3-astra");
   });
 
+  it("sends a message through the actual chat composer and renders the reply", async () => {
+    const cid = createConversation(undefined, { modelKey, mode: "ask" });
+    await act(async () => { patchSettings({ view: "chat", activeConversationId: cid }); });
+    await tick();
+    const textarea = el.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]');
+    expect(textarea).toBeTruthy();
+    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    await act(async () => {
+      setValue.call(textarea, "Send from the mobile composer");
+      textarea!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(textarea!.value).toBe("Send from the mobile composer");
+    const send = el.querySelector<HTMLButtonElement>('button[aria-label="Send"]');
+    expect(send).toBeTruthy();
+    await act(async () => { send!.click(); });
+    await waitFor(() => getState().conversations[cid].messages.some((m) => m.role === "assistant" && !m.streaming));
+    const messages = getState().conversations[cid].messages;
+    expect(messages[0]).toMatchObject({ role: "user", content: "Send from the mobile composer" });
+    expect(messages[1]).toMatchObject({ role: "assistant", content: "Hello from gpt-6.3-astra" });
+  });
+
   it("opens the model chooser with searchable provider groups, selected state and correct RTL/LTR alignment", async () => {
     const originalWidth = window.innerWidth;
     Object.defineProperty(window, "innerWidth", { value: 375, writable: true, configurable: true });

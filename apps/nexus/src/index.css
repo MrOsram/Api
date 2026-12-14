@@ -63,9 +63,12 @@ code, kbd, samp, pre, .font-mono { font-variant-numeric: tabular-nums; }
 /* ---- composer -------------------------------------------------------------- */
 .composer-box { transition: border-color .15s ease, box-shadow .15s ease; }
 .composer-box:focus-within {
-  border-color: color-mix(in oklab, var(--accent) 55%, transparent);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 13%, transparent), 0 12px 28px -18px color-mix(in oklab, var(--accent) 60%, transparent);
+  border-color: color-mix(in oklab, var(--accent) 42%, var(--line));
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 8%, transparent), 0 12px 28px -18px color-mix(in oklab, var(--accent) 42%, transparent);
 }
+/* The composer container supplies the focus indicator; avoid a second, oversized
+   purple outline around the textarea on mobile keyboards. */
+.composer-box textarea:focus-visible { outline: none; }
 
 html[data-density="compact"] .dens { padding-block: 0.25rem; }
 html[data-reduced="1"] *, html[data-reduced="1"] *::before { animation: none !important; transition: none !important; }
