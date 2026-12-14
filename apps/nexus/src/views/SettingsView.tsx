@@ -4,6 +4,7 @@ import { exportData, importData, updateProject, wipeEverything } from "../state/
 import { Badge, Btn, Card, Field, Input, Page, Row, Select, Textarea, Toggle, useT } from "../ui/kit";
 import { cn } from "../utils/cn";
 import { maskKey } from "../core/crypto";
+import { PersonalAccountCard } from "../ui/PersonalAccountCard";
 
 const ACCENTS = ["#8b5cf6", "#6366f1", "#38bdf8", "#14b8a6", "#22c55e", "#f59e0b", "#f97316", "#f43f5e", "#ec4899"];
 const download = (name: string, data: unknown) => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
@@ -18,6 +19,7 @@ export function SettingsView() {
   return (
     <Page title={t("Settings")} sub={t("Everything is stored locally in this browser")}>
       <div className="mx-auto max-w-3xl space-y-5 p-4 sm:p-7">
+        <PersonalAccountCard />
         <Card>
           <h2 className="mb-1 font-semibold">{t("Appearance")}</h2>
           <Row label={t("Theme")}><Select value={st.theme} onChange={(e) => patchSettings({ theme: e.target.value as "dark" | "light" })} className="w-36"><option value="dark">{t("Dark")}</option><option value="light">{t("Light")}</option></Select></Row>

@@ -3,6 +3,7 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { handleMcp } from './video-tools.mjs';
+import { AccountStore, accountError } from './accounts.mjs';
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -26,6 +27,7 @@ if (!TOKEN || TOKEN.length < 24) {
 }
 
 await mkdir(DATA_DIR, { recursive: true, mode: 0o700 });
+const accounts = await new AccountStore(DATA_DIR).init();
 try { jobs = JSON.parse(await readFile(STORE, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
 for (const job of jobs) if (job.status === 'running') { job.status = 'queued'; job.runAt = Date.now(); }
 const persist = () => {
@@ -46,9 +48,13 @@ const send = (res, status, payload, origin) => {
   res.writeHead(status, headers);
   res.end(status === 204 ? '' : JSON.stringify(payload));
 };
-async function body(req) {
-  let raw = ''; for await (const chunk of req) { raw += chunk; if (raw.length > MAX_BODY) throw Object.assign(new Error('Request too large'), { status: 413 }); }
-  try { return JSON.parse(raw || '{}'); } catch { throw Object.assign(new Error('Invalid JSON'), { status: 400 }); }
+async function body(req, maxBytes = MAX_BODY) {
+  let raw = ''; for await (const chunk of req) { raw += chunk; if (Buffer.byteLength(raw) > maxBytes) throw Object.assign(new Error('Request too large'), { status: 413 }); }
+  try {
+    const parsed = JSON.parse(raw || '{}');
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Expected a JSON object.');
+    return parsed;
+  } catch { throw Object.assign(new Error('Invalid JSON object.'), { status: 400 }); }
 }
 const worker = async (job) => {
   const { apiUrl, apiKey, model, messages, protocol = 'openai-chat', maxOutput = 2048 } = job.input;
@@ -94,11 +100,59 @@ async function runQueue() {
 }
 setInterval(() => runQueue().catch(e => console.error('Queue error:', e)), 250).unref();
 
+const authAttempts = new Map();
 const server = http.createServer(async (req, res) => {
   const reply = (status, payload) => send(res, status, payload, req.headers.origin);
   if (req.method === 'OPTIONS') return reply(204, {});
-  if (req.url === '/health' && req.method === 'GET') return reply( 200, { ok: true, service: 'aroman-job-backend' });
-  if (!safeEqual((req.headers.authorization || '').replace(/^Bearer\s+/i, ''), TOKEN)) return reply(401, { error: 'Unauthorized' });
+  if (req.url === '/health' && req.method === 'GET') return reply(200, { ok: true, service: 'aroman-job-backend' });
+  const accountToken = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  const requestUrl = new URL(req.url, 'http://backend');
+  const authRoute = requestUrl.pathname === '/v1/auth/register' || requestUrl.pathname === '/v1/auth/login';
+  if (authRoute && req.method === 'POST') {
+    const ip = req.socket.remoteAddress || 'unknown';
+    const now = Date.now();
+    const attempts = (authAttempts.get(ip) || []).filter((at) => at > now - 60_000);
+    if (attempts.length >= 20) return reply(429, { error: 'Too many sign-in attempts. Try again in a minute.' });
+    attempts.push(now); authAttempts.set(ip, attempts);
+    try {
+      const input = await body(req);
+      const isRegister = requestUrl.pathname.endsWith('/register');
+      const result = isRegister ? await accounts.register(input.email, input.password) : await accounts.login(input.email, input.password);
+      return reply(isRegister ? 201 : 200, result);
+    } catch (error) { return reply(error.status || 500, accountError(error)); }
+  }
+  if (requestUrl.pathname.startsWith('/v1/account/') || requestUrl.pathname === '/v1/auth/session' || requestUrl.pathname === '/v1/workspace') {
+    const account = accounts.authenticate(accountToken);
+    if (!account) return reply(401, { error: 'Sign in to your personal workspace.' });
+    try {
+      if (requestUrl.pathname === '/v1/auth/session' && req.method === 'DELETE') {
+        await accounts.logout(account, accountToken);
+        return reply(200, { ok: true });
+      }
+      if (requestUrl.pathname === '/v1/auth/session' && req.method === 'GET') return reply(200, { id: account.id, email: account.email });
+      if (requestUrl.pathname === '/v1/workspace' && req.method === 'GET') return reply(200, await accounts.getWorkspace(account));
+      if (requestUrl.pathname === '/v1/workspace' && req.method === 'PUT') {
+        const input = await body(req, 6 * 1024 * 1024);
+        return reply(200, await accounts.putWorkspace(account, input.workspace, input.version));
+      }
+      const provider = requestUrl.pathname.match(/^\/v1\/account\/providers\/([a-zA-Z0-9._-]{1,80})(?:\/key)?$/);
+      if (provider) {
+        const id = decodeURIComponent(provider[1]);
+        const keyPath = requestUrl.pathname.endsWith('/key');
+        if (keyPath && req.method === 'GET') {
+          const result = await accounts.getProviderKey(account, id);
+          return result ? reply(200, result) : reply(404, { error: 'Provider API key not found.' });
+        }
+        if (!keyPath && req.method === 'PUT') return reply(200, { provider: await accounts.putProvider(account, id, await body(req)) });
+        if (!keyPath && req.method === 'DELETE') return accounts.deleteProvider(account, id) ? reply(200, { ok: true }) : reply(404, { error: 'Provider not found.' });
+      }
+      if (requestUrl.pathname === '/v1/account/providers' && req.method === 'GET') return reply(200, { providers: accounts.listProviders(account) });
+      return reply(404, { error: 'Not found.' });
+    } catch (error) { return reply(error.status || 500, accountError(error)); }
+  }
+  const serviceAccess = safeEqual(accountToken, TOKEN);
+  const userAccount = accounts.authenticate(accountToken);
+  if (!serviceAccess && !userAccount) return reply(401, { error: 'Unauthorized' });
   if (req.url === '/mcp' && req.method === 'POST') return handleMcp(req, res, send, body);
   try {
     const url = new URL(req.url, 'http://backend');
@@ -119,18 +173,18 @@ const server = http.createServer(async (req, res) => {
       if (MAX_JOBS > 0 && jobs.length >= MAX_JOBS) return reply(429, { error: 'Configured job capacity reached. Retry later.' });
       const serializedMessages = JSON.stringify(input.messages);
       if (serializedMessages.length > MAX_MESSAGES_CHARS || input.messages.some(m => !m || !['system', 'user', 'assistant', 'tool'].includes(m.role) || typeof m.content !== 'string')) return reply(400, { error: 'Messages are invalid or exceed the 500 KB limit.' });
-      const job = { id: randomUUID(), status: 'queued', attempts: 0, createdAt: new Date().toISOString(), runAt: Date.now(), input: { apiUrl: endpoint.toString(), apiKey: input.apiKey, model: preset?.modelStyle === 'dash' ? input.model.replace(/\\./g, '-').replace(/_/g, '-') : input.model, protocol, maxOutput: Math.min(8192, Math.max(1, Number(input.maxOutput) || 2048)), messages: input.messages, headers: input.headers && typeof input.headers === 'object' && !Array.isArray(input.headers) ? input.headers : {} } };
+      const job = { id: randomUUID(), ownerId: userAccount?.id || null, status: 'queued', attempts: 0, createdAt: new Date().toISOString(), runAt: Date.now(), input: { apiUrl: endpoint.toString(), apiKey: input.apiKey, model: preset?.modelStyle === 'dash' ? input.model.replace(/\./g, '-').replace(/_/g, '-') : input.model, protocol, maxOutput: Math.min(8192, Math.max(1, Number(input.maxOutput) || 2048)), messages: input.messages, headers: input.headers && typeof input.headers === 'object' && !Array.isArray(input.headers) ? input.headers : {} } };
       jobs.push(job); await persist();
       return reply( 202, { id: job.id, status: job.status });
     }
     const match = url.pathname.match(/^\/v1\/jobs\/([0-9a-f-]+)$/i);
     if (match) {
-      const job = jobs.find(j => j.id === match[1]);
+      const job = jobs.find(j => j.id === match[1] && (serviceAccess || j.ownerId === userAccount?.id));
       if (!job) return reply( 404, { error: 'Job not found.' });
       if (req.method === 'DELETE' && ['queued', 'running'].includes(job.status)) { job.cancelRequested = true; if (job.status === 'queued') job.status = 'cancelled'; await persist(); return reply( 200, { id: job.id, status: job.status }); }
-      if (req.method === 'GET') { const { input, ...publicJob } = job; return reply( 200, { ...publicJob, result: job.result }); }
+      if (req.method === 'GET') { const { input, ownerId, ...publicJob } = job; return reply( 200, { ...publicJob, result: job.result }); }
     }
-    if (url.pathname === '/v1/jobs' && req.method === 'GET') return reply( 200, { jobs: jobs.slice(-100).reverse().map(({ input, ...j }) => j) });
+    if (url.pathname === '/v1/jobs' && req.method === 'GET') return reply(200, { jobs: jobs.filter(j => serviceAccess || j.ownerId === userAccount?.id).slice(-100).reverse().map(({ input, ownerId, ...j }) => j) });
     return reply( 404, { error: 'Not found.' });
   } catch (error) { return reply( error.status || 500, { error: error.status ? error.message : 'Internal server error.' }); }
 });

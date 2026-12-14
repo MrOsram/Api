@@ -1,6 +1,8 @@
-# Aroman background worker and video-tool MCP server (opt-in)
+# Aroman personal-workspace and background service (opt-in)
 
-A standalone Node.js 20+ service that accepts jobs for OpenAI-compatible Chat Completions, OpenAI Responses, and Anthropic Messages APIs, and executes them even after the submitting browser/phone disconnects. This is a remote job runner, **not** a server-side version of the full Aroman agent runtime: browser tools, local files, streaming, multi-step orchestration, and UI integration are not provided yet. The `provider` aliases `miarouter`, `coarena`, and `coarena-anthropic` preconfigure the providers' documented base endpoints and convert model IDs to dash style. You may also pass a full `apiUrl` to use custom endpoints. Other providers can use the supported wire protocols directly. The static Pages app continues to run entirely locally unless a caller explicitly uses this service.
+A standalone Node.js 20+ backend provides individual accounts, tenant-isolated workspace snapshots, a per-account encrypted API-key vault, account-scoped jobs, and the optional background job runner and video-tool MCP server. Every person creates their own account and manually supplies their own provider API keys; there are no shared or preloaded user keys. API keys are encrypted at rest with a private 32-byte key in `DATA_DIR/encryption.key`, and the API returns a key only to its authenticated owner on the explicit `/key` route. Workspace snapshots are isolated by account and protected with optimistic version checks.
+
+The browser workspace remains local-first by default. The service is opt-in; its REST API can be used independently. This is **not** a server-side copy of the full Aroman runtime: browser tools, local files, and the UI's multi-step orchestration still run in the browser. The `provider` aliases `miarouter`, `coarena`, and `coarena-anthropic` preconfigure their endpoints for background jobs; other providers can use the supported protocols directly.
 
 ## Deploy
 
@@ -14,9 +16,9 @@ export AROMAN_ALLOWED_ORIGINS=https://your-workspace.example
 node apps/nexus/backend/server.mjs
 ```
 
-Run behind a TLS reverse proxy on an always-on host; bind only through your infrastructure firewall. `DATA_DIR` must be private durable storage and backed up securely. The service writes an atomic JSON snapshot with restrictive file permissions. It is a **single-process** queue; do not run multiple replicas against one data directory. Use a strong unique token, rotate it as an operational secret, and never put it in public client-side source. For production multi-user use, place an authenticated application gateway in front; the current bearer token is shared service-level authentication, not user identity or tenant isolation.
+Run behind a TLS reverse proxy on an always-on host; bind only through your infrastructure firewall. `DATA_DIR` must be private durable storage and backed up securely. Accounts and jobs use atomic JSON snapshots; the service is a **single-process** queue and store, so do not run multiple replicas against one data directory. Protect the full data volume: `encryption.key` is required to decrypt users' provider keys and must be included in protected backups. Use a strong unique `AROMAN_BACKEND_TOKEN` for trusted operator/MCP access; never put it in public client-side source. End users authenticate with their own account tokens, which are distinct from the operator token. Add TLS, monitoring, backup/restore drills, and retention policies before public production deployment.
 
-Config: `HOST` (default `0.0.0.0`), `PORT` (8787), `DATA_DIR` (`./data`), `AROMAN_BACKEND_TOKEN` (required, 24+ chars), `AROMAN_ALLOWED_ORIGINS` (optional exact origin list), `MAX_JOBS` (0 = unlimited admission, default), and `WORKER_CONCURRENCY` (default 4). The queue accepts an unbounded number of jobs by default and executes up to the configured worker concurrency; request bodies are capped at 1 MiB, messages at 500 KiB, provider requests time out at 120 seconds, and transient failures retry up to three attempts. Completed/failed job API keys are erased from the queue record; pending keys necessarily persist until execution. Keep the data volume access-controlled and encrypted at rest. Jobs/results may contain sensitive prompt data.
+Config: `HOST` (default `0.0.0.0`), `PORT` (8787), `DATA_DIR` (`./data`), `AROMAN_BACKEND_TOKEN` (required, 24+ chars), `AROMAN_ALLOWED_ORIGINS` (optional exact origin list), `MAX_JOBS` (0 = unlimited admission, default), and `WORKER_CONCURRENCY` (default 4). Sign-in and registration are rate-limited per source IP in process memory. Account passwords are stored as scrypt hashes; sessions expire after 30 days and only token hashes are persisted. The service key-vault uses AES-256-GCM. The queue accepts an unbounded number of jobs by default and executes up to the configured worker concurrency; request bodies are capped at 1 MiB (workspace sync permits 6 MiB), messages at 500 KiB, provider requests time out at 120 seconds, and transient failures retry up to three attempts. Completed/failed job API keys are erased from the queue record; pending keys necessarily persist until execution. Jobs/results may contain sensitive prompt data.
 
 ## Run actual local media tools
 
@@ -35,12 +37,31 @@ Current executable MCP tools: capability check, ffprobe metadata, Whisper transc
 
 ## API
 
-Except `GET /health`, routes require `Authorization: Bearer <token>`. `POST /mcp` uses MCP JSON-RPC `initialize`, `tools/list`, and `tools/call`.
+All `/v1/account/*`, `/v1/workspace`, and `/v1/jobs` routes use `Authorization: Bearer <personal-account-token>`. The `AROMAN_BACKEND_TOKEN` remains for trusted operator/MCP access and can inspect all jobs; do not expose it to end users. `GET /health` is public. `POST /mcp` uses MCP JSON-RPC `initialize`, `tools/list`, and `tools/call` with the operator token.
 
-- `GET /health` — liveness only (does not expose secrets or queue contents).
-- `POST /v1/jobs` — JSON `{ "apiUrl":"https://provider.example/v1/chat/completions", "apiKey":"...", "model":"...", "protocol":"openai-chat", "messages":[{"role":"user","content":"..."}] }`; returns `202 {id,status}`. `protocol` may be `openai-chat` (default), `openai-responses`, or `anthropic-messages`; `apiUrl` must be that protocol's full request endpoint unless using `provider: "miarouter"`, `"coarena"`, or `"coarena-anthropic"`, which supply the endpoint and protocol automatically. Optional `maxOutput` and provider-specific `headers` are also accepted.
+### Personal accounts and workspace
+
+- `POST /v1/auth/register` — JSON `{ "email":"person@example.com", "password":"at least 12 characters" }`; returns a random personal bearer token and account identity. Every person registers separately.
+- `POST /v1/auth/login` — same JSON; returns a new token. Failed login uses a generic error.
+- `GET /v1/auth/session` — returns the current account identity.
+- `DELETE /v1/auth/session` — revokes the current bearer token.
+- `GET /v1/workspace` — returns only this account's `{workspace, version, updatedAt}`.
+- `PUT /v1/workspace` — JSON `{ "workspace": { ... }, "version": 0 }`; creates/replaces only the signed-in account's snapshot. Send the version last read; a stale version receives `409` rather than overwriting another device's changes. 5 MiB workspace data limit.
+
+### Personal provider API keys
+
+Provider keys are never auto-created, guessed, or shared: a user must manually submit each one over HTTPS.
+
+- `PUT /v1/account/providers/:providerId` — JSON `{ "apiKey":"user-supplied-key", "baseUrl":"https://api.example/v1", "protocol":"openai-chat" }`. Replaces this account's key for that provider. Allowed protocols are `openai-chat`, `openai-responses`, and `anthropic-messages`. A localhost endpoint is permitted only for development.
+- `GET /v1/account/providers` — this account's provider IDs, endpoint, protocol, update time, and masked key hint; never returns the key.
+- `GET /v1/account/providers/:providerId/key` — explicit retrieval of the decrypted key for its owner only.
+- `DELETE /v1/account/providers/:providerId` — removes only this account's key.
+
+### Background jobs
+
+- `POST /v1/jobs` — JSON `{ "apiUrl":"https://provider.example/v1/chat/completions", "apiKey":"...", "model":"...", "protocol":"openai-chat", "messages":[{"role":"user","content":"..."}] }`; returns `202 {id,status}`. `protocol` may be `openai-chat` (default), `openai-responses`, or `anthropic-messages`; `apiUrl` must be that protocol's full request endpoint unless using `provider: "miarouter"`, `"coarena"`, or `"coarena-anthropic"`, which supply the endpoint and protocol automatically. Optional `maxOutput` and provider-specific `headers` are also accepted. Personal users can only read, cancel, or list their own jobs; the trusted operator token has administrative access.
 - `GET /v1/jobs/:id` — status, timestamps, attempts, result or sanitized failure.
 - `DELETE /v1/jobs/:id` — cancels queued work. A running network request cannot be interrupted.
-- `GET /v1/jobs` — most recent 100 job metadata.
+- `GET /v1/jobs` — most recent 100 jobs owned by this account.
 
-Each person supplies their own provider endpoint, model, and key; no provider credentials are bundled. Provider URL must use HTTPS (localhost is permitted for development). Treat the backend as trusted with submitted credentials and content. The current storage backend is a simple atomic JSON snapshot, suitable only for a modest single-process installation: although admission is unbounded, disk and memory are finite and each update rewrites the snapshot. For sustained/high-volume workloads, replace it with a transactional database and durable distributed queue, and add per-user auth, tenant isolation, retention/cleanup, audit/metrics, encrypted secret handling, SSRF controls, and operational alerting before multi-tenant production use. Run the backend smoke/integration test with `npm run test:backend`.
+Provider URLs must use HTTPS (localhost is permitted for development). Treat the backend as trusted with submitted credentials and content. The current storage backend is a simple atomic JSON snapshot, suitable for a modest single-process installation: disk and memory are finite and each update rewrites the snapshot. For sustained/high-volume workloads, replace it with a transactional database and durable distributed queue, and add retention/cleanup, audit/metrics, account recovery, and operational alerting. Run the backend smoke/integration test with `npm run test:backend`.
