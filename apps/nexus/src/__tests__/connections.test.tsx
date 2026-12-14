@@ -10,6 +10,12 @@ import { boot, connectGithub, connectionOf, disconnectGithub, getState, githubTo
 import { SERVICES, connId, capabilityChips, secretName } from "../core/connections";
 import { prefillTokenUrl, tokenKind } from "../core/githubAccount";
 
+const durableStorageMock = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("../core/storage", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../core/storage")>()),
+  hasDurableStorage: durableStorageMock,
+}));
+
 beforeAll(() => {
   Object.defineProperty(window, "innerWidth", { value: 1280, writable: true, configurable: true });
   Object.defineProperty(window, "innerHeight", { value: 900, writable: true, configurable: true });
@@ -58,6 +64,7 @@ function mockGithubUser(opts: { ok?: boolean; login?: string; scopes?: string; l
 }
 
 afterEach(async () => {
+  durableStorageMock.mockResolvedValue(true);
   vi.restoreAllMocks();
   for (const c of Object.values(getState().connections)) { await act(async () => { await disconnectGithub(c.projectId); }); }
   setSecret("github", undefined);
@@ -352,6 +359,15 @@ describe("per-project token resolution in the engine", () => {
 });
 
 describe("workspace lifecycle", () => {
+  it("refuses to claim encrypted credentials are persistent when IndexedDB is unavailable", async () => {
+    await ensureBooted();
+    durableStorageMock.mockResolvedValueOnce(false);
+    const { enableVault } = await import("../state/store");
+    await expect(enableVault("correct horse battery")).rejects.toThrow(/IndexedDB is unavailable/i);
+    expect(getState().vault.exists).toBe(false);
+    expect(getState().settings.persistSecrets).toBe(false);
+  });
+
   it("does not claim a GitHub token was connected when a configured vault cannot save it", async () => {
     await ensureBooted();
     const { enableVault, lockVault } = await import("../state/store");
@@ -362,6 +378,19 @@ describe("workspace lifecycle", () => {
     await expect(connectGithub(pid, "github_pat_11ABCDEFG0123456789", "read")).rejects.toThrow(/vault is not unlocked/i);
     expect(githubToken(pid)).toBeUndefined();
     expect(connectionOf("github", pid)).toBeUndefined();
+  });
+
+  it("awaits provider-key vault writes and rejects writes made after continuing without keys", async () => {
+    await ensureBooted();
+    const { enableVault, lockVault, saveSecret, unlockVault } = await import("../state/store");
+    await enableVault("correct horse battery");
+    await saveSecret("provider:sample", "sample-provider-key");
+    lockVault();
+    await act(async () => { await unlockVault("correct horse battery"); });
+    expect(getState().secrets["provider:sample"]).toBe("sample-provider-key");
+    lockVault();
+    await expect(saveSecret("provider:sample", "another-key")).rejects.toThrow(/vault is not unlocked/i);
+    expect(getState().secrets["provider:sample"]).toBeUndefined();
   });
 
   it("survives a reload with its secrets when the vault is enabled (the pre-existing path)", async () => {

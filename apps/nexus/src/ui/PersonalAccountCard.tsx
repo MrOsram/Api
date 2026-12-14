@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { COLLS, getState, setSecret, type State, useStore } from "../state/store";
+import { COLLS, getState, saveSecret, type State, useStore } from "../state/store";
 import { applyWorkspace, beginWorkspaceSync, normalizedWorkspace, sameWorkspace, stopWorkspaceSync, workspaceSnapshot } from "../state/backendSync";
 import { Btn, Card, Field, Input, useT } from "./kit";
 
@@ -188,7 +188,7 @@ export function PersonalAccountCard() {
       let imported = 0;
       for (const provider of result.providers) {
         const secret = await callApi<{ apiKey: string }>(base, token, `/v1/account/providers/${encodeURIComponent(provider.id)}/key`);
-        setSecret(`provider:${provider.id}`, secret.apiKey);
+        await saveSecret(`provider:${provider.id}`, secret.apiKey);
         imported++;
       }
       setMessage(t("Imported {count} provider keys from the encrypted account vault.").replace("{count}", String(imported)));

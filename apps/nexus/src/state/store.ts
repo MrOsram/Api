@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { Agent, Connection, ConnectionAccess, ConnectionService, Conversation, CustomTool, Graph, MediaItem, ModelInfo, Project, ProviderConn, RepoRef, Report, Run, Settings, Skill, ToolConfig, ToolLog, UsageRecord } from "../core/types";
 import { LIBRARY_SKILLS } from "../core/library";
-import { delDoc, getAll, getDoc, putMany, setDoc } from "../core/storage";
+import { delDoc, getAll, getDoc, hasDurableStorage, putMany, setDoc } from "../core/storage";
 import { decryptSecrets, encryptSecrets, type VaultBlob } from "../core/crypto";
 import { setDeps } from "../core/deps";
 import { requestApproval } from "../core/permissions";
@@ -28,8 +28,12 @@ export interface State {
   bootError?: string;
   /** Last successful IndexedDB write — drives the "saved" indicator. */
   savedAt?: number;
+  /** Whether local writes can survive a reload (false means volatile memory fallback). */
+  storageDurable?: boolean;
   /** True while a local IndexedDB write is queued or in flight. */
   saving?: boolean;
+  /** Last local persistence error; never mark data saved after a failed write. */
+  storageError?: string;
   /** Status of the optional account-backed workspace sync. */
   backendSync?: { status: "syncing" | "synced" | "conflict" | "error" | "offline"; version: number; error?: string };
   toast?: { id: number; text: string; kind: "info" | "error" | "ok" };
@@ -79,16 +83,32 @@ function track(prev: State, next: State) {
   if (dirty.size && !timer) timer = setTimeout(flush, 500);
 }
 async function flush() {
+  if (state.saving) return;
   timer = undefined;
   const jobs = [...dirty.entries()];
   dirty.clear();
-  setState({ saving: true });
+  setState({ saving: true, storageError: undefined });
+  const failures: string[] = [];
+  clearTimeout(settingsTimer);
+  settingsTimer = undefined;
+  try { await setDoc("meta/settings", state.settings); }
+  catch (e) { failures.push(e instanceof Error ? e.message : String(e)); }
   for (const [c, d] of jobs) {
     const cur = state[c] as M<unknown>;
-    try { await putMany(c, [...d.put].filter((k) => k in cur).map((id) => ({ id, value: cur[id] })), [...d.del]); } catch { /* quota: keep running in-memory */ }
+    try {
+      await putMany(c, [...d.put].filter((k) => k in cur).map((id) => ({ id, value: cur[id] })), [...d.del]);
+    } catch (e) {
+      failures.push(e instanceof Error ? e.message : String(e));
+      const retry = dirty.get(c) ?? { put: new Set<string>(), del: new Set<string>() };
+      const latest = state[c] as M<unknown>;
+      for (const id of d.put) if (id in latest) { retry.put.add(id); retry.del.delete(id); }
+      for (const id of d.del) if (!(id in latest)) { retry.del.add(id); retry.put.delete(id); }
+      dirty.set(c, retry);
+    }
   }
-  // a queue that refilled while we were writing keeps the indicator honest
-  setState({ saving: dirty.size > 0, savedAt: Date.now() });
+  // Only a confirmed write earns the SAVED indicator; failed changes remain queued for retry.
+  setState({ saving: false, savedAt: failures.length ? state.savedAt : Date.now(), storageError: failures.length ? failures.join("; ") : undefined });
+  if (dirty.size && !failures.length && !timer) timer = setTimeout(flush, 500);
 }
 export const flushNow = () => flush();
 
@@ -97,7 +117,10 @@ export function setState(p: Partial<State> | ((s: State) => Partial<State>)) {
   state = { ...state, ...(typeof p === "function" ? p(state) : p) };
   if (state.ready) {
     track(prev, state);
-    if (prev.settings !== state.settings) { clearTimeout(settingsTimer); settingsTimer = setTimeout(() => setDoc("meta/settings", state.settings), 300); }
+    if (prev.settings !== state.settings) {
+      clearTimeout(settingsTimer);
+      settingsTimer = setTimeout(() => { void setDoc("meta/settings", state.settings).catch((e) => setState({ storageError: e instanceof Error ? e.message : String(e) })); }, 300);
+    }
     if (prev.secrets !== state.secrets && state.settings.persistSecrets && vaultPass && !state.vault.locked) {
       clearTimeout(vaultTimer);
       vaultTimer = setTimeout(() => { void saveVault().catch(() => toast("Could not save encrypted tokens. Check browser storage and try again.", "error")); }, 400);
@@ -125,16 +148,25 @@ export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().to
 // ---- vault (encrypted secrets) ----
 async function saveVault() {
   if (!vaultPass) return;
+  if (!await hasDurableStorage()) throw new Error("IndexedDB is unavailable; encrypted credentials cannot survive a reload in this browser.");
   const prev = await getDoc<VaultBlob>("meta/vault");
   await setDoc("meta/vault", await encryptSecrets(state.secrets, vaultPass, prev?.salt));
 }
 export async function enableVault(pass: string) {
+  if (!await hasDurableStorage()) throw new Error("IndexedDB is unavailable; encrypted credentials cannot survive a reload in this browser.");
+  const previousPass = vaultPass;
   vaultPass = pass;
-  await setDoc("meta/vault", await encryptSecrets(state.secrets, pass));
+  try { await setDoc("meta/vault", await encryptSecrets(state.secrets, pass)); }
+  catch (e) { vaultPass = previousPass; throw e; }
   patchSettings({ persistSecrets: true });
   setState({ vault: { exists: true, locked: false } });
 }
-export async function disableVault() { vaultPass = null; await delDoc("meta/vault"); patchSettings({ persistSecrets: false }); setState({ vault: { exists: false, locked: false } }); }
+export async function disableVault() {
+  await delDoc("meta/vault");
+  vaultPass = null;
+  patchSettings({ persistSecrets: false });
+  setState({ vault: { exists: false, locked: false } });
+}
 export function lockVault() { if (!state.vault.exists) return; vaultPass = null; setState({ secrets: {}, vault: { exists: true, locked: true } }); }
 export async function unlockVault(pass: string) {
   const blob = await getDoc<VaultBlob>("meta/vault");
@@ -145,6 +177,22 @@ export async function unlockVault(pass: string) {
 }
 export function setSecret(name: string, value: string | undefined) {
   setState((s) => { const n = { ...s.secrets }; if (value) n[name] = value; else delete n[name]; return { secrets: n }; });
+}
+/** Set a credential and wait for encrypted persistence when the vault is enabled. */
+export async function saveSecret(name: string, value: string | undefined) {
+  const persistNow = state.settings.persistSecrets && state.vault.exists;
+  if (persistNow && (!vaultPass || state.vault.locked)) {
+    throw new Error("The encrypted vault is not unlocked. Unlock it before saving credentials.");
+  }
+  const previous = state.secrets[name];
+  setSecret(name, value);
+  if (!persistNow) return;
+  clearTimeout(vaultTimer);
+  try { await saveVault(); }
+  catch (e) {
+    setSecret(name, previous);
+    throw new Error(`The credential could not be saved to the encrypted vault: ${(e as Error).message}`);
+  }
 }
 export const connectionOf = (service: ConnectionService, projectId?: string) =>
   projectId ? findConnection(state.connections, service, projectId) : undefined;
@@ -201,20 +249,8 @@ export async function connectGithub(projectId: string, token: string, accessOrOp
     warn = "This classic token has no scope that allows writing (needs “repo”), so it was saved as read-only. Create a new token on the grant page, or paste one that includes “repo”.";
   }
   const secretKey = secretName("github", projectId);
-  const previousSecret = state.secrets[secretKey];
-  const persistNow = state.settings.persistSecrets && state.vault.exists;
-  if (persistNow && (!vaultPass || state.vault.locked)) {
-    throw new Error("The encrypted vault is not unlocked. Unlock it before connecting GitHub so the verified token can be saved.");
-  }
-  setSecret(secretKey, token.trim());
-  if (persistNow) {
-    clearTimeout(vaultTimer);
-    try { await saveVault(); }
-    catch (e) {
-      setSecret(secretKey, previousSecret);
-      throw new Error(`GitHub verified the token, but the encrypted vault could not save it: ${(e as Error).message}`);
-    }
-  }
+  try { await saveSecret(secretKey, token.trim()); }
+  catch (e) { throw new Error(`GitHub verified the token, but it could not be saved: ${(e as Error).message}`); }
   const now = Date.now();
   const rec: Connection = {
     id, service: "github", projectId,
@@ -381,6 +417,7 @@ async function loadWorkspace() {
   await Promise.all(COLLS.map(async (c) => { (loaded as Record<string, unknown>)[c] = await getAll(c); }));
   const settings = { ...defaultSettings, ...(await getDoc<Settings>("meta/settings")) };
   const vault = await getDoc<VaultBlob>("meta/vault");
+  const storageDurable = await hasDurableStorage();
   let projects = (loaded.projects ?? {}) as M<Project>;
   if (!Object.keys(projects).length) {
     const id = uid();
@@ -402,7 +439,7 @@ async function loadWorkspace() {
   // reviewed here. Imported skills are the ones that need inspecting first.
   const skills = { ...((loaded.skills ?? {}) as M<Skill>) };
   for (const s of seedLibrarySkills()) if (!Object.values(skills).some((x) => x.name === s.name)) skills[s.id] = s;
-  state = { ...state, ...loaded, skills, runs, projects, settings, ready: true, vault: { exists: !!vault, locked: !!vault } } as State;
+  state = { ...state, ...loaded, skills, runs, projects, settings, ready: true, storageDurable, vault: { exists: !!vault, locked: !!vault } } as State;
   dirty.set("projects", { put: new Set(Object.keys(projects)), del: new Set() });
   timer = setTimeout(flush, 100);
   listeners.forEach((l) => l());
