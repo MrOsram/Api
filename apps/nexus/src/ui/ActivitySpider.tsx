@@ -7,18 +7,12 @@ type Point = { x: number; y: number };
 type Leg = { side: -1 | 1; root: Point; index: number };
 const TAU = Math.PI * 2;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const angleMix = (a: number, b: number, t: number) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
 export function gaitPhaseAfterDistance(phase: number, distance: number, stepLength: number) {
   return (phase + Math.max(0, distance) / Math.max(1, stepLength) * TAU) % TAU;
 }
-export function legStepAtPhase(phase: number, stride: number, liftHeight: number) {
-  const cycle = ((phase % TAU) + TAU) % TAU;
-  if (cycle < Math.PI) return { offset: stride - (cycle / Math.PI) * stride * 2, lift: 0 };
-  const swing = (cycle - Math.PI) / Math.PI;
-  const eased = swing * swing * (3 - 2 * swing);
-  return { offset: -stride + eased * stride * 2, lift: Math.sin(swing * Math.PI) * liftHeight };
-}
-const LEG_LAYOUT: Leg[] = ([-1, 1] as const).flatMap((side) => Array.from({ length: 4 }, (_, index) => ({ side, index, root: { x: 4.5 - index * 3, y: side * 2.8 } })));
+const LEG_LAYOUT: Leg[] = ([-1, 1] as const).flatMap((side) => Array.from({ length: 4 }, (_, index) => ({ side, index, root: { x: 3.3 - index * 2.15, y: side * 2.05 } })));
 
 export function fleeTarget(spider: Point, pointer: Point, width: number, height: number, heading: number, distance = 320) {
   let dx = spider.x - pointer.x, dy = spider.y - pointer.y;
@@ -40,71 +34,72 @@ export function solveLegJoint(hip: Point, foot: Point, l1: number, l2: number, b
   return { x: hip.x + ux * along - uy * across, y: hip.y + uy * along + ux * across };
 }
 
-function drawSpider(ctx: CanvasRenderingContext2D, x: number, y: number, heading: number, gait: number, speed: number, mode: Exclude<Mode, "disabled">, time: number) {
-  const size = innerWidth >= 1280 ? 1.42 : innerWidth >= 768 ? 1.28 : 1.12;
-  const color = mode === "alert" ? "#ff3c46" : mode === "scared" ? "#ff545c" : mode === "thinking" ? "#ff3447" : mode === "waiting" ? "#d5d5dc" : "#f7f7fa";
-  const glow = mode === "alert" ? "rgba(255,40,55,.7)" : mode === "scared" ? "rgba(255,45,55,.62)" : "rgba(255,45,55,.32)";
-  const pulse = .82 + .18 * Math.sin(time * (mode === "active" ? 9 : mode === "thinking" ? 5 : 2));
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(heading);
-  ctx.scale(size * 1.3, size * 1.3);
-  ctx.translate(0, Math.sin(time * (mode === "active" ? 10 : mode === "thinking" ? 6 : 3)) * (mode === "active" ? .45 : .24));
+function limb(ctx: CanvasRenderingContext2D, hip: Point, foot: Point, l1: number, l2: number, bend: number, phase: number) {
+  const joint = solveLegJoint(hip, foot, l1, l2, bend);
+  ctx.beginPath(); ctx.moveTo(hip.x, hip.y); ctx.lineTo(joint.x, joint.y); ctx.lineTo(foot.x, foot.y);
+  ctx.stroke();
+  for (const [p, r] of [[hip, 1.05], [joint, 1.18], [foot, .82]] as const) {
+    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.fill();
+  }
+  // Tiny grounded contact tick: gives the foot a readable planted/reaching cue.
+  const lift = Math.max(0, Math.sin(phase)) * 2.5;
+  if (lift > .25) { const alpha = ctx.globalAlpha; ctx.globalAlpha = alpha * .48; ctx.beginPath(); ctx.moveTo(foot.x - 1, foot.y + lift); ctx.lineTo(foot.x + 1, foot.y + lift); ctx.stroke(); ctx.globalAlpha = alpha; }
+}
 
-  // White angular legs with a graphite bevel, echoing the supplied black/white/red emblem.
+function drawSpider(ctx: CanvasRenderingContext2D, x: number, y: number, heading: number, gait: number, speed: number, mode: Exclude<Mode, "disabled">, time: number) {
+  // Keep the companion legible on large monitors without overpowering phone layouts.
+  const size = innerWidth >= 1280 ? 1.42 : innerWidth >= 768 ? 1.28 : 1.12;
+  ctx.save(); ctx.translate(x, y); ctx.rotate(heading); ctx.scale(size * 1.3, size * 1.3);
+  ctx.translate(0, Math.sin(time * (mode === "active" ? 10 : mode === "thinking" ? 6 : 3)) * (mode === "active" ? .58 : .32));
+  const pulse = .84 + .16 * Math.sin(time * (mode === "active" ? 9 : mode === "thinking" ? 5.5 : 2.2));
+  const color = mode === "alert" ? "#ff718f" : mode === "scared" ? "#ffb4f3" : mode === "thinking" ? "#d28cff" : mode === "waiting" ? "#a9bdd1" : mode === "active" ? "#ff62d7" : "#ff39c8";
+  const glow = mode === "alert" ? "rgba(255,85,125,.58)" : mode === "scared" ? "rgba(255,120,235,.68)" : mode === "thinking" ? "rgba(190,110,255,.52)" : mode === "waiting" ? "rgba(125,165,205,.3)" : "rgba(255,40,203,.5)";
+  ctx.save(); ctx.globalAlpha = (mode === "idle" ? .13 : .2) * pulse; ctx.fillStyle = glow; ctx.shadowColor = glow; ctx.shadowBlur = 14 * pulse;
+  ctx.beginPath(); ctx.ellipse(0, 1.5, 12.5, 8, 0, 0, TAU); ctx.fill(); ctx.restore();
+  ctx.globalAlpha = mode === "idle" ? .84 : .98;
+  ctx.shadowColor = glow; ctx.shadowBlur = 7 * pulse;
+  ctx.strokeStyle = color; ctx.fillStyle = "#ffd5f5"; ctx.lineWidth = .78;
   for (const leg of LEG_LAYOUT) {
     const phaseOffset = (leg.index % 2 === 0 ? 0 : Math.PI) + (leg.side < 0 ? Math.PI : 0);
-    const phase = gait + phaseOffset + leg.index * .08;
-    const stride = speed > 2 ? mode === "scared" ? 13.5 : 8.2 : 0;
-    const step = legStepAtPhase(phase, stride, 4.5);
-    const shapes = [
-      { knee: [leg.root.x + 5, leg.side * 7], elbow: [leg.root.x + 15, leg.side * 14], foot: [22 + step.offset, leg.side * 27 - leg.side * step.lift] },
-      { knee: [leg.root.x + 10, leg.side * 5], elbow: [leg.root.x + 22, leg.side * 10], foot: [25 + step.offset, leg.side * 19 - leg.side * step.lift] },
-      { knee: [leg.root.x - 11, leg.side * 5], elbow: [leg.root.x - 22, leg.side * 10], foot: [-25 + step.offset, leg.side * 19 - leg.side * step.lift] },
-      { knee: [leg.root.x - 8, leg.side * 10], elbow: [leg.root.x - 21, leg.side * 20], foot: [-21 + step.offset, leg.side * 30 - leg.side * step.lift] },
-    ][leg.index];
-    const points = [leg.root, { x: shapes.knee[0], y: shapes.knee[1] }, { x: shapes.elbow[0], y: shapes.elbow[1] }, { x: shapes.foot[0], y: shapes.foot[1] }];
-    ctx.globalAlpha = mode === "idle" ? .84 : .98;
-    ctx.lineCap = "butt"; ctx.lineJoin = "miter";
-    ctx.beginPath(); ctx.moveTo(points[0].x, points[0].y);
-    for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
-    ctx.strokeStyle = "#4c4c53"; ctx.lineWidth = 4.1; ctx.stroke();
-    ctx.strokeStyle = color; ctx.lineWidth = 2.45; ctx.shadowColor = glow; ctx.shadowBlur = 4.5 * pulse; ctx.stroke();
-    ctx.strokeStyle = "rgba(255,255,255,.72)"; ctx.lineWidth = .55; ctx.shadowBlur = 0;
-    ctx.beginPath(); ctx.moveTo(points[0].x - .2, points[0].y - leg.side * .55); ctx.lineTo(points[1].x, points[1].y - leg.side * .55); ctx.stroke();
-    for (const p of [points[1], points[2]]) {
-      ctx.fillStyle = "#d8d8de"; ctx.beginPath(); ctx.moveTo(p.x, p.y - 1.7); ctx.lineTo(p.x + 1.6, p.y); ctx.lineTo(p.x, p.y + 1.7); ctx.lineTo(p.x - 1.6, p.y); ctx.closePath(); ctx.fill();
-    }
-    if (step.lift > .25) {
-      ctx.globalAlpha *= .4; ctx.strokeStyle = "#ff3d49"; ctx.lineWidth = .65;
-      ctx.beginPath(); ctx.moveTo(points[3].x - 1.4, points[3].y + leg.side * 2); ctx.lineTo(points[3].x + 1.4, points[3].y + leg.side * 2); ctx.stroke();
-    }
+    // `gait` is accumulated from distance traveled, not wall-clock time, so planted feet stop skating when the body pauses.
+    const phase = gait + phaseOffset + leg.index * .11;
+    const stride = speed > 2 ? mode === "scared" ? 13.5 : 8.2 : 1.8;
+    // Feet advance in alternating pairs; foot lift is small so planted legs do not skate.
+    const fx = leg.root.x + (Math.cos(phase) * stride) + (1.8 - leg.index) * 1.8;
+    const lift = Math.max(0, Math.sin(phase)) * (1.2 + clamp(speed / 45, 0, 1) * 2.4);
+    const fy = leg.side * (mode === "scared" ? 23 + (leg.index % 2) * 2 : 15.5 + (leg.index % 2) * 1.1) - lift;
+    const foot = { x: fx, y: fy };
+    const mid = { x: mix(leg.root.x, foot.x, .51) + (leg.side * (mode === "scared" ? 1.7 : .8)), y: leg.side * (mode === "scared" ? 13.5 : 9.5) - lift * .38 };
+    // Stagger intensity and line weight per limb so the gait reads as eight
+    // independently articulated structures, not a mirrored icon stamp.
+    ctx.globalAlpha = (mode === "idle" ? .78 : .96) * (.82 + .18 * (.5 + .5 * Math.sin(phase + leg.index * .7)));
+    ctx.strokeStyle = leg.index % 2 ? color : "#ffb4ec"; ctx.lineWidth = .62;
+    ctx.beginPath(); ctx.moveTo(leg.root.x, leg.root.y); ctx.lineTo(mid.x, mid.y); ctx.stroke();
+    ctx.lineWidth = .68 + (leg.index % 3) * .035;
+    limb(ctx, mid, foot, 13.2, 12.2, leg.index % 2 ? -leg.side : leg.side, phase);
+    // A pin-sized glint on each knee gives the fine joints depth without thickening the limb.
+    ctx.globalAlpha *= .72; ctx.fillStyle = "#fff0fc"; ctx.beginPath(); ctx.arc(mid.x, mid.y, .48, 0, TAU); ctx.fill();
   }
-
-  // Long, sharp-edged abdomen plate: black enamel, silver rim, restrained seams.
-  ctx.save(); ctx.shadowColor = glow; ctx.shadowBlur = 8 * pulse;
-  ctx.beginPath();
-  ctx.moveTo(8, 0); ctx.lineTo(3, -5); ctx.lineTo(-2, -9); ctx.lineTo(-8, -17); ctx.lineTo(-13, -11); ctx.lineTo(-17, -4); ctx.lineTo(-18, 0);
-  ctx.lineTo(-17, 4); ctx.lineTo(-13, 11); ctx.lineTo(-8, 17); ctx.lineTo(-2, 9); ctx.lineTo(3, 5); ctx.closePath();
-  ctx.fillStyle = "#030304"; ctx.fill(); ctx.strokeStyle = "#f4f4f7"; ctx.lineWidth = 1.25; ctx.stroke();
-  ctx.shadowBlur = 0; ctx.strokeStyle = "#77777e"; ctx.lineWidth = .6;
-  for (const seam of [-11, -7, -3]) { ctx.beginPath(); ctx.moveTo(seam, -9); ctx.lineTo(seam + 1, 0); ctx.lineTo(seam, 9); ctx.stroke(); }
+  ctx.shadowBlur = 4.8 * pulse; ctx.lineWidth = .8; ctx.strokeStyle = color;
+  // Compact plated body with a dark enamel fill and a fine luminous seam.
+  const shell = ctx.createRadialGradient(-1.5, -1.5, .5, 0, 0, 9);
+  shell.addColorStop(0, "#501044"); shell.addColorStop(.52, "#210b25"); shell.addColorStop(1, "#090b12");
+  ctx.beginPath(); ctx.ellipse(-2.5, 0, 6.2, 3.55, 0, 0, TAU); ctx.fillStyle = shell; ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(3.2, 0, 4.25, 3.15, 0, 0, TAU); ctx.fillStyle = "#190a1e"; ctx.fill(); ctx.stroke();
+  // Abdomen segmentation and two pin-fine telemetry marks read as crafted hardware, not a face.
+  ctx.save(); ctx.beginPath(); ctx.ellipse(-2.5, 0, 6.15, 3.5, 0, 0, TAU); ctx.clip();
+  ctx.globalAlpha *= .55; ctx.strokeStyle = "#ff63d3"; ctx.lineWidth = .42;
+  for (const seamX of [-5.2, -2.7, -.2]) { ctx.beginPath(); ctx.moveTo(seamX, -3.4); ctx.quadraticCurveTo(seamX + 1.1, 0, seamX, 3.4); ctx.stroke(); }
   ctx.restore();
-
-  // Compact angular head and unmistakable paired red eyes.
-  ctx.save(); ctx.shadowColor = glow; ctx.shadowBlur = 7 * pulse;
-  ctx.beginPath(); ctx.moveTo(8, -6); ctx.lineTo(12, -3); ctx.lineTo(14, 0); ctx.lineTo(12, 3); ctx.lineTo(8, 6); ctx.lineTo(3, 4); ctx.lineTo(1, 0); ctx.lineTo(3, -4); ctx.closePath();
-  ctx.fillStyle = "#020203"; ctx.fill(); ctx.strokeStyle = "#f8f8fa"; ctx.lineWidth = 1.05; ctx.stroke();
-  ctx.fillStyle = "#ff071d"; ctx.shadowColor = "#ff001b"; ctx.shadowBlur = 9 * pulse;
-  ctx.beginPath(); ctx.moveTo(9.5, -.8); ctx.lineTo(4, -3.2); ctx.lineTo(6.2, .1); ctx.lineTo(10.2, 1.5); ctx.closePath(); ctx.fill();
-  ctx.beginPath(); ctx.moveTo(9.5, .8); ctx.lineTo(4, 3.2); ctx.lineTo(6.2, -.1); ctx.lineTo(10.2, -1.5); ctx.closePath(); ctx.fill();
-  ctx.restore();
-
-  // Paired pale fangs finish the sharp, graphic head silhouette.
-  ctx.strokeStyle = "#f3f3f6"; ctx.lineWidth = 1.05; ctx.lineCap = "square"; ctx.shadowColor = glow; ctx.shadowBlur = 3;
-  ctx.beginPath(); ctx.moveTo(11, -3.2); ctx.lineTo(15, -6); ctx.lineTo(14, -2.6); ctx.moveTo(11, 3.2); ctx.lineTo(15, 6); ctx.lineTo(14, 2.6); ctx.stroke();
+  ctx.globalAlpha = mode === "idle" ? .82 : .98;
+  ctx.strokeStyle = "#ffb4ec"; ctx.lineWidth = .48; ctx.shadowBlur = 2.5;
+  ctx.beginPath(); ctx.moveTo(1.3, -1.4); ctx.lineTo(5.6, -1.4); ctx.moveTo(1.3, 1.4); ctx.lineTo(5.6, 1.4); ctx.stroke();
+  ctx.fillStyle = "#fff0fc"; ctx.shadowBlur = 4.5; ctx.beginPath(); ctx.arc(3.4, 0, .6, 0, TAU); ctx.fill();
+  // Paired short chelicerae beneath the head form a precise, non-cute silhouette.
+  ctx.strokeStyle = "#ff8fe2"; ctx.lineWidth = .6; ctx.beginPath(); ctx.moveTo(6.1, -1.1); ctx.lineTo(8, -2.1); ctx.moveTo(6.1, 1.1); ctx.lineTo(8, 2.1); ctx.stroke();
   ctx.restore();
 }
+
 function readObstacles() {
   const result: { left: number; right: number; top: number; bottom: number }[] = [];
   for (const el of document.querySelectorAll<HTMLElement>("button, input, textarea, select, [role=dialog], [role=menu], .composer-box")) {
