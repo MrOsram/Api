@@ -32,8 +32,18 @@ export interface State {
   toast?: { id: number; text: string; kind: "info" | "error" | "ok" };
 }
 
+/**
+ * First-run language: follow the browser (the old landing page did this, and
+ * it was lost when the workspace became the entry point). `fa` and `ar` both
+ * get the Persian/RTL UI — same rule the launcher used.
+ */
+export function detectLang(): "en" | "fa" {
+  const nav = typeof navigator !== "undefined" ? navigator.language || "" : "";
+  return /^(fa|ar)([-_]|$)/i.test(nav) ? "fa" : "en";
+}
+
 export const defaultSettings: Settings = {
-  theme: "dark", accent: "#8b5cf6", density: "comfortable", fontSize: 15, lang: "en", leftOpen: true, rightOpen: true, leftW: 268, rightW: 320,
+  theme: "dark", accent: "#8b5cf6", density: "comfortable", fontSize: 15, lang: detectLang(), leftOpen: true, rightOpen: true, leftW: 268, rightW: 320,
   activeProjectId: "", view: "chat", router: { enabled: false, preferCheap: true }, llmSummaries: false, cacheResults: true, maxParallelAgents: 3,
   customMode: { name: "My mode", prompt: "", temperature: 0.7 }, search: { provider: "wikipedia", readerOptIn: false }, persistSecrets: false, reducedMotion: false,
 };
