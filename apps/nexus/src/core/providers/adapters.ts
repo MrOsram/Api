@@ -338,6 +338,13 @@ export async function listModels(conn: ProviderConn, apiKey: string, signal?: Ab
 }
 
 export function describeError(e: unknown): { kind: ErrorKind | "unknown"; message: string; status?: number; requestId?: string } {
-  if (e instanceof ApiError) return { kind: e.kind, message: e.message, status: e.status, requestId: e.requestId };
+  if (e instanceof ApiError) {
+    const msg = e.message;
+    // Detect provider-specific account-inactive errors and give a clearer, actionable message.
+    if (/user account is not active/i.test(msg) || /account has been (suspended|deactivated|disabled|restricted)/i.test(msg)) {
+      return { kind: e.kind, message: `Account not active: ${e.message.split(":").slice(1).join(":").trim() || "your provider account is not active or has been suspended."} Please check your account status on the provider's website and make sure your API key is valid and your account is in good standing.` };
+    }
+    return { kind: e.kind, message: msg, status: e.status, requestId: e.requestId };
+  }
   return { kind: "unknown", message: (e as Error)?.message ?? String(e) };
 }
