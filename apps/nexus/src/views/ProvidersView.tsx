@@ -57,7 +57,7 @@ function ModelEditor({ m, onClose }: { m: ModelInfo; onClose: () => void }) {
 
 function ProviderCard({ p }: { p: ProviderConn }) {
   const t = useT();
-  const models = useStore((s) => s.models), secret = useStore((s) => s.secrets["provider:" + p.id]), usage = useStore((s) => s.usage), persist = useStore((s) => s.settings.persistSecrets);
+  const models = useStore((s) => s.models), secret = useStore((s) => s.secrets["provider:" + p.id]), usage = useStore((s) => s.usage), persist = useStore((s) => s.settings.persistSecrets && s.vault.exists && !s.vault.locked);
   const [open, setOpen] = useState(false), [key, setKey] = useState(""), [busy, setBusy] = useState(""), [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [edit, setEdit] = useState<ModelInfo | null>(null), [policy, setPolicy] = useState(false), [q, setQ] = useState(""), [newId, setNewId] = useState(""), [tm, setTm] = useState("");
   const [hdr, setHdr] = useState(JSON.stringify(p.headers, null, 1));

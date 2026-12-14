@@ -6,7 +6,7 @@ import { beforeAll, afterEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import App from "../App";
-import { boot, connectGithub, connectionOf, disconnectGithub, getState, githubToken, githubWriteBlockers, installGithubTools, patchSettings, setSecret, toast } from "../state/store";
+import { boot, connectGithub, connectionOf, disconnectGithub, flushNow, getState, githubToken, githubWriteBlockers, installGithubTools, patchSettings, setSecret, toast } from "../state/store";
 import { SERVICES, connId, capabilityChips, secretName } from "../core/connections";
 import { prefillTokenUrl, tokenKind } from "../core/githubAccount";
 
@@ -17,6 +17,7 @@ vi.mock("../core/storage", async (importOriginal) => ({
 }));
 
 beforeAll(() => {
+  localStorage.clear();
   Object.defineProperty(window, "innerWidth", { value: 1280, writable: true, configurable: true });
   Object.defineProperty(window, "innerHeight", { value: 900, writable: true, configurable: true });
   (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class { observe() {} disconnect() {} unobserve() {} };
@@ -70,6 +71,7 @@ afterEach(async () => {
   setSecret("github", undefined);
   patchSettings({ view: "chat", lang: "en" });
   if (getState().vault.exists) { const { disableVault } = await import("../state/store"); await act(async () => { await disableVault(); }); }
+  await act(async () => { await flushNow(); });
 });
 
 /** One-shot fetch behaviours for the access-probe test. */
@@ -393,7 +395,7 @@ describe("workspace lifecycle", () => {
     expect(getState().secrets["provider:sample"]).toBeUndefined();
   });
 
-  it("survives a reload with its secrets when the vault is enabled (the pre-existing path)", async () => {
+  it("flushes the encrypted credential before connect completes, so immediate lock and reload retain it", async () => {
     await ensureBooted();
     const { enableVault, lockVault, unlockVault } = await import("../state/store");
     const pid = getState().settings.activeProjectId;
@@ -402,6 +404,9 @@ describe("workspace lifecycle", () => {
     await act(async () => { await connectGithub(pid, "github_pat_11ABCDEFG0123456789", "read"); });
     lockVault();
     expect(getState().secrets["provider:github:" + pid]).toBeUndefined();
+    await act(async () => { await boot(); }); // simulate a fresh page hydration from browser storage
+    expect(getState().settings.persistSecrets).toBe(true);
+    expect(getState().vault.locked).toBe(true);
     await act(async () => { await unlockVault("correct horse battery"); });
     expect(getState().secrets["provider:github:" + pid]).toBe("github_pat_11ABCDEFG0123456789");
     // and the public record came back too, because it lives in its own collection

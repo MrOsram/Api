@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { Agent, Connection, ConnectionAccess, ConnectionService, Conversation, CustomTool, Graph, MediaItem, ModelInfo, Project, ProviderConn, RepoRef, Report, Run, Settings, Skill, ToolConfig, ToolLog, UsageRecord } from "../core/types";
 import { LIBRARY_SKILLS } from "../core/library";
-import { delDoc, getAll, getDoc, hasDurableStorage, putMany, setDoc } from "../core/storage";
+import { delDoc, getAll, getDoc, getStorageMode, hasDurableStorage, putMany, setDoc, type StorageMode } from "../core/storage";
 import { decryptSecrets, encryptSecrets, type VaultBlob } from "../core/crypto";
 import { setDeps } from "../core/deps";
 import { requestApproval } from "../core/permissions";
@@ -23,17 +23,19 @@ export interface State {
   runs: M<Run>; repos: M<RepoRef>; reports: M<Report>; connections: M<Connection>;
   secrets: Record<string, string>;
   vault: { exists: boolean; locked: boolean };
+  storageMode: StorageMode;
   busy: Record<string, boolean>;
   /** Set when the workspace could not be read from IndexedDB at all. */
   bootError?: string;
   /** Last successful IndexedDB write — drives the "saved" indicator. */
   savedAt?: number;
-  /** Whether local writes can survive a reload (false means volatile memory fallback). */
+  /** Whether local writes can survive a reload (IndexedDB or localStorage fallback). */
   storageDurable?: boolean;
-  /** True while a local IndexedDB write is queued or in flight. */
+  /** True while a local write is queued or in flight. */
   saving?: boolean;
   /** Last local persistence error; never mark data saved after a failed write. */
   storageError?: string;
+  persistenceError?: string;
   /** Status of the optional account-backed workspace sync. */
   backendSync?: { status: "syncing" | "synced" | "conflict" | "error" | "offline"; version: number; error?: string };
   toast?: { id: number; text: string; kind: "info" | "error" | "ok" };
@@ -57,7 +59,7 @@ export const defaultSettings: Settings = {
 
 let state: State = {
   ready: false, settings: defaultSettings, projects: {}, conversations: {}, agents: {}, graphs: {}, providers: {}, models: {}, skills: {}, customTools: {}, toolConfigs: {}, toolLogs: {}, usage: {},
-  media: {}, runs: {}, repos: {}, reports: {}, connections: {}, secrets: {}, vault: { exists: false, locked: false }, busy: {},
+  media: {}, runs: {}, repos: {}, reports: {}, connections: {}, secrets: {}, vault: { exists: false, locked: false }, storageMode: "pending", storageDurable: false, busy: {},
 };
 const listeners = new Set<() => void>();
 export const getState = () => state;
@@ -87,7 +89,7 @@ async function flush() {
   timer = undefined;
   const jobs = [...dirty.entries()];
   dirty.clear();
-  setState({ saving: true, storageError: undefined });
+  setState({ saving: true, storageError: undefined, persistenceError: undefined, storageMode: getStorageMode(), storageDurable: getStorageMode() === "indexeddb" || getStorageMode() === "localStorage" });
   const failures: string[] = [];
   clearTimeout(settingsTimer);
   settingsTimer = undefined;
@@ -107,7 +109,9 @@ async function flush() {
     }
   }
   // Only a confirmed write earns the SAVED indicator; failed changes remain queued for retry.
-  setState({ saving: false, savedAt: failures.length ? state.savedAt : Date.now(), storageError: failures.length ? failures.join("; ") : undefined });
+  const storageError = failures.length ? failures.join("; ") : undefined;
+  const storageMode = getStorageMode();
+  setState({ saving: false, savedAt: failures.length ? state.savedAt : Date.now(), storageError, persistenceError: storageError, storageMode, storageDurable: storageMode === "indexeddb" || storageMode === "localStorage" });
   if (dirty.size && !failures.length && !timer) timer = setTimeout(flush, 500);
 }
 export const flushNow = () => flush();
@@ -119,11 +123,11 @@ export function setState(p: Partial<State> | ((s: State) => Partial<State>)) {
     track(prev, state);
     if (prev.settings !== state.settings) {
       clearTimeout(settingsTimer);
-      settingsTimer = setTimeout(() => { void setDoc("meta/settings", state.settings).catch((e) => setState({ storageError: e instanceof Error ? e.message : String(e) })); }, 300);
+      settingsTimer = setTimeout(() => { void setDoc("meta/settings", state.settings).then(() => setState({ storageMode: getStorageMode(), storageDurable: getStorageMode() === "indexeddb" || getStorageMode() === "localStorage" })).catch((e) => { const message = e instanceof Error ? e.message : String(e); setState({ storageError: message, persistenceError: message, storageMode: getStorageMode() }); }); }, 300);
     }
     if (prev.secrets !== state.secrets && state.settings.persistSecrets && vaultPass && !state.vault.locked) {
       clearTimeout(vaultTimer);
-      vaultTimer = setTimeout(() => { void saveVault().catch(() => toast("Could not save encrypted tokens. Check browser storage and try again.", "error")); }, 400);
+      vaultTimer = setTimeout(() => { void saveVault().catch((error) => { const message = error instanceof Error ? error.message : String(error); setState({ storageError: message, persistenceError: message, storageMode: getStorageMode() }); toast("Could not save encrypted tokens. Check browser storage and try again.", "error"); }); }, 400);
     }
   }
   listeners.forEach((l) => l());
@@ -151,6 +155,8 @@ async function saveVault() {
   if (!await hasDurableStorage()) throw new Error("IndexedDB is unavailable; encrypted credentials cannot survive a reload in this browser.");
   const prev = await getDoc<VaultBlob>("meta/vault");
   await setDoc("meta/vault", await encryptSecrets(state.secrets, vaultPass, prev?.salt));
+  const storageMode = getStorageMode();
+  setState({ storageMode, storageDurable: storageMode === "indexeddb" || storageMode === "localStorage", savedAt: Date.now() });
 }
 export async function enableVault(pass: string) {
   if (!await hasDurableStorage()) throw new Error("IndexedDB is unavailable; encrypted credentials cannot survive a reload in this browser.");
@@ -160,12 +166,23 @@ export async function enableVault(pass: string) {
   catch (e) { vaultPass = previousPass; throw e; }
   patchSettings({ persistSecrets: true });
   setState({ vault: { exists: true, locked: false } });
+  clearTimeout(settingsTimer);
+  settingsTimer = undefined;
+  try { await setDoc("meta/settings", state.settings); }
+  catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    setState({ storageError: message, persistenceError: message, storageMode: getStorageMode() });
+    throw error;
+  }
 }
 export async function disableVault() {
   await delDoc("meta/vault");
   vaultPass = null;
   patchSettings({ persistSecrets: false });
   setState({ vault: { exists: false, locked: false } });
+  clearTimeout(settingsTimer);
+  settingsTimer = undefined;
+  await setDoc("meta/settings", state.settings);
 }
 export function lockVault() { if (!state.vault.exists) return; vaultPass = null; setState({ secrets: {}, vault: { exists: true, locked: true } }); }
 export async function unlockVault(pass: string) {
@@ -191,7 +208,10 @@ export async function saveSecret(name: string, value: string | undefined) {
   try { await saveVault(); }
   catch (e) {
     setSecret(name, previous);
-    throw new Error(`The credential could not be saved to the encrypted vault: ${(e as Error).message}`);
+    clearTimeout(vaultTimer);
+    const message = e instanceof Error ? e.message : String(e);
+    setState({ storageError: message, persistenceError: message, storageMode: getStorageMode() });
+    throw new Error(`The credential could not be saved to the encrypted vault: ${message}`);
   }
 }
 export const connectionOf = (service: ConnectionService, projectId?: string) =>
@@ -268,6 +288,8 @@ export async function connectGithub(projectId: string, token: string, accessOrOp
   // immediately instead of making the user press “Check access”
   const repo = state.projects[projectId]?.repoId ? state.repos[state.projects[projectId].repoId!] : undefined;
   if (repo) void checkRepoAccess(projectId, repo.owner, repo.name).catch(() => { /* shown in Connections */ });
+  await flushNow();
+  if (state.storageError && !warn) warn = `Connected, but local workspace metadata could not be saved: ${state.storageError}`;
   return { account: probe.login, displayName: probe.name, tokenKind: probe.kind, access: access_, scopes: probe.scopes, warn, installed };
 }
 
@@ -439,7 +461,7 @@ async function loadWorkspace() {
   // reviewed here. Imported skills are the ones that need inspecting first.
   const skills = { ...((loaded.skills ?? {}) as M<Skill>) };
   for (const s of seedLibrarySkills()) if (!Object.values(skills).some((x) => x.name === s.name)) skills[s.id] = s;
-  state = { ...state, ...loaded, skills, runs, projects, settings, ready: true, storageDurable, vault: { exists: !!vault, locked: !!vault } } as State;
+  state = { ...state, ...loaded, skills, runs, projects, settings, ready: true, storageDurable, storageMode: getStorageMode(), vault: { exists: !!vault, locked: !!vault } } as State;
   dirty.set("projects", { put: new Set(Object.keys(projects)), del: new Set() });
   timer = setTimeout(flush, 100);
   listeners.forEach((l) => l());
