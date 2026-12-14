@@ -33,7 +33,8 @@ describe("error boundary", () => {
     await act(async () => {
       root.render(createElement(ErrorBoundary, {
         labels: { title: "در این نما چیزی خراب شد", body: "چیزی از دست نرفت.", reload: "بارگذاری دوباره", details: "جزئیات خطا" },
-      }, createElement(Boom)));
+        children: createElement(Boom),
+      }));
     });
     const alert = el.querySelector('[role="alert"]');
     expect(alert).not.toBeNull();
