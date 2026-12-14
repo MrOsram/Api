@@ -109,6 +109,10 @@ const fa: Record<string, string> = {
  "Search agents": "جستجوی ایجنت‌ها",
 
   "Search models…": "جستجوی مدل‌ها…",
+  "Select model": "انتخاب مدل",
+  "Choose a model for this task": "برای این کار یک مدل انتخاب کنید",
+  "Filter by provider": "پالایش بر اساس ارائه‌دهنده",
+  "No models for this provider": "برای این ارائه‌دهنده مدلی وجود ندارد",
  "Search code": "جستجوی کد",
  "Find in page": "جستجو در صفحه",
  "Find in page…": "جستجو در صفحه…",

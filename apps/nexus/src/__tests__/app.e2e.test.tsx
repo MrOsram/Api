@@ -74,6 +74,19 @@ describe("app smoke + mocked end-to-end", () => {
     expect(el.textContent).toContain("Hello from gpt-6.3-astra");
   });
 
+  it("opens the model chooser with searchable provider groups and an explicit selected option", async () => {
+    const trigger = el.querySelector<HTMLButtonElement>('button[aria-label="Select model"]');
+    expect(trigger).toBeTruthy();
+    await act(async () => { trigger!.click(); });
+    const dialog = el.querySelector<HTMLElement>('[role="dialog"][aria-label="Select model"]');
+    expect(dialog).toBeTruthy();
+    expect(dialog?.querySelector('input[aria-label="Search models…"]')).toBeTruthy();
+    expect(dialog?.querySelector('[role="group"][aria-label="OpenAI"]')).toBeTruthy();
+    expect(dialog?.querySelector('[role="option"][aria-selected="true"]')).toBeTruthy();
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(el.querySelector('[role="dialog"][aria-label="Select model"]')).toBeNull();
+  });
+
   it("switches models per conversation and honours the chosen model", async () => {
     const other = `${providerId}::gpt-6.1-terra`;
     const cid = createConversation(undefined, { modelKey: other, mode: "ask" });
