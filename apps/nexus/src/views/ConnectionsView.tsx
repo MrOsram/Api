@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { allowGithubWrites, checkRepoAccess, disconnectGithub, githubToken, githubWriteBlockers, patchSettings, toast, useStore, verifyGithub } from "../state/store";
 import { addRepo } from "../state/actions";
-import { parseRepo } from "../core/github";
+import { listUserRepos, parseRepo } from "../core/github";
 import { SERVICES, capabilityChips, connId, rateLine } from "../core/connections";
 import type { Connection, RepoRef } from "../core/types";
 import { Badge, Btn, Card, Icon, Input, Page, Spinner, Tabs, useT, useTP } from "../ui/kit";
@@ -315,21 +315,20 @@ function AddRepoTab({ connection, pid }: { connection?: Connection; pid: string 
   const tp = useTP();
   const [q, setQ] = useState("");
   const [mine, setMine] = useState<{ full_name: string; private: boolean; updated_at: string; language?: string }[] | null>(null);
+  const [nextPage, setNextPage] = useState<number | null>(null);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
   const loaded = useRef(false);
 
-  const load = async () => {
+  const load = async (page = 1) => {
     const token = githubToken(pid);
     if (!token) return;
-    setBusy("list"); setErr("");
+    setBusy(page === 1 ? "list" : "more"); setErr("");
     try {
-      const res = await fetch("https://api.github.com/user/repos?per_page=50&sort=updated&affiliation=owner,collaborator,organization_member", {
-        headers: { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const arr = (await res.json()) as { full_name: string; private: boolean; updated_at: string; language?: string }[];
-      setMine(arr.map((r) => ({ full_name: r.full_name, private: r.private, updated_at: r.updated_at, language: r.language ?? undefined })));
+      const result = await listUserRepos(token, page);
+      const rows = result.repos.map((r) => ({ full_name: r.full_name, private: r.private, updated_at: r.updated_at, language: r.language ?? undefined }));
+      setMine((current) => page === 1 ? rows : [...new Map([...(current ?? []), ...rows].map((r) => [r.full_name, r])).values()]);
+      setNextPage(result.nextPage);
     } catch (e) { setErr(tp("GitHub answered {message}", { message: (e as Error).message })); } finally { setBusy(""); }
   };
   useEffect(() => { if (!connection || loaded.current) return; loaded.current = true; void load(); }, [connection]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -344,7 +343,7 @@ function AddRepoTab({ connection, pid }: { connection?: Connection; pid: string 
       toast(r.read ? t("Repository attached") : t("Repository attached — but this account cannot read it"), r.read ? "ok" : "error");
     } catch (e) { setErr(tp("Could not attach: {message}", { message: (e as Error).message })); } finally { setBusy(""); }
   };
-  const list = useMemo(() => (mine ?? []).filter((r) => !q || r.full_name.toLowerCase().includes(q.toLowerCase())).slice(0, 40), [mine, q]);
+  const list = useMemo(() => (mine ?? []).filter((r) => !q || r.full_name.toLowerCase().includes(q.toLowerCase())), [mine, q]);
   const when = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
   return (
@@ -353,7 +352,7 @@ function AddRepoTab({ connection, pid }: { connection?: Connection; pid: string 
         <div className="flex flex-wrap gap-2">
           <Input dir="ltr" value={q} onChange={(e) => setQ(e.target.value)} placeholder="owner/name" className="min-w-0 flex-1 sm:min-w-48 font-mono text-xs" aria-label={t("Repository")} />
           <Btn v="primary" icon="folder" disabled={!/^[\w.-]+\/[\w.-]+$/.test(q.trim()) || !!busy} onClick={() => void attach(q.trim())}>{busy === q.trim() ? <Spinner /> : null}{t("Attach repository")}</Btn>
-          <Btn v="ghost" icon="refresh" disabled={!connection || busy === "list"} onClick={() => void load()}>{busy === "list" ? <Spinner /> : null}{t("Load my repositories")}</Btn>
+          <Btn v="ghost" icon="refresh" disabled={!connection || !!busy} onClick={() => { setMine(null); setNextPage(null); void load(1); }}>{busy === "list" ? <Spinner /> : null}{t("Load my repositories")}</Btn>
         </div>
         {!connection && <p className="text-xs text-muted">{t("Connect GitHub to list private repositories. Public ones can be attached without an account from the Repository view.")}</p>}
         {err && <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300 break-words">{err}</div>}
@@ -371,6 +370,8 @@ function AddRepoTab({ connection, pid }: { connection?: Connection; pid: string 
             ))}
           </ul>
         )}
+        {nextPage !== null && <div className="flex justify-center"><Btn s="sm" v="soft" disabled={!!busy} onClick={() => void load(nextPage)}>{busy === "more" ? <Spinner /> : null}{t("Load more repositories")}</Btn></div>}
+        {mine?.length === 0 && !busy && <p className="rounded-lg border border-dashed border-line p-3 text-center text-xs text-muted">{t("No repositories found for this account.")}</p>}
       </Card>
       <Card className="space-y-2 self-start">
         <h3 className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">{t("What happens after you attach")}</h3>
