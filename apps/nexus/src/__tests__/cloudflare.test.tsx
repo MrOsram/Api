@@ -19,6 +19,30 @@ afterEach(async () => {
 });
 
 describe("Cloudflare same-origin setup", () => {
+  it("explains a stale backend URL and keeps the session token on a 404", async () => {
+    const backend = "https://wrong.example/not-the-api";
+    const token = "personal-session-token";
+    localStorage.setItem("aroman.backend.url", backend);
+    sessionStorage.setItem("aroman.account.token", token);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("Not Found", {
+      status: 404,
+      headers: { "content-type": "text/plain" },
+    })));
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+
+    await act(async () => {
+      root!.render(createElement(PersonalAccountCard));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(host.textContent).toContain("/v1/auth/session");
+    expect(host.textContent).toContain("/health");
+    expect(localStorage.getItem("aroman.backend.url")).toBe(backend);
+    expect(sessionStorage.getItem("aroman.account.token")).toBe(token);
+  });
+
   it("discovers the colocated Worker API and remembers its origin", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true, service: "aroman-cloudflare-backend" }), {
       status: 200,

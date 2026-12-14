@@ -58,6 +58,8 @@ const fa: Record<string, string> = {
  "Honest limits of the browser runtime": "محدودیت‌های صادقانهٔ زمان اجرای مرورگر",
  "Workspace data syncs across devices when signed in; browser files and tools remain local to keep them private.": "پس از ورود، داده‌های فضای کار بین دستگاه‌ها همگام می‌شوند؛ فایل‌ها و ابزارهای مرورگر برای حفظ حریم خصوصی محلی می‌مانند.",
  "Backend URL": "نشانی بک‌اند",
+ "Enter the backend root URL only; do not add /health or /v1 paths.": "فقط نشانی اصلی بک‌اند را وارد کنید؛ مسیر /health یا /v1 را اضافه نکنید.",
+ "The backend route was not found. Set Backend URL to the backend root only (not /health or /v1/...), and verify this host serves the Aroman API.": "مسیر بک‌اند پیدا نشد. نشانی بک‌اند را فقط به‌صورت نشانی اصلی وارد کنید (نه /health یا /v1/...) و مطمئن شوید این میزبان API آرومان را ارائه می‌کند.",
  "Signed in as": "واردشده با حساب",
  "Save workspace to account": "ذخیرهٔ فضای کار در حساب",
  "Load workspace from account": "بارگیری فضای کار از حساب",
