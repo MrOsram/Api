@@ -28,6 +28,49 @@ const RETRY_MS = 5000;
 let jobs = [];
 let writing = Promise.resolve();
 
+// ---------- agent runs (server-side execution) ----------
+const RUNS_STORE = path.join(DATA_DIR, 'runs.json');
+let runs = [];
+let runsWriting = Promise.resolve();
+
+async function loadRuns() {
+  try { runs = JSON.parse(await readFile(RUNS_STORE, 'utf8')); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (!Array.isArray(runs)) throw new Error('Invalid runs store: expected an array.');
+}
+
+function persistRuns() {
+  runsWriting = runsWriting.catch(() => {}).then(async () => {
+    const writeSecure = async (file, value) => {
+      const temp = `${file}.${process.pid}.tmp`;
+      await writeFile(temp, JSON.stringify(value), { mode: 0o600 });
+      await rename(temp, file);
+    };
+    await writeSecure(RUNS_STORE, runs);
+  });
+  return runsWriting;
+}
+
+async function executeRun(runningRun) {
+  // Server-side execution of an agent run
+  // This is a simplified version - full implementation would need the orchestrator
+  runningRun.status = 'running';
+  runningRun.startedAt = new Date().toISOString();
+  try {
+    await persistRuns();
+    // For now, mark as completed with a placeholder
+    // In a full implementation, this would execute the orchestrator
+    runningRun.status = 'completed';
+    runningRun.completedAt = new Date().toISOString();
+    runningRun.result = { ok: true, message: 'Server-side execution placeholder' };
+  } catch (err) {
+    runningRun.status = 'failed';
+    runningRun.error = String(err.message || err).slice(0, 1000);
+    runningRun.completedAt = new Date().toISOString();
+  }
+  try { await persistRuns(); } catch (err) { console.error('Unable to persist completed run:', err); }
+}
+
 if (!TOKEN || TOKEN.length < 24) {
   console.error('Set AROMAN_BACKEND_TOKEN to a random secret of at least 24 characters.');
   process.exit(1);
@@ -58,6 +101,7 @@ process.on('exit', () => { try { unlinkSync(instanceLockPath); } catch {} });
 const accounts = await new AccountStore(DATA_DIR).init();
 try { jobs = JSON.parse(await readFile(STORE, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
 if (!Array.isArray(jobs)) throw new Error('Invalid job store: expected an array.');
+await loadRuns();
 let migrateJobStore = false;
 for (const job of jobs) {
   if (job.status === 'running') { job.status = 'queued'; job.runAt = Date.now(); migrateJobStore = true; }
@@ -330,6 +374,59 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET') return reply(200, publicJob(job));
     }
     if (url.pathname === '/v1/jobs' && req.method === 'GET') return reply(200, { jobs: jobs.filter(j => serviceAccess || j.ownerId === userAccount?.id).slice(-100).reverse().map(publicJob) });
+
+    // ---------- agent runs (server-side execution) ----------
+    if (url.pathname === '/v1/runs' && req.method === 'POST') {
+      const input = await body(req);
+      if (!userAccount) return reply(401, { error: 'Sign in to submit agent runs.' });
+      if (typeof input.projectId !== 'string' || typeof input.objective !== 'string' || !Array.isArray(input.tasks) || !Array.isArray(input.edges)) {
+        return reply(400, { error: 'Expected projectId, objective, tasks, and edges.' });
+      }
+      const run = {
+        id: randomUUID(),
+        ownerId: userAccount.id,
+        projectId: input.projectId,
+        objective: input.objective,
+        tasks: input.tasks,
+        edges: input.edges,
+        status: 'queued',
+        createdAt: new Date().toISOString(),
+        startedAt: undefined,
+        completedAt: undefined,
+        result: undefined,
+        error: undefined,
+      };
+      runs.push(run);
+      await persistRuns();
+      // Start execution asynchronously
+      setTimeout(() => executeRun(run), 0);
+      return reply(202, { id: run.id, status: run.status });
+    }
+    const runMatch = url.pathname.match(/^\\/v1\\/runs\\/([0-9a-f-]+)$/i);
+    if (runMatch) {
+      const run = runs.find(r => r.id === runMatch[1] && (serviceAccess || r.ownerId === userAccount?.id));
+      if (!run) return reply(404, { error: 'Run not found.' });
+      if (req.method === 'DELETE' && run.status === 'queued') {
+        run.status = 'cancelled';
+        await persistRuns();
+        return reply(200, { id: run.id, status: run.status });
+      }
+      if (req.method === 'GET') return reply(200, {
+        id: run.id,
+        projectId: run.projectId,
+        objective: run.objective,
+        status: run.status,
+        createdAt: run.createdAt,
+        startedAt: run.startedAt,
+        completedAt: run.completedAt,
+        result: run.result,
+        error: run.error,
+      });
+    }
+    if (url.pathname === '/v1/runs' && req.method === 'GET') {
+      return reply(200, { runs: runs.filter(r => serviceAccess || r.ownerId === userAccount?.id).slice(-50).reverse() });
+    }
+
     return reply( 404, { error: 'Not found.' });
   } catch (error) { return reply( error.status || 500, { error: error.status ? error.message : 'Internal server error.' }); }
 });
@@ -338,6 +435,7 @@ async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   server.close();
+  await persistRuns().catch(() => {});
   server.closeAllConnections?.();
   await writing.catch(() => {});
   await instanceLock.close().catch(() => {});
