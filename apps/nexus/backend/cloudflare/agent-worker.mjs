@@ -345,15 +345,14 @@ Output format: ${task.outputFormat || 'Provide a clear, concise response.'}`;
     [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: task.objective || task.description || 'Execute this task.' },
-    ],
-    4096
+    ]
   );
   
   const taskResult = {
     taskId: task.id,
     agentId: task.agentId,
     result: result.text,
-    summary: result.text.slice(0, 500),
+    summary: result.text,
     decision: 'approved',
     usage: result.usage,
     completedAt: nowIso(),
@@ -386,7 +385,7 @@ async function callProvider(providerId, apiKey, model, messages, maxOutput) {
   const payload = {
     model,
     messages,
-    max_tokens: maxOutput,
+    max_tokens: maxOutput > 0 ? maxOutput : 4096,
   };
   
   const response = await fetch(url, {
@@ -560,7 +559,7 @@ export default {
         // GET /v1/runs - List runs
         if (url.pathname === '/v1/runs' && method === 'GET') {
           const runs = await db.prepare(`
-            SELECT * FROM runs ORDER BY created_at DESC LIMIT 50
+            SELECT * FROM runs ORDER BY created_at DESC
           `).all();
           
           return json({

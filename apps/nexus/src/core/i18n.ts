@@ -1007,6 +1007,8 @@ const fa: Record<string, string> = {
   "Global (available everywhere)": "سراسری (در همه‌جا در دسترس)",
   "Import skill file": "ورود فایل مهارت",
   "Index more (600)": "نمایه‌سازی بیشتر (۶۰۰)",
+  "Index all files": "نمایه‌سازی همهٔ فایل‌ها",
+  "Index more": "نمایه‌سازی بیشتر",
   "Injected into the agent's prompt (max ~1800 chars used). Skills are guidance only and never grant permissions.": "در پرامپت ایجنت تزریق می‌شود (حداکثر حدود ۱۸۰۰ نویسه استفاده می‌شود). مهارت‌ها فقط راهنما هستند و هرگز دسترسی نمی‌دهند.",
   "No": "خیر",
   "No providers yet": "هنوز سرویس‌دهنده‌ای نیست",

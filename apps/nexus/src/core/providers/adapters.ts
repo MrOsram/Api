@@ -1,7 +1,7 @@
 import type { Effort, ModelInfo, Protocol, ProviderConn, ReasoningLevel, Usage } from "../types";
 import { estimateTokens } from "../tokens";
 
-export type ErrorKind = "auth" | "rate_limit" | "quota" | "bad_request" | "not_found" | "server" | "network" | "timeout" | "aborted" | "invalid_config";
+export type ErrorKind = "auth" | "rate_limit" | "quota" | "bad_request" | "not_found" | "server" | "network" | "timeout" | "aborted" | "invalid_config" | "context_length";
 export class ApiError extends Error {
   /** `requestId` is the upstream gateway's support reference (e.g. MiaRouter `request id: …`), kept verbatim. */
   constructor(public kind: ErrorKind, message: string, public status?: number, public retryAfter?: number, public requestId?: string) { super(message); }
@@ -67,12 +67,15 @@ const sleep = (ms: number, signal?: AbortSignal) =>
  */
 const REQUEST_VALIDATION_MESSAGE = /请求参数|参数有误|请在提示词里|开启\s*JSON\s*输出|不支持|无效的?(?:参数|字段)|must (?:contain|include) the word\b|(?:response_format|json_object|reasoning_effort|stream_options).{0,60}(?:must|require|invalid|not supported|unsupported)|(?:unrecognized|unknown|invalid) (?:request )?(?:argument|parameter|field)|not supported.{0,40}(?:parameter|argument|field)/i;
 const JSON_WORD_REQUIRED = /必须.{0,8}出现.{0,8}json|(?:must|should) (?:contain|include) the word\s*["']?json|请?在提示词里写上\s*json|开启\s*JSON\s*输出/i;
+/** Provider/gateway "prompt too long" errors: fail over to a larger-context model instead of stopping. */
+const CONTEXT_LENGTH_MESSAGE = /context[ _-]?(?:length|window)|maximum context|prompt is too long|too many tokens|(?:input|prompt|request) (?:is )?too (?:long|large)|exceeds? (?:the )?(?:maximum|max|model'?s?|context)|too many (?:input )?tokens/i;
 
 function classify(status: number, msg: string): ErrorKind {
   if (status === 401 || status === 403) return "auth";
   if (status === 402 || /insufficient|quota|credit|billing/i.test(msg) && status !== 400) return "quota";
   if (status === 429) return "rate_limit";
   if (status === 404) return "not_found";
+  if (CONTEXT_LENGTH_MESSAGE.test(msg)) return "context_length";
   if (status >= 500) return REQUEST_VALIDATION_MESSAGE.test(msg) ? "bad_request" : "server";
   if (status === 408) return "timeout";
   return "bad_request";
@@ -83,13 +86,13 @@ const headerRequestId = (res: Response) => res.headers.get("x-request-id") || re
 
 async function toApiError(res: Response): Promise<ApiError> {
   const text = await res.text().catch(() => "");
-  let msg = text.slice(0, 400);
+  let msg = text;
   let requestId = headerRequestId(res);
   try {
     const j = JSON.parse(text);
     const e = j.error ?? j;
     msg = (typeof e === "string" ? e : e.message ?? e.error ?? msg) || msg;
-    if (typeof msg !== "string") msg = JSON.stringify(msg).slice(0, 300);
+    if (typeof msg !== "string") msg = JSON.stringify(msg);
     const id = typeof e === "object" && e ? e.request_id ?? e.requestId ?? e.id : undefined;
     if (typeof id === "string" && id.trim()) requestId ??= id.trim();
   } catch { /* plain text */ }
@@ -224,7 +227,7 @@ function build(req: ChatRequest, proto: Protocol, effort: Effort | undefined) {
   const system = src.system;
   const msgs = mergeRoles(src.messages);
   const id = wireId(conn, model.id);
-  const maxOut = req.maxOutput ? Math.min(req.maxOutput, model.maxOutput ?? Infinity) : undefined;
+  const maxOut = req.maxOutput && req.maxOutput > 0 ? Math.min(req.maxOutput, model.maxOutput ?? Infinity) : undefined;
   if (proto === "openai-chat") {
     const messages: unknown[] = [];
     if (system) messages.push({ role: "system", content: system });
@@ -257,13 +260,15 @@ function build(req: ChatRequest, proto: Protocol, effort: Effort | undefined) {
       ? [...m.images.map((u) => { const mt = /^data:([^;]+);base64,(.*)$/.exec(u); return { type: "image", source: mt ? { type: "base64", media_type: mt[1], data: mt[2] } : { type: "url", url: u } }; }), { type: "text", text: m.content }]
       : m.content,
   }));
-  let maxTokens = maxOut ?? Math.min(model.maxOutput ?? 4096, 4096);
+  const modelMax = model.maxOutput && model.maxOutput > 0 ? model.maxOutput : undefined;
+  // Anthropic requires max_tokens; otherwise honour the model's full declared output limit.
+  let maxTokens = maxOut ?? modelMax ?? 4096;
   const body: Record<string, unknown> = { model: id, messages, stream };
   if (system) body.system = req.cacheSystem ? [{ type: "text", text: system, cache_control: { type: "ephemeral" } }] : system;
   if (effort && effort !== "none") {
     let budget = ANTH_BUDGET[effort];
     maxTokens = Math.max(maxTokens, budget + 2048);
-    if (model.maxOutput && maxTokens > model.maxOutput) { maxTokens = model.maxOutput; budget = Math.max(1024, maxTokens - 1024); }
+    if (modelMax && maxTokens > modelMax) { maxTokens = modelMax; budget = Math.max(1024, maxTokens - 1024); }
     body.thinking = { type: "enabled", budget_tokens: budget };
   } else if (req.temperature !== undefined) body.temperature = Math.min(1, req.temperature);
   body.max_tokens = maxTokens;

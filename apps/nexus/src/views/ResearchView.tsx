@@ -37,7 +37,7 @@ function Browser() {
       {err && <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">{err}</div>}
       {page && (
         <div className="grid gap-3 lg:grid-cols-[1fr_16rem]"><Card className="space-y-2"><div className="flex items-center gap-2"><h3 className="min-w-0 flex-1 truncate font-semibold">{page.title}</h3><Badge>{page.via}</Badge></div><Input placeholder={t("Find in page…")} value={find} onChange={(e) => setFind(e.target.value)} aria-label={t("Find in page")} className="h-8 text-xs" />
-          {find ? <ul className="list-disc space-y-1 ps-5 text-sm">{hits.map((h, i) => <li key={i}>{h}</li>)}{!hits.length && <li className="list-none text-muted">{t("No match")}</li>}</ul> : <p className="max-h-[32rem] overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed" dir="auto">{page.text.slice(0, 12000)}</p>}</Card>
+          {find ? <ul className="list-disc space-y-1 ps-5 text-sm">{hits.map((h, i) => <li key={i}>{h}</li>)}{!hits.length && <li className="list-none text-muted">{t("No match")}</li>}</ul> : <p className="max-h-[32rem] overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed" dir="auto">{page.text}</p>}</Card>
           <Card className="max-h-[36rem] space-y-1 overflow-y-auto p-3"><div className="text-xs font-semibold uppercase text-muted">Links ({page.links.length})</div>{page.links.map((l, i) => <button key={i} onClick={() => void load(l.href)} className="block w-full truncate rounded px-1.5 py-1 text-start text-xs hover:bg-panel2" title={l.href}>{l.text}</button>)}</Card></div>
       )}
     </div>

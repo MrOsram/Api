@@ -46,8 +46,9 @@ export function shouldAutoBuildTeam(text: string, mode?: ModeId, hasAttachments 
     || (mode === "agent" && text.length >= 220);
 }
 
-function clean(value: unknown, max: number): string {
-  return typeof value === "string" ? value.trim().slice(0, max) : "";
+function clean(value: unknown, max?: number): string {
+  const text = typeof value === "string" ? value.trim() : "";
+  return max ? text.slice(0, max) : text;
 }
 
 function parseJson(raw: string): unknown {
@@ -70,8 +71,8 @@ export function parseAgentPlan(raw: string): AgentPlan | null {
   for (const candidate of value.agents.slice(0, MAX_AUTO_AGENTS)) {
     if (!candidate || typeof candidate !== "object") continue;
     const row = candidate as Record<string, unknown>;
-    let name = clean(row.name, 48);
-    const role = clean(row.role, 90);
+    let name = clean(row.name);
+    const role = clean(row.role);
     if (!name || !role) continue;
     const base = name;
     let suffix = 2;
@@ -79,19 +80,19 @@ export function parseAgentPlan(raw: string): AgentPlan | null {
     names.add(name.toLocaleLowerCase());
     agents.push({
       name, role,
-      category: clean(row.category, 40) || "General",
-      description: clean(row.description, 240) || role,
-      objectives: clean(row.objectives, 700),
-      systemPrompt: clean(row.systemPrompt, 1600),
-      constraints: clean(row.constraints, 500),
-      outputFormat: clean(row.outputFormat, 240),
-      tools: Array.isArray(row.tools) ? row.tools.filter((x): x is string => typeof x === "string").slice(0, 8) : [],
-      dependsOn: Array.isArray(row.dependsOn) ? row.dependsOn.map((x) => clean(x, 48)).filter(Boolean).slice(0, MAX_AUTO_AGENTS) : [],
+      category: clean(row.category) || "General",
+      description: clean(row.description) || role,
+      objectives: clean(row.objectives),
+      systemPrompt: clean(row.systemPrompt),
+      constraints: clean(row.constraints),
+      outputFormat: clean(row.outputFormat),
+      tools: Array.isArray(row.tools) ? row.tools.filter((x): x is string => typeof x === "string") : [],
+      dependsOn: Array.isArray(row.dependsOn) ? row.dependsOn.map((x) => clean(x)).filter(Boolean) : [],
       final: row.final === true,
     });
   }
   if (!agents.length) return null;
-  return { execute: value.execute === true, rationale: clean(value.rationale, 240), agents };
+  return { execute: value.execute === true, rationale: clean(value.rationale), agents };
 }
 
 const roleDefaults = (text: string, creationOnly: boolean): AgentSpec[] => {
@@ -102,7 +103,7 @@ const roleDefaults = (text: string, creationOnly: boolean): AgentSpec[] => {
         : /design|ux|طراح/i.test(text) ? "Product Designer"
           : /research|تحقیق/i.test(text) ? "Research Analyst"
             : /review|بازبین/i.test(text) ? "Code Reviewer" : "Project Specialist";
-    return [{ name: role, role, category: "Auto-created", description: `Reusable specialist generated from the user's request: ${text.slice(0, 160)}`,
+    return [{ name: role, role, category: "Auto-created", description: `Reusable specialist generated from the user's request: ${text}`,
       objectives: "Understand the user's requested task and deliver careful, useful work.",
       systemPrompt: `You are a professional ${role}. Clarify goals from context, work methodically, state evidence and uncertainty, and produce a polished deliverable.`,
       constraints: "Follow workspace permissions; never claim actions or checks that did not happen.", outputFormat: "Clear Markdown with headings where useful.", tools: [], dependsOn: [], final: true }];

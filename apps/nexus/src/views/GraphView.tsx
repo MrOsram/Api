@@ -234,7 +234,7 @@ export function GraphView() {
       </div>
       <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
         {Object.keys(agents).length === 0 && <div className="p-3 text-center text-xs text-muted">{t("Create agents first (Agents → Templates).")}</div>}
-        {offGraph.slice(0, 300).map((a) => <button key={a.id} onClick={() => { addNodes([a.id]); setPane("canvas"); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-sm hover:bg-panel2"><span>{a.avatar}</span><span className="min-w-0 flex-1 truncate">{a.name}</span><Icon n="plus" className="size-3.5 text-muted" /></button>)}
+        {offGraph.map((a) => <button key={a.id} onClick={() => { addNodes([a.id]); setPane("canvas"); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-sm hover:bg-panel2"><span>{a.avatar}</span><span className="min-w-0 flex-1 truncate">{a.name}</span><Icon n="plus" className="size-3.5 text-muted" /></button>)}
       </div>
     </div>
   );

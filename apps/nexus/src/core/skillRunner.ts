@@ -81,11 +81,6 @@ export async function runSkill(o: RunSkillOpts): Promise<SkillRunResult> {
       steps.push(r); o.onStep?.(r);
       continue;
     }
-    if (!fullAuto && processedSteps >= 12) {
-      const r: StepResult = { name: step.name, tool: step.tool, status: "skipped", error: "Skill execution is capped at 12 selected steps per run.", ms: 0 };
-      steps.push(r); o.onStep?.(r);
-      break;
-    }
     processedSteps++;
     if (o.signal?.aborted) {
       const r: StepResult = { name: step.name, tool: step.tool, status: "skipped", error: "Run cancelled.", ms: 0 };
@@ -136,9 +131,9 @@ export async function runSkill(o: RunSkillOpts): Promise<SkillRunResult> {
       const out = await tool.run(validated.args, {
         ...o.toolContext, projectId: o.projectId, agent: o.agent, depth: 0, signal: o.signal,
       });
-      const r: StepResult = { name: step.name, tool: tool.id, status: "done", output: out.slice(0, 2000), ms: Math.round(performance.now() - t0) };
+      const r: StepResult = { name: step.name, tool: tool.id, status: "done", output: out, ms: Math.round(performance.now() - t0) };
       steps.push(r); o.onStep?.(r);
-      D().logTool({ id: `sk-${Date.now().toString(36)}-${steps.length}`, ts: Date.now(), tool: tool.id, agentId: o.agent?.id, args: JSON.stringify(args).slice(0, 400), output: out.slice(0, 1200), ms: r.ms });
+      D().logTool({ id: `sk-${Date.now().toString(36)}-${steps.length}`, ts: Date.now(), tool: tool.id, agentId: o.agent?.id, args: JSON.stringify(args), output: out, ms: r.ms });
     } catch (e) {
       const r: StepResult = { name: step.name, tool: tool.id, status: "error", error: (e as Error).message, ms: Math.round(performance.now() - t0) };
       steps.push(r); o.onStep?.(r);

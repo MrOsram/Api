@@ -13,7 +13,8 @@ const DATA_DIR = path.resolve(process.env.DATA_DIR || './data');
 const STORE = path.join(DATA_DIR, 'jobs.json');
 const TOKEN = process.env.AROMAN_BACKEND_TOKEN;
 const ALLOWED_ORIGINS = (process.env.AROMAN_ALLOWED_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean);
-const MAX_BODY = 1024 * 1024;
+// No artificial context/message size limit: 64 MiB is only a transport safeguard.
+const MAX_BODY = 64 * 1024 * 1024;
 // Bound queued and running work by default; set MAX_JOBS=0 only when external admission controls exist.
 const maxJobsSetting = process.env.MAX_JOBS?.trim();
 const configuredMaxJobs = maxJobsSetting ? Number(maxJobsSetting) : 1000;
@@ -22,7 +23,6 @@ const WORKER_CONCURRENCY = Math.max(1, Number(process.env.WORKER_CONCURRENCY || 
 const ALLOW_LOCAL_PROVIDER_URLS = process.env.ALLOW_LOCAL_PROVIDER_URLS === 'true' && process.env.NODE_ENV !== 'production';
 const TRUST_PROXY = process.env.TRUST_PROXY === 'true';
 const JOB_RETENTION_MS = Math.max(0, Number(process.env.JOB_RETENTION_HOURS ?? 168) || 0) * 3_600_000;
-const MAX_MESSAGES_CHARS = 500_000;
 let activeWorkers = 0;
 const RETRY_MS = 5000;
 let jobs = [];
@@ -83,7 +83,7 @@ const SERVER_PROVIDERS = {
 };
 
 // Simple agent execution on server
-async function serverCallModel(providerId, apiKey, model, messages, maxOutput = 2048) {
+async function serverCallModel(providerId, apiKey, model, messages, maxOutput) {
   const preset = SERVER_PROVIDERS[providerId];
   if (!preset) throw new Error(`Unknown provider: ${providerId}`);
   
@@ -97,10 +97,10 @@ async function serverCallModel(providerId, apiKey, model, messages, maxOutput = 
   const payload = {
     model,
     messages,
-    max_tokens: maxOutput,
+    ...(maxOutput > 0 ? { max_tokens: maxOutput } : {}),
   };
   
-  const response = await requestProvider(endpoint, { headers, body: JSON.stringify(payload), timeoutMs: 120_000, maxBytes: 1_500_000 });
+  const response = await requestProvider(endpoint, { headers, body: JSON.stringify(payload), timeoutMs: 120_000 });
   if (response.status < 200 || response.status >= 300) {
     throw new Error(providerErrorMessage(response));
   }
@@ -140,15 +140,14 @@ async function executeTask(task, agents, projectId, providerKeys) {
         [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: task.objective || task.description || 'Execute this task.' },
-        ],
-        4096
+        ]
       );
       
       return {
         taskId: task.id,
         agentId: task.agentId,
         result: result.text,
-        summary: result.text.slice(0, 500),
+        summary: result.text,
         decision: 'approved',
         usage: result.usage,
         completedAt: new Date().toISOString(),
@@ -540,7 +539,7 @@ function providerHeaders(input) {
   return headers;
 }
 const worker = async (job) => {
-  const { apiUrl, model, protocol = 'openai-chat', maxOutput = 2048 } = job.input;
+  const { apiUrl, model, protocol = 'openai-chat', maxOutput } = job.input;
   const messages = JSON.parse(accounts.decrypt(job.input.messagesEncrypted));
   const apiKey = accounts.decrypt(job.input.apiKeyEncrypted);
   const headers = { 'content-type': 'application/json', ...providerHeaders(job.input.headers) };
@@ -549,15 +548,15 @@ const worker = async (job) => {
     headers['x-api-key'] = apiKey;
     headers['anthropic-version'] ||= '2023-06-01';
     const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
-    payload = { model, max_tokens: maxOutput, messages: messages.filter(m => m.role !== 'system'), ...(system ? { system } : {}) };
+    payload = { model, max_tokens: maxOutput > 0 ? maxOutput : 4096, messages: messages.filter(m => m.role !== 'system'), ...(system ? { system } : {}) };
   } else {
     headers.authorization = `Bearer ${apiKey}`;
     payload = protocol === 'openai-responses'
-      ? { model, input: messages.filter(m => m.role !== 'system'), ...(messages.some(m => m.role === 'system') ? { instructions: messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n') } : {}), max_output_tokens: maxOutput }
-      : { model, messages, max_tokens: maxOutput };
+      ? { model, input: messages.filter(m => m.role !== 'system'), ...(messages.some(m => m.role === 'system') ? { instructions: messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n') } : {}), ...(maxOutput > 0 ? { max_output_tokens: maxOutput } : {}) }
+      : { model, messages, ...(maxOutput > 0 ? { max_tokens: maxOutput } : {}) };
   }
   const target = await resolveProviderEndpoint(apiUrl, { allowLocal: ALLOW_LOCAL_PROVIDER_URLS });
-  const response = await requestProvider(target, { headers, body: JSON.stringify(payload), timeoutMs: 120_000, maxBytes: 1_500_000 });
+  const response = await requestProvider(target, { headers, body: JSON.stringify(payload), timeoutMs: 120_000 });
   if (response.status < 200 || response.status >= 300) {
     const error = new Error(providerErrorMessage(response));
     error.status = response.status;
@@ -575,7 +574,7 @@ async function execute(job) {
     const result = await worker(job);
     job.status = 'completed'; job.resultEncrypted = accounts.encrypt(JSON.stringify(result)); job.completedAt = new Date().toISOString();
   } catch (err) {
-    job.error = String(err.message || err).slice(0, 1000);
+    job.error = String(err.message || err);
     if (job.attempts < 3 && !job.cancelRequested && err.retryable !== false) { job.status = 'queued'; job.runAt = Date.now() + RETRY_MS * job.attempts; }
     else job.status = job.cancelRequested ? 'cancelled' : 'failed';
   }
@@ -654,7 +653,7 @@ const server = http.createServer(async (req, res) => {
     try {
       if (req.method === 'GET') return reply(200, account ? await accounts.getWorkspace(account) : await accounts.getAnonymousWorkspace(anonymous));
       if (req.method === 'PUT') {
-        const input = await body(req, 6 * 1024 * 1024);
+        const input = await body(req);
         return reply(200, account
           ? await accounts.putWorkspace(account, input.workspace, input.version)
           : await accounts.putAnonymousWorkspace(anonymous, input.workspace, input.version));
@@ -673,7 +672,7 @@ const server = http.createServer(async (req, res) => {
       if (requestUrl.pathname === '/v1/auth/session' && req.method === 'GET') return reply(200, { id: account.id, email: account.email });
       if (requestUrl.pathname === '/v1/workspace' && req.method === 'GET') return reply(200, await accounts.getWorkspace(account));
       if (requestUrl.pathname === '/v1/workspace' && req.method === 'PUT') {
-        const input = await body(req, 6 * 1024 * 1024);
+        const input = await body(req);
         return reply(200, await accounts.putWorkspace(account, input.workspace, input.version));
       }
       const provider = requestUrl.pathname.match(/^\/v1\/account\/providers\/([a-zA-Z0-9._-]{1,80})(?:\/key)?$/);
@@ -730,16 +729,15 @@ const server = http.createServer(async (req, res) => {
         'coarena-anthropic': { apiUrl: 'https://coarena.ai/api/v1/messages', protocol: 'anthropic-messages', modelStyle: 'dash' },
       };
       const preset = providers[input.provider];
-      if ((typeof input.apiUrl !== 'string' && !preset) || typeof input.apiKey !== 'string' || typeof input.model !== 'string' || !Array.isArray(input.messages) || input.messages.length < 1 || input.messages.length > 100) return reply(400, { error: 'Expected apiUrl (or supported provider), apiKey, model, and 1–100 messages.' });
+      if ((typeof input.apiUrl !== 'string' && !preset) || typeof input.apiKey !== 'string' || typeof input.model !== 'string' || !Array.isArray(input.messages) || input.messages.length < 1) return reply(400, { error: 'Expected apiUrl (or supported provider), apiKey, model, and at least one message.' });
       const protocol = input.protocol || preset?.protocol || 'openai-chat';
       if (!['openai-chat', 'openai-responses', 'anthropic-messages'].includes(protocol)) return reply(400, { error: 'Unsupported protocol. Use openai-chat, openai-responses, or anthropic-messages.' });
       let endpoint; try { endpoint = await resolveProviderEndpoint(input.apiUrl || preset.apiUrl, { allowLocal: ALLOW_LOCAL_PROVIDER_URLS }); } catch (error) { return reply(400, { error: error.message }); }
       if (!input.apiKey || input.apiKey.length > 4096 || input.model.length > 200) return reply(400, { error: 'Invalid API key or model.' });
       const pendingJobs = jobs.filter(j => j.status === 'queued' || j.status === 'running').length;
       if (MAX_JOBS > 0 && pendingJobs >= MAX_JOBS) return reply(429, { error: 'Configured pending-job capacity reached. Retry later.' });
-      const serializedMessages = JSON.stringify(input.messages);
-      if (serializedMessages.length > MAX_MESSAGES_CHARS || input.messages.some(m => !m || !['system', 'user', 'assistant', 'tool'].includes(m.role) || typeof m.content !== 'string')) return reply(400, { error: 'Messages are invalid or exceed the 500 KB limit.' });
-      const job = { id: randomUUID(), ownerId: userAccount?.id || null, status: 'queued', attempts: 0, createdAt: new Date().toISOString(), runAt: Date.now(), input: { apiUrl: endpoint.url.toString(), apiKeyEncrypted: accounts.encrypt(input.apiKey), model: preset?.modelStyle === 'dash' ? input.model.replace(/\./g, '-').replace(/_/g, '-') : input.model, protocol, maxOutput: Math.min(8192, Math.max(1, Number(input.maxOutput) || 2048)), messagesEncrypted: accounts.encrypt(JSON.stringify(input.messages)), headers: providerHeaders(input.headers) } };
+      if (input.messages.some(m => !m || !['system', 'user', 'assistant', 'tool'].includes(m.role) || typeof m.content !== 'string')) return reply(400, { error: 'Messages are invalid.' });
+      const job = { id: randomUUID(), ownerId: userAccount?.id || null, status: 'queued', attempts: 0, createdAt: new Date().toISOString(), runAt: Date.now(), input: { apiUrl: endpoint.url.toString(), apiKeyEncrypted: accounts.encrypt(input.apiKey), model: preset?.modelStyle === 'dash' ? input.model.replace(/\./g, '-').replace(/_/g, '-') : input.model, protocol, maxOutput: Number(input.maxOutput) > 0 ? Number(input.maxOutput) : undefined, messagesEncrypted: accounts.encrypt(JSON.stringify(input.messages)), headers: providerHeaders(input.headers) } };
       jobs.push(job); await persist();
       return reply( 202, { id: job.id, status: job.status });
     }
@@ -751,7 +749,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'DELETE') { jobs = jobs.filter((item) => item.id !== job.id); await persist(); return reply(200, { id: job.id, deleted: true }); }
       if (req.method === 'GET') return reply(200, publicJob(job));
     }
-    if (url.pathname === '/v1/jobs' && req.method === 'GET') return reply(200, { jobs: jobs.filter(j => serviceAccess || j.ownerId === userAccount?.id).slice(-100).reverse().map(publicJob) });
+    if (url.pathname === '/v1/jobs' && req.method === 'GET') return reply(200, { jobs: jobs.filter(j => serviceAccess || j.ownerId === userAccount?.id).reverse().map(publicJob) });
 
     // ---------- agent runs (server-side execution) ----------
     if (url.pathname === '/v1/runs' && req.method === 'POST') {
@@ -888,7 +886,7 @@ const server = http.createServer(async (req, res) => {
       });
     }
     if (url.pathname === '/v1/runs' && req.method === 'GET') {
-      return reply(200, { runs: runs.filter(r => serviceAccess || r.ownerId === userAccount?.id).slice(-50).reverse() });
+      return reply(200, { runs: runs.filter(r => serviceAccess || r.ownerId === userAccount?.id).reverse() });
     }
 
     return reply( 404, { error: 'Not found.' });

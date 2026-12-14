@@ -44,7 +44,8 @@ export async function repoContext(repo: RepoRef, query: string, maxTokens: numbe
   for (const h of hits) {
     const block = `### ${h.path}:${h.start}-${h.end}\n\`\`\`\n${h.text}\n\`\`\``;
     const t = estimateTokens(block);
-    if (used + t > maxTokens) continue;
+    // maxTokens <= 0 means unlimited (the model's own window is the only limit).
+    if (maxTokens > 0 && used + t > maxTokens) continue;
     used += t; out.push(block); files.add(h.path);
   }
   return { text: out.join("\n\n"), files: [...files] };

@@ -34,12 +34,12 @@ export async function fetchPage(raw: string, o: { readerOptIn: boolean; signal?:
     const res = await fetchChecked(raw, { redirect: "follow", credentials: "omit" }, { timeoutMs: 20_000, signal: o.signal });
     const ct = res.headers.get("content-type") ?? "";
     const body = await res.text();
-    if (!/html/i.test(ct)) return { url: raw, title: raw, text: body.slice(0, 40_000), links: [], via: "direct" };
+    if (!/html/i.test(ct)) return { url: raw, title: raw, text: body, links: [], via: "direct" };
     const doc = new DOMParser().parseFromString(body, "text/html");
     doc.querySelectorAll("script,style,noscript,svg,iframe,nav,footer,header,form").forEach((n) => n.remove());
-    const links = [...doc.querySelectorAll("a[href]")].slice(0, 60).map((a) => { let href = ""; try { href = new URL(a.getAttribute("href")!, raw).href; } catch { /* skip */ } return { text: (a.textContent ?? "").trim().slice(0, 80), href }; }).filter((l) => /^https?:/.test(l.href) && l.text);
+    const links = [...doc.querySelectorAll("a[href]")].map((a) => { let href = ""; try { href = new URL(a.getAttribute("href")!, raw).href; } catch { /* skip */ } return { text: (a.textContent ?? "").trim(), href }; }).filter((l) => /^https?:/.test(l.href) && l.text);
     const main = doc.querySelector("main,article") ?? doc.body;
-    return { url: raw, title: doc.title || raw, text: (main?.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40_000), links, via: "direct" };
+    return { url: raw, title: doc.title || raw, text: (main?.textContent ?? "").replace(/\s+/g, " ").trim(), links, via: "direct" };
   } catch (e) {
     if (!(e instanceof ApiError) || e.kind !== "network" || !o.readerOptIn) {
       if (e instanceof ApiError && e.kind === "network") throw new ApiError("network", e.message + " — Enable the optional third-party reader in Settings → Search to read CORS-blocked pages (the URL is then sent to r.jina.ai).");
@@ -48,7 +48,7 @@ export async function fetchPage(raw: string, o: { readerOptIn: boolean; signal?:
     const res = await fetchChecked("https://r.jina.ai/" + raw, { headers: { Accept: "text/plain" } }, { timeoutMs: 40_000, signal: o.signal });
     const text = await res.text();
     const t = /^Title:\s*(.+)$/m.exec(text);
-    return { url: raw, title: t?.[1] ?? raw, text: text.slice(0, 40_000), links: [], via: "reader" };
+    return { url: raw, title: t?.[1] ?? raw, text, links: [], via: "reader" };
   }
 }
 

@@ -12,11 +12,11 @@ const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 
 const groupShape = (id: number, name: string, title: string, bullets: string[], titleOnly = false) => {
-  const body = bullets.map((b) => `<a:p><a:r><a:rPr lang="fa-IR" sz="1800"/><a:t>${esc(b).slice(0, 500)}</a:t></a:r></a:p>`).join("");
+  const body = bullets.map((b) => `<a:p><a:r><a:rPr lang="fa-IR" sz="1800"/><a:t>${esc(b)}</a:t></a:r></a:p>`).join("");
   return `<p:sp>
   <p:nvSpPr><p:cNvPr id="${id}" name="${esc(name)}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
   <p:spPr><a:xfrm><a:off x="685800" y="685800"/><a:ext cx="9144000" cy="1600200"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
-  <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="fa-IR" sz="3600" b="1"/><a:t>${esc(title).slice(0, 200)}</a:t></a:r></a:p></p:txBody>
+  <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="fa-IR" sz="3600" b="1"/><a:t>${esc(title)}</a:t></a:r></a:p></p:txBody>
 </p:sp>${titleOnly ? "" : `
 <p:sp>
   <p:nvSpPr><p:cNvPr id="${id + 1}" name="Body ${id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
@@ -28,7 +28,7 @@ const groupShape = (id: number, name: string, title: string, bullets: string[], 
 const slideXml = (title: string, bullets: string[], titleOnly = false) =>
   `${XML}<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
 <p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>
-${groupShape(2, "Title " + title.slice(0, 20), title, bullets, titleOnly)}
+${groupShape(2, "Title " + title, title, bullets, titleOnly)}
 </p:spTree></p:cSld></p:sld>`;
 
 /** Returns every member of the presentation package, ready to be zipped. */
