@@ -1,11 +1,11 @@
 import type { TraceEvent } from "./types";
 
 /**
- * Extra domain types that arrived with the Astra → Nexus merge.
+ * Extra domain types that arrived with the Astra → Aroman merge.
  *
  * Astra kept a per-message execution trace in memory, a tool registry with a
  * declared availability per tool, and a persisted "saved" indicator. These are
- * the same shapes, retyped against Nexus's `TraceEvent`/`Agent`, so the merged
+ * the same shapes, retyped against Aroman's `TraceEvent`/`Agent`, so the merged
  * console stores them with everything else in IndexedDB.
  */
 export type ToolAvailability = "native" | "provider" | "network-limited" | "unavailable";

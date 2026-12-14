@@ -83,8 +83,8 @@ export function SettingsView() {
           <h2 className="font-semibold">{t("Data")}</h2>
           <p className="text-xs text-muted">{t("Exports never contain API keys, GitHub or search tokens. There is no sync: move your workspace between devices with export/import.")}</p>
           <div className="flex flex-wrap gap-2">
-            <Btn icon="download" onClick={() => download(`nexus-workspace-${new Date().toISOString().slice(0, 10)}.json`, exportData())}>{t("Export workspace")}</Btn>
-            <Btn icon="download" onClick={() => download(`nexus-project-${project?.name}.json`, exportData(pid))}>{t("Export this project")}</Btn>
+            <Btn icon="download" onClick={() => download(`aroman-workspace-${new Date().toISOString().slice(0, 10)}.json`, exportData())}>{t("Export workspace")}</Btn>
+            <Btn icon="download" onClick={() => download(`aroman-project-${project?.name}.json`, exportData(pid))}>{t("Export this project")}</Btn>
             <Btn icon="upload" onClick={() => file.current?.click()}>{t("Import")}</Btn>
             <input ref={file} type="file" accept="application/json" className="sr-only" aria-label={t("Import file")} onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; try { const n = importData(JSON.parse(await f.text())); toast(`Imported ${n} items`, "ok"); } catch (er) { toast((er as Error).message, "error"); } e.target.value = ""; }} />
             <Btn v="danger" icon="trash" onClick={() => confirm("Erase ALL local data (chats, agents, providers…)?") && void wipeEverything()}>{t("Erase everything")}</Btn>

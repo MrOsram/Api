@@ -6,7 +6,7 @@ import type { Lang } from "./types";
  *
  * Conventions
  *  - Persian uses the Persian comma «،» and the Arabic-Persian question mark «؟».
- *  - Product names (Nexus, Astra, GitHub, OpenAI…) and protocol names stay Latin.
+ *  - Product names (Aroman, Astra, GitHub, OpenAI…) and protocol names stay Latin.
  *  - Technical nouns that Persian practitioners use in English keep the Latin word
  *    with a Persian gloss the first time (e.g. «توکن» is used throughout, never "Token").
  */
@@ -931,7 +931,7 @@ const fa: Record<string, string> = {
   /* ---------------- additions 5 ---------------- */
   "Video generation runs as an asynchronous job (submit → poll → download) via the provider's": "تولید ویدیو به‌صورت یک کار ناهمگام (ثبت ← پیگیری ← دانلود) از طریق",
   "API (OpenAI-style, e.g. Sora). Providers without that API are not supported — nothing is simulated.": "API ارائه‌دهنده انجام می‌شود (سبک OpenAI، مثلاً Sora). ارائه‌دهندگانی که این API را ندارند پشتیبانی نمی‌شوند — هیچ‌چیز شبیه‌سازی نمی‌شود.",
-  "No Nexus server exists: keys and data stay in this browser. Calls are made directly from your browser, so a provider must allow": "هیچ سرور Nexus وجود ندارد: کلیدها و داده‌ها در همین مرورگر می‌مانند. فراخوانی‌ها مستقیم از مرورگر شما انجام می‌شود، پس ارائه‌دهنده باید",
+  "No Aroman server exists: keys and data stay in this browser. Calls are made directly from your browser, so a provider must allow": "هیچ سرور Aroman وجود ندارد: کلیدها و داده‌ها در همین مرورگر می‌مانند. فراخوانی‌ها مستقیم از مرورگر شما انجام می‌شود، پس ارائه‌دهنده باید",
   "for browser clients. If a connection fails with a network/CORS error, that provider does not support direct browser access.": "را برای کلاینت‌های مرورگری مجاز کند. اگر اتصال با خطای شبکه/CORS شکست بخورد، آن ارائه‌دهنده دسترسی مستقیم از مرورگر را پشتیبانی نمی‌کند.",
   "I understand that requests and responses sent to this provider are retained by it, and I will not send private or confidential data.": "می‌دانم که درخواست‌ها و پاسخ‌های ارسالی به این ارائه‌دهنده نزد خودش نگهداری می‌شوند و داده‌های خصوصی یا محرمانه ارسال نخواهم کرد.",
   "← Back to chat": "← بازگشت به گفتگو",

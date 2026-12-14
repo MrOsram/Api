@@ -177,5 +177,5 @@ export function toolRegistry(): ToolManifestEntry[] {
 export const UNAVAILABLE_TOOLS: ToolManifestEntry[] = [
   { id: "shell.execute", name: "shell.execute", category: "system", description: "Run a shell command on this machine.", readOnly: false, sensitive: true, availability: "unavailable", availabilityNote: IMPOSSIBLE, schema: "{}" },
   { id: "host.files.write", name: "host.files.write", category: "file", description: "Write outside the browser sandbox (e.g. your home folder).", readOnly: false, sensitive: true, availability: "unavailable", availabilityNote: IMPOSSIBLE, schema: "{}" },
-  { id: "browser.other_tabs", name: "browser.other_tabs", category: "browser", description: "Read tabs other than the one Nexus is open in.", readOnly: true, sensitive: false, availability: "unavailable", availabilityNote: "Only a browser extension can see other tabs. The read-tab tool covers this page.", schema: "{}" },
+  { id: "browser.other_tabs", name: "browser.other_tabs", category: "browser", description: "Read tabs other than the one Aroman is open in.", readOnly: true, sensitive: false, availability: "unavailable", availabilityNote: "Only a browser extension can see other tabs. The read-tab tool covers this page.", schema: "{}" },
 ];

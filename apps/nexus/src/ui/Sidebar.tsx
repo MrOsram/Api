@@ -29,7 +29,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       <div className="p-3">
         <div className="mb-3 flex items-center gap-2 px-1">
           <div className="grid size-8 place-items-center rounded-xl bg-gradient-to-br from-accent to-sky-500 text-white shadow-md shadow-accent/25"><Icon n="spark" /></div>
-          <div className="text-[15px] font-semibold tracking-tight">Nexus</div>
+          <div className="text-[15px] font-semibold tracking-tight">Aroman</div>
           <span className="ms-auto rounded-md border border-line px-1.5 py-0.5 text-[10px] text-muted">{t("local-first")}</span>
         </div>
         {/* the language switch belongs where every session sees it, not three

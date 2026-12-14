@@ -1,9 +1,9 @@
 /**
  * Builds the whole GitHub Pages site into ./site:
  *
- *   site/            -> landing page (opens the workspace)
- *   site/nexus/      -> Nexus   (single-file app)
+ *   site/            -> Aroman (single-file app), served directly at the site root
  *
+ * There is no landing/banner page: visitors land straight in the workspace.
  * Each app is built with base "./" so it works from a sub-path on Pages.
  */
 import { execFileSync } from "node:child_process";
@@ -32,23 +32,15 @@ const assertBuilt = (file) => {
 rmSync(site, { recursive: true, force: true });
 mkdirSync(site, { recursive: true });
 
-// 1. launcher -----------------------------------------------------------------
-const launcher = join(root, "launcher");
-ensureDeps(launcher);
-run("npx", ["vite", "build", "--base", "./", "--outDir", "dist", "--emptyOutDir"], launcher);
-cpSync(join(launcher, "dist"), site, { recursive: true });
+// Aroman ---------------------------------------------------------------------
+const app = join(root, "apps", "nexus");
+ensureDeps(app);
+run("npx", ["vite", "build", "--base", "./", "--outDir", "dist", "--emptyOutDir"], app);
+cpSync(join(app, "dist"), site, { recursive: true });
 assertBuilt(join(site, "index.html"));
 
-// 2. nexus --------------------------------------------------------------------
-const nexus = join(root, "apps", "nexus");
-ensureDeps(nexus);
-run("npx", ["vite", "build", "--base", "./", "--outDir", "dist", "--emptyOutDir"], nexus);
-mkdirSync(join(site, "nexus"), { recursive: true });
-cpSync(join(nexus, "dist"), join(site, "nexus"), { recursive: true });
-assertBuilt(join(site, "nexus", "index.html"));
-
 // sub-path hosting can't answer extensionless deep links; give Pages a 404 that
-// bounces back to the launcher instead of GitHub's default page.
+// bounces back to the workspace instead of GitHub's default page.
 const redirect = `<!doctype html><meta charset="utf-8"><title>Redirecting…</title><script>location.replace("./")</script>`;
 execFileSync("node", ["-e", `require('fs').writeFileSync(${JSON.stringify(join(site, "404.html"))}, ${JSON.stringify(redirect)})`]);
 

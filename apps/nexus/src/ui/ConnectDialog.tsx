@@ -29,7 +29,7 @@ const openNew = (url: string) => { window.open(url, "_blank", "noopener,noreferr
  * is impossible without a server (and this workspace has none by design). What
  * *is* possible is made as close to one click as physics allows: the grant
  * button opens GitHub's token page **pre-filled** with the name, the 90-day
- * expiry and exactly the permissions Nexus uses, the user presses “Generate
+ * expiry and exactly the permissions Aroman uses, the user presses “Generate
  * token” and pastes the result once into a field that verifies it live before
  * storing it.
  */

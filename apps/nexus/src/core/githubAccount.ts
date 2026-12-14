@@ -87,18 +87,18 @@ export async function probeGithubToken(token: string, signal?: AbortSignal): Pro
 /**
  * The one-click “grant access” target: GitHub's token form accepts query
  * parameters, so the user lands on a page that already asks for exactly the
- * permissions Nexus needs — no scope checklist to get wrong.
+ * permissions Aroman needs — no scope checklist to get wrong.
  *
  * Fine-grained tokens always keep read-only access to public repositories;
- * `contents: read` is the whole read surface Nexus uses. Writing is only
+ * `contents: read` is the whole read surface Aroman uses. Writing is only
  * requested when the user explicitly chooses “read & open pull requests”.
  */
 export function prefillTokenUrl(access: "read" | "write"): string {
   const p = new URLSearchParams();
-  p.set("name", access === "write" ? "Nexus (read + pull requests)" : "Nexus (read-only)");
+  p.set("name", access === "write" ? "Aroman (read + pull requests)" : "Aroman (read-only)");
   p.set("description", access === "write"
-    ? "Nexus workspace: read repository contents and open pull requests on the repositories you select."
-    : "Nexus workspace: read repository contents on the repositories you select.");
+    ? "Aroman workspace: read repository contents and open pull requests on the repositories you select."
+    : "Aroman workspace: read repository contents on the repositories you select.");
   p.set("expires_in", "90");
   if (access === "write") { p.set("contents", "write"); p.set("pull_requests", "write"); }
   else p.set("contents", "read");

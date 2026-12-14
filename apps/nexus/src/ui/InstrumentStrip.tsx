@@ -5,7 +5,7 @@ import { useT } from "./kit";
 import { cn } from "../utils/cn";
 
 /**
- * Instrument strip — the one thing Astra had that Nexus did not.
+ * Instrument strip — the one thing Astra had that Aroman did not.
  *
  * A single always-visible line of live numbers: token spend, cost, context
  * pressure, provider health, keys in memory and whether the workspace has been

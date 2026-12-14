@@ -1,5 +1,5 @@
 /**
- * Persian coverage check for the Nexus dictionary.
+ * Persian coverage check for the Aroman dictionary.
  *
  *   node scripts/i18n-check.mjs
  *
@@ -44,7 +44,7 @@ const walk = (dir) => {
   }
 };
 // brand names, shortcuts and protocol words stay Latin on purpose
-const ALLOWED = [/^(Nexus|Ctrl [A-Z])$/, /^(GET|POST|DELETE|CORS|Promise|x-api-key)$/];
+const ALLOWED = [/^(Aroman|Nexus|Ctrl [A-Z])$/, /^(GET|POST|DELETE|CORS|Promise|x-api-key)$/];
 walk(SRC);
 
 const missing = [...used.keys()].filter((k) => !dict.has(k)).sort();

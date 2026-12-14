@@ -69,11 +69,11 @@ export function RepoView() {
     const st = diffStats(patch.before, patch.after);
     const ok = await requestApproval({ title: "Create a branch, commit and open a Pull Request?", detail: `${repo.owner}/${repo.name}\nfile: ${patch.path}\n+${st.added} −${st.removed} lines\nbase branch: ${repo.branch}\n\n${unifiedDiff(patch.before, patch.after, patch.path).slice(0, 1500)}`, risk: "high" });
     if (!ok) return;
-    const branch = `nexus/${Date.now().toString(36)}`;
+    const branch = `aroman/${Date.now().toString(36)}`;
     await createBranch(repo.owner, repo.name, repo.branch, branch, token);
     const meta = await getFileMeta(repo.owner, repo.name, patch.path, branch, token);
-    await putFile(repo.owner, repo.name, patch.path, patch.after, `Update ${patch.path} (Nexus)`, branch, meta.sha, token);
-    const pr = await createPR(repo.owner, repo.name, `Update ${patch.path}`, branch, repo.branch, `Proposed by Nexus.\n\n\`\`\`diff\n${unifiedDiff(patch.before, patch.after, patch.path).slice(0, 3000)}\n\`\`\``, token);
+    await putFile(repo.owner, repo.name, patch.path, patch.after, `Update ${patch.path} (Aroman)`, branch, meta.sha, token);
+    const pr = await createPR(repo.owner, repo.name, `Update ${patch.path}`, branch, repo.branch, `Proposed by Aroman.\n\n\`\`\`diff\n${unifiedDiff(patch.before, patch.after, patch.path).slice(0, 3000)}\n\`\`\``, token);
     toastT("Pull request #{n} created", { n: pr.number }, "ok"); window.open(pr.html_url, "_blank", "noopener");
   });
 

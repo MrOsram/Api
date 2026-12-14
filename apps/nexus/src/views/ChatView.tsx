@@ -154,7 +154,7 @@ function MessageView({ m, conv, last }: { m: Message; conv: Conversation; last: 
           <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px] text-muted opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
             <IconBtn n={copied ? "check" : "copy"} label={t("Copy")} className="size-7" onClick={() => { void navigator.clipboard?.writeText(m.content); setCopied(true); setTimeout(() => setCopied(false), 1200); }} />
             {last && <IconBtn n="refresh" label={t("Regenerate")} className="size-7" onClick={() => void sendMessage(conv.id, { text: "", regenerate: true })} />}
-            {m.usage && <span title={m.usage.estimated ? "Estimated by Nexus (provider reported no usage)" : "Reported by the provider"}>{fmtNum(m.usage.input)} in{m.usage.cached ? ` (${fmtNum(m.usage.cached)} cached)` : ""} · {fmtNum(m.usage.output)} out{m.usage.estimated ? " ~est" : ""} · {fmtUsd(m.cost ?? 0)}</span>}
+            {m.usage && <span title={m.usage.estimated ? "Estimated by Aroman (provider reported no usage)" : "Reported by the provider"}>{fmtNum(m.usage.input)} in{m.usage.cached ? ` (${fmtNum(m.usage.cached)} cached)` : ""} · {fmtNum(m.usage.output)} out{m.usage.estimated ? " ~est" : ""} · {fmtUsd(m.cost ?? 0)}</span>}
           </div>
         )}
         {user && !edit && <div className="mt-1 flex justify-end opacity-0 transition group-hover:opacity-100 focus-within:opacity-100"><IconBtn n="edit" label={t("Edit")} className="size-7" onClick={() => { setDraft(m.content); setEdit(true); }} /></div>}
@@ -191,7 +191,7 @@ export function ChatView() {
           <div className="fade-up w-full max-w-2xl space-y-8 text-center">
             <div>
               <div className="mx-auto mb-4 grid size-14 place-items-center rounded-2xl bg-gradient-to-br from-accent to-sky-500 text-white shadow-xl shadow-accent/20"><Icon n="spark" className="size-7" /></div>
-              <h1 className="text-3xl font-semibold tracking-tight">{t("Welcome")} <span className="text-accent">Nexus</span></h1>
+              <h1 className="text-3xl font-semibold tracking-tight">{t("Welcome")} <span className="text-accent">Aroman</span></h1>
               <p className="mt-2 text-muted">{t("Local-first multi-agent workspace")} · {project ? seededName(activeLangOf(), project.name) : ""}. {t("Bring your own API keys; nothing leaves your browser except calls to the providers you choose.")}</p>
             </div>
             {noProv ? (

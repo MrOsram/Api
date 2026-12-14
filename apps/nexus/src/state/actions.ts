@@ -222,7 +222,7 @@ export function exportData(projectId?: string) {
 }
 export function importData(json: unknown): number {
   const j = json as { format?: string; data?: Record<string, unknown[]>; settings?: object };
-  if (!j || j.format !== "nexus-workspace" || !j.data) throw new Error("Not a Nexus workspace export.");
+  if (!j || j.format !== "nexus-workspace" || !j.data) throw new Error("Not an Aroman workspace export.");
   let n = 0;
   for (const c of DATA_COLLS) {
     const items = j.data[c];

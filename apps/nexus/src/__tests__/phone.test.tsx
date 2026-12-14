@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Phone-layout regression suite (Nexus half).
+// Phone-layout regression suite (Aroman).
 // Run through `npm run test:phone`, which stages Astra next to this project first.
 import { beforeAll, describe, expect, it } from "vitest";
 import { act, createElement } from "react";
@@ -23,7 +23,7 @@ beforeAll(() => {
 
 const tick = (ms = 20) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 
-describe("Nexus @ 375 × 812", () => {
+describe("Aroman @ 375 × 812", () => {
   it("renders every view at phone width", async () => {
     const el = document.createElement("div");
     el.style.height = "812px";

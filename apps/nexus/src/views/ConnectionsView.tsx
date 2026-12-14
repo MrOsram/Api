@@ -46,7 +46,7 @@ function Hero({ connected }: { connected?: Connection }) {
 }
 
 /* ----------------------------------------------------------- permission --- */
-/** The three permissions Nexus can actually use, said in plain language. */
+/** The three permissions Aroman can actually use, said in plain language. */
 function PermissionPanel({ connection, onGrant }: { connection?: Connection; onGrant: (access: "read" | "write") => void }) {
   const t = useT();
   const items = [

@@ -1,4 +1,4 @@
-# Nexus — local-first multi-agent AI workspace
+# Aroman — local-first multi-agent AI workspace
 
 A 100 % frontend app (React + Vite + Tailwind, no backend, no telemetry). Everything — keys, chats, agents, graphs,
 memory, usage — lives in **your browser** (IndexedDB). Calls go **directly from the browser to the providers you add**.
