@@ -17,13 +17,14 @@ works when opened from disk, from a phone's home screen, or from any static
 host. The default experience remains local-first with no telemetry: API keys live in
 your browser (memory by default, optional AES-GCM vault) and requests go straight
 to providers. An optional, separately deployed backend provides per-person accounts, isolated
-workspace snapshots, a manually managed encrypted provider-key vault, and
-background jobs that continue after the phone/browser disconnects; see
-[`apps/nexus/backend/README.md`](apps/nexus/backend/README.md). Configure its URL
-in **Settings → Personal account & workspace** to sign in and sync that person's
-workspace across devices. Provider keys used by the static app are still added
-manually in **Providers** and stay local to each browser (or its encrypted vault);
-the backend's encrypted key-vault endpoints are available for direct API clients.
+workspace snapshots, an encrypted provider-key vault, and background jobs that
+continue after the phone/browser disconnects; see
+[`apps/nexus/backend/README.md`](apps/nexus/backend/README.md). After signing in at
+**Settings → Personal account & workspace**, the app automatically syncs all
+workspace collections and settings. It detects the API automatically when both
+are served by the same Cloudflare Worker; for a separately hosted API, enter its
+URL there. Provider keys remain browser-local by default, but can be explicitly
+uploaded to or imported from the account's encrypted vault.
 
 For a single Cloudflare deployment that serves both the frontend and account/workspace API from one `workers.dev` URL, follow [`apps/nexus/backend/cloudflare/README.md`](apps/nexus/backend/cloudflare/README.md). It includes the D1, Queues, secrets, and deploy steps. The app itself still runs in the browser; FFmpeg/Whisper media tools require a separate host.
 
@@ -227,7 +228,7 @@ was ported rather than dropped:
 
 | Astra feature | Now in Aroman |
 |---|---|
-| Instrument strip: live tokens in/out/cached, cost, context pressure, provider health, keys in RAM, failed calls, clock | `ui/InstrumentStrip.tsx`, a footer under every view (`CTX` reads the active conversation, `PROVIDERS LIVE` counts enabled providers with a key in memory) |
+| Instrument strip: live tokens in/out/cached, cost, context pressure, provider health, keys in RAM, local persistence and cloud sync | `ui/InstrumentStrip.tsx`, a footer under every view; the cloud indicator opens account sync settings and shows conflict/offline states |
 | `LOCAL → SAVED` write indicator | `saving`/`savedAt` in the store, fed by the real IndexedDB flush; click the chip to flush now |
 | Per-message execution trace (route → model → tool → error) with timestamps | `Message.trace`, written by `state/chat.ts` and rendered by the *Execution trace* disclosure on every assistant reply — persisted, so it survives a reload |
 | **Honest tool registry**: every tool declares `native` / `provider` / `network-limited` / `unavailable` | `toolRegistry()` + `UNAVAILABLE_TOOLS` in `core/tools.ts`, shown at the top of **Skills & Tools → Tools** with the reason each impossible tool is impossible |

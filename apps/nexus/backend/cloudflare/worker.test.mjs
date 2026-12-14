@@ -76,12 +76,15 @@ const req = (path, { method = "GET", token, body, origin = "https://aroman.altio
     const preflight = await worker.fetch(req("/v1/workspace", { method: "OPTIONS" }), bindings);
     assert.equal(preflight.status, 204);
     assert.equal(preflight.headers.get("access-control-allow-methods").includes("PUT"), true);
+    const sameOrigin = await worker.fetch(req("/health", { origin: "https://api.example" }), bindings);
+    assert.equal(sameOrigin.status, 200);
+    assert.equal(sameOrigin.headers.get("access-control-allow-origin"), "https://api.example");
     const denied = await worker.fetch(req("/health", { origin: "https://untrusted.invalid" }), bindings);
     assert.equal(denied.status, 403);
     assert.equal(denied.headers.get("access-control-allow-origin"), null);
   });
 
-  it("serves built frontend assets from the same Worker", async () => {
+  it("serves built frontend assets from the same Worker without swallowing API misses", async () => {
     const bindings = env();
     let requestedPath = "";
     bindings.ASSETS = { fetch: async (request) => { requestedPath = new URL(request.url).pathname; return new Response("frontend index"); } };
@@ -89,6 +92,12 @@ const req = (path, { method = "GET", token, body, origin = "https://aroman.altio
     assert.equal(response.status, 200);
     assert.equal(await response.text(), "frontend index");
     assert.equal(requestedPath, "/");
+
+    requestedPath = "";
+    const missingApi = await worker.fetch(req("/v1/not-a-route"), bindings);
+    assert.equal(missingApi.status, 404);
+    assert.deepEqual(await missingApi.json(), { error: "Not found." });
+    assert.equal(requestedPath, "");
   });
 
   it("registers separate accounts, syncs versioned workspaces, and encrypts provider keys per owner", async () => {

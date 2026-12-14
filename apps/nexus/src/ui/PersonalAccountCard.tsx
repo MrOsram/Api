@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { COLLS, defaultSettings, getState, setState, type State } from "../state/store";
+import { COLLS, getState, setSecret, type State, useStore } from "../state/store";
+import { applyWorkspace, beginWorkspaceSync, normalizedWorkspace, sameWorkspace, stopWorkspaceSync, workspaceSnapshot } from "../state/backendSync";
 import { Btn, Card, Field, Input, useT } from "./kit";
 
 type Account = { id: string; email: string };
 type WorkspaceSnapshot = { collections: Record<string, unknown>; settings: State["settings"] };
+type RemoteProvider = { id: string; baseUrl: string; protocol: string };
 const URL_KEY = "aroman.backend.url";
 const TOKEN_KEY = "aroman.account.token";
 
@@ -15,10 +17,21 @@ async function callApi<T>(base: string, token: string | undefined, route: string
   const response = await fetch(`${base.replace(/\/+$/, "")}${route}`, {
     ...init,
     headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...init.headers },
+    signal: AbortSignal.timeout(30_000),
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || `Backend returned HTTP ${response.status}`);
   return data as T;
+}
+
+function hasLocalUserData(workspace: WorkspaceSnapshot) {
+  const collections = workspace.collections;
+  const contentCollections = COLLS.filter((name) => name !== "skills" && name !== "projects");
+  if (contentCollections.some((name) => Object.keys((collections[name] || {}) as object).length > 0)) return true;
+  const skills = (collections.skills || {}) as Record<string, { origin?: string }>;
+  if (Object.entries(skills).some(([id, skill]) => !id.startsWith("builtin-") && skill.origin !== "built-in")) return true;
+  const projects = Object.values((collections.projects || {}) as Record<string, { name?: string; instructions?: string; memory?: unknown[] }>);
+  return projects.length > 1 || projects.some((project) => project.name !== "Personal" || !!project.instructions || !!project.memory?.length);
 }
 
 export function PersonalAccountCard() {
@@ -29,21 +42,73 @@ export function PersonalAccountCard() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [register, setRegister] = useState(false);
-  const [version, setVersion] = useState(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const syncState = useStore((state) => state.backendSync);
+
+  useEffect(() => {
+    // A combined Cloudflare Worker serves both this UI and /health. Discover it
+    // automatically, including on a custom domain. Separate static hosts keep
+    // the explicit backend URL field available.
+    if (base || typeof window === "undefined") return;
+    let active = true;
+    fetch(`${window.location.origin}/health`, { headers: { accept: "application/json" } })
+      .then(async (response) => response.ok ? response.json() as Promise<{ service?: string }> : null)
+      .then((health) => {
+        if (!active || health?.service !== "aroman-cloudflare-backend") return;
+        setBase(window.location.origin);
+        try { localStorage.setItem(URL_KEY, window.location.origin); } catch { /* best effort */ }
+      })
+      .catch(() => { /* no colocated backend; user can enter its URL */ });
+    return () => { active = false; };
+  }, [base]);
+
+  const bootstrapRemote = async (backend: string, personalToken: string) => {
+    const remote = await callApi<{ workspace: WorkspaceSnapshot | null; version: number }>(backend, personalToken, "/v1/workspace");
+    if (!remote.workspace) {
+      const current = workspaceSnapshot();
+      const saved = await callApi<{ version: number }>(backend, personalToken, "/v1/workspace", {
+        method: "PUT", body: JSON.stringify({ workspace: current, version: remote.version }),
+      });
+      beginWorkspaceSync(backend, personalToken, saved.version);
+      setMessage(t("Cloud backup created. Automatic workspace sync is active."));
+      return;
+    }
+    const incoming = normalizedWorkspace(remote.workspace);
+    const local = workspaceSnapshot();
+    if (sameWorkspace(local, incoming)) {
+      beginWorkspaceSync(backend, personalToken, remote.version);
+      setMessage(t("Automatic workspace sync is active."));
+      return;
+    }
+    if (!hasLocalUserData(local)) {
+      applyWorkspace(incoming);
+      beginWorkspaceSync(backend, personalToken, remote.version);
+      setMessage(t("Cloud workspace restored. Automatic workspace sync is active."));
+      return;
+    }
+    // Both sides have data: don't silently replace either copy. The user can
+    // choose Load (cloud wins) or Save (this device wins) to start syncing.
+    setMessage(t("This device and the cloud have different workspace data. Choose which copy to use to enable automatic sync."));
+  };
 
   useEffect(() => {
     if (!base || !token) return;
+    let active = true;
+    stopWorkspaceSync();
     callApi<Account>(base, token, "/v1/auth/session").then(async (current) => {
+      if (!active) return;
       setAccount(current);
-      const remote = await callApi<{ version: number }>(base, token, "/v1/workspace");
-      setVersion(remote.version);
+      try { await bootstrapRemote(base, token); }
+      catch (error) { if (active) setMessage(error instanceof Error ? error.message : t("Could not connect to the backend.")); }
     }).catch(() => {
+      if (!active) return;
+      stopWorkspaceSync();
       setAccount(null); setToken("");
       try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* best effort */ }
     });
-  }, []); // restore the explicit account session once on mount
+    return () => { active = false; };
+  }, [base]); // restore the account and cloud workspace after the backend URL is loaded
 
   const rememberBase = (value: string) => {
     const normalized = value.trim().replace(/\/+$/, "");
@@ -56,46 +121,78 @@ export function PersonalAccountCard() {
       const result = await callApi<{ account: Account; token: string }>(base, undefined, `/v1/auth/${register ? "register" : "login"}`, {
         method: "POST", body: JSON.stringify({ email, password }),
       });
+      stopWorkspaceSync();
       setToken(result.token); setAccount(result.account); setPassword("");
       try { sessionStorage.setItem(TOKEN_KEY, result.token); } catch { /* session can still be used in memory */ }
-      const remote = await callApi<{ version: number }>(base, result.token, "/v1/workspace");
-      setVersion(remote.version);
-      setMessage(t("Signed in to your personal workspace."));
+      await bootstrapRemote(base, result.token);
     } catch (error) { setMessage(error instanceof Error ? error.message : t("Could not connect to the backend.")); }
     finally { setBusy(false); }
   };
   const signOut = async () => {
     setBusy(true);
     try { await callApi(base, token, "/v1/auth/session", { method: "DELETE" }); } catch { /* local sign-out still clears this session */ }
-    setToken(""); setAccount(null); setVersion(0);
+    stopWorkspaceSync();
+    setToken(""); setAccount(null);
     try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* best effort */ }
     setBusy(false);
   };
   const saveWorkspace = async () => {
     setBusy(true); setMessage("");
     try {
-      const state = getState();
-      const snapshot: WorkspaceSnapshot = {
-        collections: Object.fromEntries(COLLS.map((collection) => [collection, state[collection]])),
-        settings: state.settings,
-      };
+      stopWorkspaceSync();
+      const current = workspaceSnapshot();
+      // This button is an explicit choice to make this browser authoritative.
+      // Read the latest version first, then keep the backend's optimistic lock.
+      const latest = await callApi<{ version: number }>(base, token, "/v1/workspace");
       const saved = await callApi<{ version: number }>(base, token, "/v1/workspace", {
-        method: "PUT", body: JSON.stringify({ workspace: snapshot, version }),
+        method: "PUT", body: JSON.stringify({ workspace: current, version: latest.version }),
       });
-      setVersion(saved.version); setMessage(t("Personal workspace saved to your account."));
+      beginWorkspaceSync(base, token, saved.version);
+      setMessage(t("Personal workspace saved. Automatic workspace sync is active."));
     } catch (error) { setMessage(error instanceof Error ? error.message : t("Could not save the workspace.")); }
     finally { setBusy(false); }
   };
   const loadWorkspace = async () => {
     setBusy(true); setMessage("");
     try {
+      stopWorkspaceSync();
       const remote = await callApi<{ workspace: WorkspaceSnapshot | null; version: number }>(base, token, "/v1/workspace");
       if (!remote.workspace || !remote.workspace.collections || !remote.workspace.settings) throw new Error(t("This account has no saved workspace yet."));
-      const collections = Object.fromEntries(COLLS.map((collection) => [collection, remote.workspace!.collections[collection] || {}]));
-      // API credentials stay local in the browser's session or encrypted vault; they are never included in workspace sync.
-      setState({ ...collections, settings: { ...defaultSettings, ...remote.workspace.settings } } as unknown as Partial<State>);
-      setVersion(remote.version); setMessage(t("Personal workspace loaded from your account."));
+      stopWorkspaceSync();
+      applyWorkspace(remote.workspace);
+      beginWorkspaceSync(base, token, remote.version);
+      setMessage(t("Cloud workspace loaded. Automatic workspace sync is active."));
     } catch (error) { setMessage(error instanceof Error ? error.message : t("Could not load the workspace.")); }
+    finally { setBusy(false); }
+  };
+  const uploadProviderKeys = async () => {
+    setBusy(true); setMessage("");
+    try {
+      const current = getState();
+      const providers = Object.values(current.providers).filter((provider) => current.secrets[`provider:${provider.id}`]);
+      if (!providers.length) throw new Error(t("No provider API keys are available in this browser to upload."));
+      for (const provider of providers) {
+        await callApi(base, token, `/v1/account/providers/${encodeURIComponent(provider.id)}`, {
+          method: "PUT", body: JSON.stringify({ apiKey: current.secrets[`provider:${provider.id}`], baseUrl: provider.baseUrl, protocol: provider.protocol }),
+        });
+      }
+      setMessage(t("Provider keys were encrypted and saved to your account vault."));
+    } catch (error) { setMessage(error instanceof Error ? error.message : t("Could not sync provider keys.")); }
+    finally { setBusy(false); }
+  };
+  const importProviderKeys = async () => {
+    setBusy(true); setMessage("");
+    try {
+      const result = await callApi<{ providers: RemoteProvider[] }>(base, token, "/v1/account/providers");
+      if (!result.providers.length) throw new Error(t("No provider keys are saved in your account vault."));
+      let imported = 0;
+      for (const provider of result.providers) {
+        const secret = await callApi<{ apiKey: string }>(base, token, `/v1/account/providers/${encodeURIComponent(provider.id)}/key`);
+        setSecret(`provider:${provider.id}`, secret.apiKey);
+        imported++;
+      }
+      setMessage(t("Imported {count} provider keys from the encrypted account vault.").replace("{count}", String(imported)));
+    } catch (error) { setMessage(error instanceof Error ? error.message : t("Could not sync provider keys.")); }
     finally { setBusy(false); }
   };
 
@@ -103,18 +200,23 @@ export function PersonalAccountCard() {
     <Card className="space-y-3">
       <div>
         <h2 className="font-semibold">{t("Personal account & workspace")}</h2>
-        <p className="mt-1 text-xs text-muted">{t("Each person has a private account and workspace. API keys are added manually in Providers and stay in this browser's encrypted vault or session.")}</p>
+        <p className="mt-1 text-xs text-muted">{t("Workspace data syncs automatically after you sign in and choose an initial copy. API keys stay local unless you explicitly use the encrypted account vault.")}</p>
       </div>
       <Field label={t("Backend URL")}><Input dir="ltr" value={base} placeholder="https://api.example.com" onChange={(event) => rememberBase(event.target.value)} /></Field>
       {account ? (
         <div className="space-y-3">
           <div className="text-sm">{t("Signed in as")} <span className="font-medium">{account.email}</span></div>
           <div className="flex flex-wrap gap-2">
-            <Btn v="primary" disabled={busy || !base} onClick={saveWorkspace}>{t("Save workspace to account")}</Btn>
-            <Btn disabled={busy || !base} onClick={loadWorkspace}>{t("Load workspace from account")}</Btn>
+            <Btn v="primary" disabled={busy || !base || syncState?.status === "syncing"} onClick={saveWorkspace}>{t("Use this browser's workspace & enable sync")}</Btn>
+            <Btn disabled={busy || !base || syncState?.status === "syncing"} onClick={loadWorkspace}>{t("Use cloud workspace & enable sync")}</Btn>
             <Btn v="ghost" disabled={busy} onClick={signOut}>{t("Sign out")}</Btn>
           </div>
-          <p className="text-[11px] text-muted">{t("Workspace sync excludes API keys. Saving uses a version check to avoid overwriting changes from another device.")}</p>
+          {syncState && <p className="text-xs text-muted" role="status">{t(syncState.status === "syncing" ? "Syncing workspace…" : syncState.status === "synced" ? "Automatic workspace sync is active." : syncState.status === "conflict" ? "Sync paused because this workspace changed on another device." : syncState.status === "offline" ? "Backend is offline; workspace sync will retry." : "Workspace sync needs attention.")}{syncState.error ? ` ${syncState.error}` : ""}</p>}
+          <p className="text-[11px] text-muted">{t("All workspace collections and settings sync automatically. API credentials are excluded unless you explicitly store provider keys in the encrypted account vault.")}</p>
+          <div className="flex flex-wrap gap-2 border-t border-line pt-3">
+            <Btn disabled={busy} onClick={uploadProviderKeys}>{t("Upload provider keys to encrypted account vault")}</Btn>
+            <Btn disabled={busy} onClick={importProviderKeys}>{t("Import provider keys from account vault")}</Btn>
+          </div>
         </div>
       ) : (
         <div className="space-y-3">

@@ -43,7 +43,7 @@ const P: Record<string, string> = {
   alert: "M12 3L2 21h20z M12 10v4 M12 17h.01", info: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M12 11v5 M12 8h.01",
   eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z", file: "M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z M14 3v6h6",
   code: "M16 18l6-6-6-6 M8 6l-6 6 6 6", link: "M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1 M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1",
-  menu: "M3 6h18 M3 12h18 M3 18h18", layers: "M12 2l10 5-10 5L2 7z M2 12l10 5 10-5 M2 17l10 5 10-5", video: "M3 6h12v12H3z M15 10l6-3v10l-6-3",
+  menu: "M3 6h18 M3 12h18 M3 18h18", layers: "M12 2l10 5-10 5L2 7z M2 12l10 5 10-5 M2 17l10 5 10-5", video: "M3 6h12v12H3z M15 10l6-3v10l-6-3", cloud: "M20 16.2A4.3 4.3 0 0 0 19 7.7a6 6 0 0 0-11.6-1.5A4.5 4.5 0 0 0 7 15h2 M12 12v9 M8.5 17.5 12 21l3.5-3.5",
   key: "M15.5 7.5l3 3L22 7l-3-3 M11 11a5 5 0 1 0-7.07 7.07A5 5 0 0 0 11 11z M15.5 7.5L11 12", shield: "M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z",
   undo: "M3 7v6h6 M3 13a9 9 0 1 0 3-7", redo: "M21 7v6h-6 M21 13a9 9 0 1 1-3-7", group: "M3 3h8v8H3z M13 13h8v8h-8z", tool: "M14.7 6.3a4 4 0 0 0 5 5L11 20a2 2 0 0 1-3-3l8.7-8.7 M14.7 6.3L17 4",
   grid: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z", route: "M6 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M9 16h4a3 3 0 0 0 3-3V9",
@@ -55,14 +55,14 @@ export function Icon({ n, className = "size-4", sw = 1.8 }: { n: string; classNa
 
 type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & { v?: "primary" | "ghost" | "soft" | "danger" | "outline"; s?: "sm" | "md" | "lg"; icon?: string };
 export function Btn({ v = "soft", s = "md", icon, className, children, ...p }: BtnProps) {
-  const base = "inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition active:scale-[.98] disabled:opacity-45 disabled:active:scale-100 select-none whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50";
-  const sizes = { sm: "h-7 px-2.5 text-xs", md: "h-9 px-3.5 text-sm", lg: "h-11 px-5 text-sm" }[s];
+  const base = "inline-flex items-center justify-center gap-1.5 rounded-xl font-medium transition-all duration-150 active:scale-[.985] disabled:translate-y-0 disabled:opacity-45 disabled:active:scale-100 select-none whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50";
+  const sizes = { sm: "h-8 px-3 text-xs", md: "h-9 px-4 text-sm", lg: "h-11 px-5 text-sm" }[s];
   const vs = {
-    primary: "bg-accent text-white shadow-sm shadow-accent/30 ring-1 ring-white/10 hover:brightness-110",
-    ghost: "text-muted hover:text-fg hover:bg-panel2 focus-visible:ring-accent/40",
-    soft: "bg-panel2 text-fg hover:bg-line border border-line hover:shadow-sm hover:shadow-black/10",
-    danger: "bg-red-500/10 text-red-400 hover:bg-red-500/20 border border-red-500/30",
-    outline: "border border-line text-fg hover:bg-panel2 hover:shadow-sm hover:shadow-black/10",
+    primary: "bg-accent text-white shadow-md shadow-accent/20 ring-1 ring-white/10 hover:-translate-y-px hover:brightness-110 hover:shadow-lg hover:shadow-accent/25",
+    ghost: "text-muted hover:bg-panel2 hover:text-fg focus-visible:ring-accent/40",
+    soft: "border border-line/90 bg-panel2 text-fg shadow-sm shadow-black/5 hover:-translate-y-px hover:border-accent/25 hover:bg-panel hover:shadow-md",
+    danger: "border border-red-500/25 bg-red-500/10 text-red-400 hover:-translate-y-px hover:bg-red-500/15",
+    outline: "border border-line bg-transparent text-fg hover:-translate-y-px hover:border-accent/30 hover:bg-panel2 hover:shadow-sm",
   }[v];
   return <button type="button" className={cn(base, sizes, "max-sm:min-h-9", vs, className)} {...p}>{icon && <Icon n={icon} className="size-3.5" />}{children}</button>;
 }
@@ -70,7 +70,7 @@ export function IconBtn({ n, label, className, active, ...p }: ButtonHTMLAttribu
   return <button type="button" aria-label={label} title={label} className={cn("grid size-8 place-items-center rounded-lg text-muted transition hover:bg-panel2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:opacity-40 max-sm:size-10", active && "bg-panel2 text-fg", className)} {...p}><Icon n={n} /></button>;
 }
 
-const field = "w-full min-w-0 max-w-full rounded-lg border border-line bg-bg/60 px-3 text-sm text-fg placeholder:text-muted/70 outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/25";
+const field = "w-full min-w-0 max-w-full rounded-xl border border-line bg-panel/70 px-3 text-sm text-fg shadow-sm shadow-black/[0.02] placeholder:text-muted/65 outline-none transition-all duration-150 hover:border-line/80 focus:border-accent focus:bg-panel focus:ring-4 focus:ring-accent/10";
 export const Input = ({ className, ...p }: InputHTMLAttributes<HTMLInputElement>) => <input className={cn(field, "h-9", className)} {...p} />;
 export const Textarea = ({ className, ...p }: TextareaHTMLAttributes<HTMLTextAreaElement>) => <textarea className={cn(field, "py-2 leading-relaxed", className)} {...p} />;
 export const Select = ({ className, children, ...p }: SelectHTMLAttributes<HTMLSelectElement>) => <select className={cn(field, "h-9 pe-8", className)} {...p}>{children}</select>;
@@ -87,7 +87,7 @@ export function Field({ label, hint, children, className }: { label: string; hin
     : children;
   return (
     <div className={cn("min-w-0 space-y-1.5", className)}>
-      <label htmlFor={id} id={`${id}-label`} className="block break-words text-xs font-medium text-muted">{label}</label>
+      <label htmlFor={id} id={`${id}-label`} className="block break-words text-[12px] font-semibold text-fg/80">{label}</label>
       <div role="group" aria-labelledby={`${id}-label`} className="min-w-0">{control}</div>
       {hint && <p id={`${id}-hint`} className="text-[11px] leading-snug text-muted">{hint}</p>}
     </div>
@@ -180,14 +180,14 @@ export function Empty({ icon, title, hint, action }: { icon: string; title: stri
 }
 export const Page = ({ title, sub, actions, children }: { title: string; sub?: string; actions?: ReactNode; children: ReactNode }) => (
   <div className="flex h-full min-h-0 flex-col">
-    <header className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-7">
-      <div className="min-w-0"><h1 className="truncate text-lg font-semibold tracking-tight">{title}</h1>{sub && <p className="text-xs leading-snug text-muted sm:truncate sm:whitespace-nowrap">{sub}</p>}</div>
+    <header className="relative z-[1] flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-line/80 bg-panel/70 px-4 py-3.5 shadow-sm shadow-black/[0.03] backdrop-blur-xl sm:px-7">
+      <div className="min-w-0"><h1 className="truncate text-xl font-semibold tracking-tight">{title}</h1>{sub && <p className="mt-0.5 text-xs leading-snug text-muted sm:truncate sm:whitespace-nowrap">{sub}</p>}</div>
       <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{actions}</div>
     </header>
     <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
   </div>
 );
-export const Card = ({ className, children }: { className?: string; children: ReactNode }) => <div data-spider-surface="" className={cn("min-w-0 rounded-xl border border-line bg-panel p-4 shadow-sm shadow-black/5", className)}>{children}</div>;
+export const Card = ({ className, children }: { className?: string; children: ReactNode }) => <div data-spider-surface="" className={cn("min-w-0 rounded-2xl border border-line/90 bg-panel/90 p-5 shadow-[var(--surface-shadow)] backdrop-blur-sm", className)}>{children}</div>;
 export const Spinner = ({ className }: { className?: string }) => <span className={cn("inline-block size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent", className)} />;
 export function Dots() { return <span className="inline-flex gap-1 align-middle"><i className="dot size-1.5 rounded-full bg-accent" /><i className="dot size-1.5 rounded-full bg-accent" /><i className="dot size-1.5 rounded-full bg-accent" /></span>; }
 

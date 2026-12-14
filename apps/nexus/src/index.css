@@ -13,10 +13,12 @@
 }
 
 :root[data-theme="dark"] {
-  --bg: #0d0d10; --panel: #131318; --panel2: #1a1a21; --line: #26262f; --fg: #ececf1; --muted: #8b8b9a; color-scheme: dark;
+  --bg: #0a0c11; --panel: #10131a; --panel2: #171b24; --line: #252b37; --fg: #edf0f6; --muted: #929aab;
+  --surface-shadow: 0 18px 48px -30px rgb(0 0 0 / 55%); color-scheme: dark;
 }
 :root[data-theme="light"] {
-  --bg: #faf9f7; --panel: #ffffff; --panel2: #f2f0ec; --line: #e4e1da; --fg: #1c1b1f; --muted: #6e6b76; color-scheme: light;
+  --bg: #f5f6f9; --panel: #ffffff; --panel2: #eff1f5; --line: #e0e4eb; --fg: #171b25; --muted: #687183;
+  --surface-shadow: 0 16px 38px -28px rgb(32 42 61 / 24%); color-scheme: light;
 }
 html, body, #root { height: 100%; width: 100%; max-width: 100%; min-width: 0; overflow-x: clip; }
 @supports (height: 100dvh) { html, body, #root { height: 100dvh; } }
@@ -156,3 +158,27 @@ main, aside { min-width: 0; min-height: 0; }
    positioned by the animation controller rather than CSS keyframes. */
 .activity-spider { position: fixed; inset: 0; z-index: 25; display: block; width: 100vw; height: 100vh; pointer-events: none; opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .activity-spider { animation: none !important; } }
+
+/* ---- refined workspace surfaces ------------------------------------------ */
+.sidebar-surface {
+  background:
+    radial-gradient(380px 260px at 0% 0%, color-mix(in oklab, var(--accent) 5%, transparent), transparent 72%),
+    linear-gradient(180deg, color-mix(in oklab, var(--panel) 96%, white 4%), var(--panel));
+  border-inline-end: 1px solid color-mix(in oklab, var(--line) 85%, transparent);
+}
+[data-theme="light"] .sidebar-surface {
+  background:
+    radial-gradient(380px 260px at 0% 0%, color-mix(in oklab, var(--accent) 4%, transparent), transparent 72%),
+    linear-gradient(180deg, #fff, var(--panel));
+}
+
+/* A little more depth and sharper focus gives dense workspace pages a calmer,
+   more intentional hierarchy without changing their compact information design. */
+button, input, select, textarea { -webkit-font-smoothing: antialiased; }
+button:not(:disabled) { touch-action: manipulation; }
+.card-title, .section-title { letter-spacing: -.012em; }
+[data-theme="dark"] .composer-box { box-shadow: 0 22px 56px -36px rgb(0 0 0 / 75%), 0 1px 0 rgb(255 255 255 / 3%) inset; }
+[data-theme="light"] .composer-box { box-shadow: 0 20px 46px -34px rgb(31 41 55 / 26%), 0 1px 0 rgb(255 255 255 / 90%) inset; }
+@media (max-width: 767px) {
+  .sidebar-surface { border-inline-end: 0; }
+}

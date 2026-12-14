@@ -6,7 +6,7 @@ import { PRESETS, presetById } from "../core/providers/catalog";
 import { describeError, validateEndpoint } from "../core/providers/adapters";
 import { maskKey } from "../core/crypto";
 import { fmtNum, fmtUsd } from "../core/tokens";
-import { Badge, Btn, Card, Empty, Field, Input, Modal, Page, Select, Spinner, Textarea, Toggle, useT } from "../ui/kit";
+import { Badge, Btn, Card, Empty, Field, Icon, Input, Modal, Page, Select, Spinner, Textarea, Toggle, useT } from "../ui/kit";
 import { CapBadges } from "../ui/ModelPicker";
 import { cn } from "../utils/cn";
 
@@ -85,12 +85,16 @@ function ProviderCard({ p }: { p: ProviderConn }) {
       </div>
       {p.lastError && p.status === "error" && <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300 break-words">{p.lastError}</div>}
       {needPolicy && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"><span className="min-w-0 flex-1 line-clamp-2">{p.policyNotice}</span><Btn s="sm" onClick={() => setPolicy(true)}>{t("Review")}</Btn></div>}
-      <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
-        <div><Input type="password" autoComplete="off" spellCheck={false} dir="ltr" value={key} placeholder={secret ? `${t("Saved:")} ${maskKey(secret)} ${t("— paste to replace")}` : t("Paste API key")} onChange={(e) => setKey(e.target.value)} aria-label={t("API key")} /></div>
+      <div className="rounded-xl border border-accent/30 bg-accent/5 p-3">
+        <div className="mb-2 flex items-center gap-2 text-sm font-semibold"><Icon n="key" className="size-4 text-accent" />{t("API key")}</div>
+        <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
+          <div><Input type="password" autoComplete="off" spellCheck={false} dir="ltr" value={key} placeholder={secret ? `${t("Saved:")} ${maskKey(secret)} ${t("— paste to replace")}` : t("Paste API key here")} onChange={(e) => setKey(e.target.value)} aria-label={t("API key")} /></div>
         <div className="flex gap-2">
           <Btn v="primary" disabled={!key.trim()} onClick={() => { setSecret("provider:" + p.id, key.trim()); setKey(""); toast("API key stored for this session" + (persist ? " (encrypted vault)" : ""), "ok"); }}>{t("Save key")}</Btn>
           {secret && <Btn v="ghost" onClick={() => setSecret("provider:" + p.id, undefined)}>{t("Remove")}</Btn>}
+          </div>
         </div>
+        <p className="mt-2 text-xs text-muted">{t("Paste your provider API key in this field, then choose Save key. Your key stays in this browser.")}</p>
       </div>
       {!persist && <div className="text-[11px] text-muted">{t("Keys live in memory for this session only. Enable the encrypted vault in Settings → Privacy to keep them across reloads.")}</div>}
       <div className="flex flex-wrap gap-2">
@@ -174,7 +178,11 @@ export function ProvidersView() {
             <Field label={t("Name")}><Input value={name} placeholder={preset.name} onChange={(e) => setName(e.target.value)} /></Field>
             <Field label={t("Base URL")} hint={bad ?? undefined}><Input dir="ltr" value={url} onChange={(e) => setUrl(e.target.value.trim())} /></Field>
           </div>
-          <Field label={t("API key (optional now)")} hint={preset.docs ? <>{t("Get a key:")} <a className="text-accent underline" href={preset.docs} target="_blank" rel="noopener noreferrer">{preset.docs}</a></> : undefined}><Input type="password" dir="ltr" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder={t("sk-…")} /></Field>
+          <div className="rounded-xl border border-accent/40 bg-accent/5 p-3 sm:col-span-2">
+            <div className="mb-2 flex items-center gap-2 text-sm font-semibold"><Icon n="key" className="size-4 text-accent" />{t("Where to enter your API key")}</div>
+            <p className="mb-3 text-xs text-muted">{t("Paste your provider API key in the field below. You can also add it later from the provider card.")}</p>
+            <Field label={t("Paste API key here (optional)")} hint={preset.docs ? <>{t("Get a key:")} <a className="text-accent underline" href={preset.docs} target="_blank" rel="noopener noreferrer">{preset.docs}</a></> : undefined}><Input type="password" dir="ltr" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder={t("sk-…")} /></Field>
+          </div>
           {preset.policyNotice && <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">⚠️ {preset.policyNotice}<br />{t("You will be asked to acknowledge this before the provider can be used.")}</div>}
           {preset.note && <p className="text-xs text-muted">{preset.note}</p>}
         </div>

@@ -17,7 +17,7 @@ export function SettingsView() {
   const [pass, setPass] = useState(""), [pass2, setPass2] = useState(""), [tav, setTav] = useState("");
   const file = useRef<HTMLInputElement>(null);
   return (
-    <Page title={t("Settings")} sub={t("Everything is stored locally in this browser")}>
+    <Page title={t("Settings")} sub={t("Workspace data is local-first; sign in to sync it across devices")}>
       <div className="mx-auto max-w-3xl space-y-5 p-4 sm:p-7">
         <PersonalAccountCard />
         <Card>
@@ -86,7 +86,7 @@ export function SettingsView() {
 
         <Card className="space-y-3">
           <h2 className="font-semibold">{t("Data")}</h2>
-          <p className="text-xs text-muted">{t("Exports never contain API keys, GitHub or search tokens. There is no sync: move your workspace between devices with export/import.")}</p>
+          <p className="text-xs text-muted">{t("Exports never contain API keys, GitHub or search tokens. Sign in above to sync workspace collections and settings across devices; provider keys sync only when you explicitly use the encrypted account vault.")}</p>
           <div className="flex flex-wrap gap-2">
             <Btn icon="download" onClick={() => download(`aroman-workspace-${new Date().toISOString().slice(0, 10)}.json`, exportData())}>{t("Export workspace")}</Btn>
             <Btn icon="download" onClick={() => download(`aroman-project-${project?.name}.json`, exportData(pid))}>{t("Export this project")}</Btn>
@@ -97,11 +97,11 @@ export function SettingsView() {
         </Card>
 
         <Card className="space-y-2 text-sm">
-          <h2 className="font-semibold">{t("Honest limits of a frontend-only app")}</h2>
+          <h2 className="font-semibold">{t("Honest limits of the browser runtime")}</h2>
           <ul className="list-disc space-y-1 ps-5 text-xs text-muted">
             <li><b>{t("CORS:")}</b>{t("providers that do not allow browser requests cannot be called directly (no proxy is included on purpose).")}</li>
             <li><b>{t("Browser automation (Chromium/CDP, screenshots, form filling):")}</b> <Badge tone="warn">{t("Unavailable")}</Badge>{t("— a web page cannot control tabs. Page reading works via fetch (CORS-limited) or the optional reader.")}</li>
-            <li><b>{t("Sync:")}</b> {t("none. Use export/import.")}</li>
+            <li><b>{t("Sync:")}</b> {t("Workspace data syncs across devices when signed in; browser files and tools remain local to keep them private.")}</li>
             <li>{t("Token counts without provider usage data are estimates and are labelled as such.")}</li>
           </ul>
         </Card>
