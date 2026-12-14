@@ -18,7 +18,7 @@ export function SettingsView() {
   const [tav, setTav] = useState("");
   const file = useRef<HTMLInputElement>(null);
   return (
-    <Page title={t("Settings")} sub={t("Workspace data syncs across devices when signed in; browser files and tools remain local to keep them private.")}>
+    <Page title={t("Settings")} sub={t("Workspace data is saved to the backend without an account; sign in only for cross-device sync. Browser files and tools remain local to keep them private.")}>
       <div className="mx-auto max-w-3xl space-y-5 p-4 sm:p-7">
         <PersonalAccountCard />
         <Card>

@@ -71,16 +71,21 @@ Current executable MCP tools: capability check, ffprobe metadata, Whisper transc
 
 ## API
 
-All `/v1/account/*`, `/v1/workspace`, and `/v1/jobs` routes use `Authorization: Bearer <personal-account-token>`. The `AROMAN_BACKEND_TOKEN` remains for trusted operator/MCP access and can inspect all jobs; do not expose it to end users. `GET /health` is public. `POST /mcp` uses MCP JSON-RPC `initialize`, `tools/list`, and `tools/call` with the operator token.
+`GET /health` is public. Anonymous visitors can create a backend workspace without registering; see the capability-token routes below. `/v1/account/*` and `/v1/auth/session` require a personal-account token, while `/v1/jobs` requires either an account token or the trusted operator token. The `AROMAN_BACKEND_TOKEN` remains for trusted operator/MCP access and can inspect all jobs; do not expose it to end users. `POST /mcp` uses MCP JSON-RPC `initialize`, `tools/list`, and `tools/call` with the operator token.
 
-### Personal accounts and workspace
+### Anonymous and personal workspaces
+
+Ordinary use does not require an account. `POST /v1/anonymous/workspace` creates an isolated workspace and returns a random bearer capability. The browser keeps that token so it can access its workspace; only the token hash and encrypted workspace snapshot are stored by the Node backend, and only the hash plus encrypted snapshot by Cloudflare D1. The token grants access only to that anonymous workspace, not account-provider vaults or background jobs. If browser storage containing the token is cleared, that anonymous workspace cannot be recovered; create an account when you need cross-device sync or recovery. The anonymous workspace data remains on the backend until it is removed by the operator.
+
+- `POST /v1/anonymous/workspace` — no account required; returns `{ "token":"random bearer capability" }`. Rate-limited to 20 creations per minute per client IP.
+- `GET /v1/workspace` / `PUT /v1/workspace` — accept either an anonymous-workspace token or a personal-account token. Each identity sees only its own encrypted, versioned workspace. Stale versions return `409`; workspace payloads are limited to 5 MiB.
+
+Personal accounts remain optional and enable cross-device access:
 
 - `POST /v1/auth/register` — JSON `{ "email":"person@example.com", "password":"at least 12 characters" }`; returns a random personal bearer token and account identity. Every person registers separately.
 - `POST /v1/auth/login` — same JSON; returns a new token. Failed login uses a generic error.
 - `GET /v1/auth/session` — returns the current account identity.
 - `DELETE /v1/auth/session` — revokes the current bearer token.
-- `GET /v1/workspace` — returns only this account's `{workspace, version, updatedAt}`.
-- `PUT /v1/workspace` — JSON `{ "workspace": { ... }, "version": 0 }`; creates/replaces only the signed-in account's snapshot. Send the version last read; a stale version receives `409` rather than overwriting another device's changes. 5 MiB workspace data limit.
 
 ### Personal provider API keys
 

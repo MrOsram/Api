@@ -14,8 +14,10 @@ export class AccountStore {
   constructor(dir) {
     this.dir = dir;
     this.file = path.join(dir, 'accounts.json');
+    this.anonymousFile = path.join(dir, 'anonymous-workspaces.json');
     this.keyFile = path.join(dir, 'encryption.key');
     this.accounts = [];
+    this.anonymousWorkspaces = [];
     this.key = null;
     this.writing = Promise.resolve();
   }
@@ -24,6 +26,8 @@ export class AccountStore {
     await mkdir(this.dir, { recursive: true, mode: 0o700 });
     await chmod(this.dir, 0o700);
     try { this.accounts = JSON.parse(await readFile(this.file, 'utf8')); await chmod(this.file, 0o600); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    try { this.anonymousWorkspaces = JSON.parse(await readFile(this.anonymousFile, 'utf8')); await chmod(this.anonymousFile, 0o600); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
 
     const externalKeyPath = process.env.AROMAN_ENCRYPTION_KEY_FILE ? path.resolve(process.env.AROMAN_ENCRYPTION_KEY_FILE) : null;
@@ -53,6 +57,7 @@ export class AccountStore {
     }
     if (localKey) await chmod(this.keyFile, 0o600);
     if (!Array.isArray(this.accounts)) throw new Error('Invalid account store.');
+    if (!Array.isArray(this.anonymousWorkspaces)) throw new Error('Invalid anonymous workspace store.');
 
     const now = Date.now();
     for (const account of this.accounts) {
@@ -72,15 +77,25 @@ export class AccountStore {
         delete account.workspace;
       }
     }
+    for (const workspace of this.anonymousWorkspaces) {
+      if (workspace.workspaceEncrypted) {
+        if (this.previousKey) workspace.workspaceEncrypted = this.reencryptIfOld(workspace.workspaceEncrypted);
+        else this.decryptWithKey(workspace.workspaceEncrypted, this.key);
+      }
+    }
     await this.persist();
     return this;
   }
 
   persist() {
     this.writing = this.writing.catch(() => {}).then(async () => {
-      const temp = `${this.file}.${process.pid}.tmp`;
-      await writeFile(temp, JSON.stringify(this.accounts), { mode: 0o600 });
-      await rename(temp, this.file);
+      const writeSecure = async (file, value) => {
+        const temp = `${file}.${process.pid}.tmp`;
+        await writeFile(temp, JSON.stringify(value), { mode: 0o600 });
+        await rename(temp, file);
+      };
+      await writeSecure(this.file, this.accounts);
+      await writeSecure(this.anonymousFile, this.anonymousWorkspaces);
     });
     return this.writing;
   }
@@ -206,6 +221,35 @@ export class AccountStore {
     delete account.providers[id];
     if (existed) await this.persist();
     return existed;
+  }
+
+  createAnonymousWorkspace() {
+    const token = randomBytes(32).toString('base64url');
+    const workspace = { id: randomUUID(), tokenHash: keyHash(token), workspaceEncrypted: null, workspaceVersion: 0, workspaceUpdatedAt: null };
+    this.anonymousWorkspaces.push(workspace);
+    return { token };
+  }
+
+  authenticateAnonymous(token) {
+    if (typeof token !== 'string' || token.length > 256) return null;
+    const hash = keyHash(token);
+    return this.anonymousWorkspaces.find((workspace) => workspace.tokenHash === hash) || null;
+  }
+
+  async getAnonymousWorkspace(owner) {
+    const workspace = owner.workspaceEncrypted ? JSON.parse(this.decrypt(owner.workspaceEncrypted)) : null;
+    return { workspace, version: owner.workspaceVersion, updatedAt: owner.workspaceUpdatedAt };
+  }
+
+  async putAnonymousWorkspace(owner, workspace, expectedVersion) {
+    if (!workspace || typeof workspace !== 'object' || Array.isArray(workspace)) throw Object.assign(new Error('Workspace must be a JSON object.'), { status: 400 });
+    if (Buffer.byteLength(JSON.stringify(workspace)) > 5 * 1024 * 1024) throw Object.assign(new Error('Workspace exceeds the 5 MB limit.'), { status: 413 });
+    if (expectedVersion !== undefined && expectedVersion !== owner.workspaceVersion) throw Object.assign(new Error('Workspace changed in another session; fetch the latest copy before saving.'), { status: 409 });
+    owner.workspaceEncrypted = this.encrypt(JSON.stringify(workspace));
+    owner.workspaceVersion++;
+    owner.workspaceUpdatedAt = new Date().toISOString();
+    await this.persist();
+    return this.getAnonymousWorkspace(owner);
   }
 
   async getWorkspace(account) {

@@ -3,6 +3,7 @@ import { COLLS, getState, saveSecret, type State, useStore } from "../state/stor
 import { translate } from "../core/i18n";
 import { applyWorkspace, beginWorkspaceSync, normalizedWorkspace, sameWorkspace, stopWorkspaceSync, workspaceSnapshot } from "../state/backendSync";
 import { Btn, Card, Field, Input, useT } from "./kit";
+import { accountSessionEventName, anonymousTokenForBackend, backendUrlEventName } from "../state/AnonymousWorkspaceSync";
 
 type Account = { id: string; email: string };
 type WorkspaceSnapshot = { collections: Record<string, unknown>; settings: State["settings"] };
@@ -54,21 +55,10 @@ export function PersonalAccountCard() {
   const syncState = useStore((state) => state.backendSync);
 
   useEffect(() => {
-    // A combined Cloudflare Worker serves both this UI and /health. Discover it
-    // automatically, including on a custom domain. Separate static hosts keep
-    // the explicit backend URL field available.
-    if (base || typeof window === "undefined") return;
-    let active = true;
-    fetch(`${window.location.origin}/health`, { headers: { accept: "application/json" } })
-      .then(async (response) => response.ok ? response.json() as Promise<{ service?: string }> : null)
-      .then((health) => {
-        if (!active || !["aroman-cloudflare-backend", "aroman-job-backend"].includes(health?.service ?? "")) return;
-        setBase(window.location.origin);
-        try { localStorage.setItem(URL_KEY, window.location.origin); } catch { /* best effort */ }
-      })
-      .catch(() => { /* no colocated backend; user can enter its URL */ });
-    return () => { active = false; };
-  }, [base]);
+    const onBackendUrl = () => { try { setBase(localStorage.getItem(URL_KEY) || ""); } catch { setBase(""); } };
+    window.addEventListener(backendUrlEventName, onBackendUrl);
+    return () => window.removeEventListener(backendUrlEventName, onBackendUrl);
+  }, []);
 
   const bootstrapRemote = async (backend: string, personalToken: string) => {
     const remote = await callApi<{ workspace: WorkspaceSnapshot | null; version: number }>(backend, personalToken, "/v1/workspace");
@@ -99,6 +89,31 @@ export function PersonalAccountCard() {
     setMessage(t("This device and the cloud have different workspace data. Choose which copy to use to enable automatic sync."));
   };
 
+  const chooseGuestWorkspace = async (useBackend: boolean) => {
+    const guestToken = base ? anonymousTokenForBackend(base) : "";
+    if (!base || !guestToken) return;
+    setBusy(true); setMessage("");
+    try {
+      stopWorkspaceSync();
+      if (useBackend) {
+        const remote = await callApi<{ workspace: WorkspaceSnapshot | null; version: number }>(base, guestToken, "/v1/workspace");
+        if (!remote.workspace) throw new Error(t("No backend workspace is saved yet."));
+        applyWorkspace(remote.workspace);
+        beginWorkspaceSync(base, guestToken, remote.version);
+      } else {
+        const current = workspaceSnapshot();
+        const latest = await callApi<{ version: number }>(base, guestToken, "/v1/workspace");
+        const saved = await callApi<{ version: number }>(base, guestToken, "/v1/workspace", {
+          method: "PUT", body: JSON.stringify({ workspace: current, version: latest.version }),
+        });
+        beginWorkspaceSync(base, guestToken, saved.version);
+      }
+      setMessage(useBackend ? t("Backend workspace loaded and automatic sync is active.") : t("This browser's workspace was saved to the backend and automatic sync is active."));
+    } catch (error) { setMessage(error instanceof Error ? error.message : t("Could not sync the workspace.")); }
+    finally { setBusy(false); }
+  };
+
+
   useEffect(() => {
     if (!base || !token) return;
     let active = true;
@@ -115,6 +130,7 @@ export function PersonalAccountCard() {
         stopWorkspaceSync();
         setAccount(null); setToken("");
         try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* best effort */ }
+        window.dispatchEvent(new Event(accountSessionEventName));
       } else {
         // A missing route or offline backend is not proof that the user's
         // credentials are invalid; keep the session so it can be retried.
@@ -128,6 +144,7 @@ export function PersonalAccountCard() {
     const normalized = value.trim().replace(/\/+$/, "");
     setBase(normalized);
     try { localStorage.setItem(URL_KEY, normalized); } catch { /* best effort */ }
+    window.dispatchEvent(new Event(backendUrlEventName));
   };
   const authenticate = async () => {
     setBusy(true); setMessage("");
@@ -138,6 +155,7 @@ export function PersonalAccountCard() {
       stopWorkspaceSync();
       setToken(result.token); setAccount(result.account); setPassword("");
       try { sessionStorage.setItem(TOKEN_KEY, result.token); } catch { /* session can still be used in memory */ }
+      window.dispatchEvent(new Event(accountSessionEventName));
       await bootstrapRemote(base, result.token);
     } catch (error) { setMessage(error instanceof Error ? error.message : t("Could not connect to the backend.")); }
     finally { setBusy(false); }
@@ -148,6 +166,7 @@ export function PersonalAccountCard() {
     stopWorkspaceSync();
     setToken(""); setAccount(null);
     try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* best effort */ }
+    window.dispatchEvent(new Event(accountSessionEventName));
     setBusy(false);
   };
   const saveWorkspace = async () => {
@@ -213,11 +232,13 @@ export function PersonalAccountCard() {
   return (
     <Card className="space-y-3">
       <div>
-        <h2 className="font-semibold">{t("Cloud sync (optional)")}</h2>
-        <p className="mt-1 text-xs text-muted">{t("No account is needed to use the site. Your workspace is saved in this browser; create an account only if you want cloud sync across devices.")}</p>
+        <h2 className="font-semibold">{t("Backend workspace")}</h2>
+        <p className="mt-1 text-xs text-muted">{t("No account is needed. Your workspace is stored on the backend and linked to this browser by a private access token; create an account only for syncing across devices.")}</p>
       </div>
+      {!account && syncState && <p className="text-xs text-muted" role="status">{t(syncState.status === "syncing" ? "Syncing workspace…" : syncState.status === "synced" ? "Backend workspace sync is active." : syncState.status === "conflict" ? "Sync paused because the workspace copies differ." : syncState.status === "offline" ? "Backend is offline; local changes will sync when it reconnects." : "Backend workspace sync needs attention.")}{syncState.error ? ` ${syncState.error}` : ""}</p>}
+      {!account && syncState?.status === "conflict" && <div className="flex flex-wrap gap-2"><Btn v="primary" disabled={busy} onClick={() => void chooseGuestWorkspace(false)}>{t("Save this browser's workspace to backend")}</Btn><Btn disabled={busy} onClick={() => void chooseGuestWorkspace(true)}>{t("Load backend workspace")}</Btn></div>}
       {!account && !expanded ? (
-        <Btn v="ghost" onClick={() => setExpanded(true)}>{t("Set up optional cloud sync")}</Btn>
+        <Btn v="ghost" onClick={() => setExpanded(true)}>{t("Configure backend or optional account")}</Btn>
       ) : <>
       <Field label={t("Backend URL")} hint={t("Enter the backend root URL only; do not add /health or /v1 paths.")}><Input dir="ltr" value={base} placeholder="https://api.example.com" onChange={(event) => rememberBase(event.target.value)} /></Field>
       {account ? (

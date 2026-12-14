@@ -232,7 +232,33 @@ const server = http.createServer(async (req, res) => {
       return reply(isRegister ? 201 : 200, result);
     } catch (error) { return reply(error.status || 500, accountError(error)); }
   }
-  if (requestUrl.pathname.startsWith('/v1/account/') || requestUrl.pathname === '/v1/auth/session' || requestUrl.pathname === '/v1/workspace') {
+  if (requestUrl.pathname === '/v1/anonymous/workspace' && req.method === 'POST') {
+    const forwarded = TRUST_PROXY ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : '';
+    const ip = forwarded || req.socket.remoteAddress || 'unknown';
+    const now = Date.now();
+    const attempts = (authAttempts.get(ip) || []).filter((at) => at > now - 60_000);
+    if (attempts.length >= 20) return reply(429, { error: 'Too many workspace requests. Try again in a minute.' });
+    attempts.push(now); authAttempts.set(ip, attempts);
+    const result = accounts.createAnonymousWorkspace();
+    try { await accounts.persist(); return reply(201, result); }
+    catch (error) { return reply(error.status || 500, accountError(error)); }
+  }
+  if (requestUrl.pathname === '/v1/workspace') {
+    const account = accounts.authenticate(accountToken);
+    const anonymous = account ? null : accounts.authenticateAnonymous(accountToken);
+    if (!account && !anonymous) return reply(401, { error: 'Workspace session is invalid. Start a new anonymous workspace or sign in.' });
+    try {
+      if (req.method === 'GET') return reply(200, account ? await accounts.getWorkspace(account) : await accounts.getAnonymousWorkspace(anonymous));
+      if (req.method === 'PUT') {
+        const input = await body(req, 6 * 1024 * 1024);
+        return reply(200, account
+          ? await accounts.putWorkspace(account, input.workspace, input.version)
+          : await accounts.putAnonymousWorkspace(anonymous, input.workspace, input.version));
+      }
+      return reply(404, { error: 'Not found.' });
+    } catch (error) { return reply(error.status || 500, accountError(error)); }
+  }
+  if (requestUrl.pathname.startsWith('/v1/account/') || requestUrl.pathname === '/v1/auth/session') {
     const account = accounts.authenticate(accountToken);
     if (!account) return reply(401, { error: 'Sign in to your personal workspace.' });
     try {

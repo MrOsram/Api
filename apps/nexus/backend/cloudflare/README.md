@@ -1,6 +1,6 @@
 # Deploy Aroman frontend and backend on one Cloudflare Worker
 
-This configuration serves the built Aroman frontend and its API from the same Worker URL. The Worker handles `/health` and `/v1/*`; all other page requests are served from the built static site. D1 stores separate user accounts and AES-GCM-encrypted workspace snapshots, queued prompts, provider keys, and job results; Cloudflare Queues run background jobs. `PROVIDER_HOST_ALLOWLIST` limits custom provider URLs to exact operator-approved hostnames. The optional FFmpeg/Whisper media tools are not part of Workers and need a separate host.
+This configuration serves the built Aroman frontend and its API from the same Worker URL. The Worker handles `/health` and `/v1/*`; all other page requests are served from the built static site. D1 stores anonymous browser workspaces and separate user accounts, with AES-GCM-encrypted workspace snapshots, queued prompts, provider keys, and job results; Cloudflare Queues run background jobs. `PROVIDER_HOST_ALLOWLIST` limits custom provider URLs to exact operator-approved hostnames. The optional FFmpeg/Whisper media tools are not part of Workers and need a separate host.
 
 The configured Worker name is `aroman`, intended for the supplied URL `https://aroman.altiora-ir.workers.dev`. If that URL belongs to another Cloudflare account or uses a different Workers subdomain, update the Worker name and `CORS_ORIGINS` as appropriate before deploying. Deploying this config updates/replaces the Worker named `aroman` in the target account.
 
@@ -29,7 +29,7 @@ The token stays in GitHub Actions Secrets; never put it in a source file or the 
 
 Merge this workflow and configuration to `main` (or use **Actions → Deploy Aroman to Cloudflare Worker → Run workflow**). In GitHub, open **Actions** and watch **Deploy Aroman to Cloudflare Worker**. When it finishes successfully, it will update `https://aroman.altiora-ir.workers.dev` to serve both the frontend and API.
 
-Open the site and go to **Settings → Personal account & workspace**. When served from this combined Worker, the app detects the colocated `/health` endpoint and fills in its own origin as the backend URL automatically (including on a custom domain). If the frontend is hosted separately, set **Backend URL** to the Worker URL and add that frontend's exact origin to `CORS_ORIGINS` in `wrangler.toml`. Then create an account and test saving and loading the workspace. The Worker always allows its own same-origin requests; `CORS_ORIGINS` controls only additional cross-origin frontend origins.
+Open the site and go to **Settings → Personal account & workspace**. When served from this combined Worker, the app detects the colocated `/health` endpoint and fills in its own origin as the backend URL automatically (including on a custom domain). It then creates a private anonymous workspace and syncs it to D1 without signup. If the frontend is hosted separately, set **Backend URL** to the Worker URL and add that frontend's exact origin to `CORS_ORIGINS` in `wrangler.toml`. Create an account only when you want cross-device sync. The Worker always allows its own same-origin requests; `CORS_ORIGINS` controls only additional cross-origin frontend origins.
 
 If the Action fails, open that run in GitHub **Actions** and read the first red step. The most common causes are a missing GitHub variable/secret, a wrong D1 ID, or a missing queue. No terminal is needed to correct those values; edit them in GitHub or Cloudflare dashboard and re-run the workflow.
 
@@ -122,7 +122,7 @@ Open `https://aroman.altiora-ir.workers.dev`, then go to **Settings → Personal
 https://aroman.altiora-ir.workers.dev
 ```
 
-Create a personal account. If its cloud workspace is empty, the current workspace is backed up automatically; otherwise the app safely restores the cloud copy when the local workspace is empty, or asks you which copy to keep when both contain data. From then on, workspace collections and settings sync automatically with version checks and conflict protection. Since the app and API are on the same origin, no URL entry is needed; every person creates a separate account. Provider keys stay browser-local unless the user explicitly uploads them to or imports them from **Settings → Personal account & workspace → encrypted account vault**.
+No account is required for ordinary use: the app creates a backend workspace keyed by a random browser-held capability token, migrates the existing browser workspace when the backend workspace is empty, then syncs with version checks and conflict protection. The backend stores only the token hash and encrypted snapshot. Clearing browser storage loses access to that anonymous workspace; create an account when you need cross-device sync or recovery. Since the app and API are on the same origin, no URL entry is needed. Provider keys stay browser-local unless the user explicitly uploads them to or imports them from **Settings → Personal account & workspace → encrypted account vault**.
 
 ## Updating the site or Worker
 

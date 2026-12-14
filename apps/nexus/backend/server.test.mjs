@@ -64,6 +64,23 @@ test('job backend health, auth, input validation, queue submission and status', 
   const embeddedCredentials = await fetch(`${base}/v1/jobs`, { method: 'POST', headers, body: JSON.stringify({ apiUrl: 'https://user:password@provider.example/v1', apiKey: 'test-key', model: 'm', messages: [{ role: 'user', content: 'x' }] }) });
   assert.equal(embeddedCredentials.status, 400, 'provider URLs cannot embed credentials');
 
+  // Anonymous visitors get backend-persisted, encrypted workspaces without accounts.
+  const anonymousResponse = await fetch(`${base}/v1/anonymous/workspace`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  assert.equal(anonymousResponse.status, 201);
+  const anonymous = await anonymousResponse.json();
+  assert.ok(anonymous.token);
+  const anonymousAuth = { authorization: `Bearer ${anonymous.token}`, 'content-type': 'application/json' };
+  assert.equal((await fetch(`${base}/v1/workspace`, { headers: { 'content-type': 'application/json' } })).status, 401);
+  assert.equal((await fetch(`${base}/v1/workspace`, { headers: anonymousAuth })).status, 200);
+  assert.equal((await (await fetch(`${base}/v1/workspace`, { headers: anonymousAuth })).json()).workspace, null);
+  assert.equal((await fetch(`${base}/v1/workspace`, { method: 'PUT', headers: anonymousAuth, body: JSON.stringify({ workspace: { guest: 'private anonymous project' }, version: 0 }) })).status, 200);
+  assert.deepEqual((await (await fetch(`${base}/v1/workspace`, { headers: anonymousAuth })).json()).workspace, { guest: 'private anonymous project' });
+  assert.equal((await fetch(`${base}/v1/workspace`, { method: 'PUT', headers: anonymousAuth, body: JSON.stringify({ workspace: { stale: true }, version: 0 }) })).status, 409);
+  assert.equal((await fetch(`${base}/v1/account/providers`, { headers: anonymousAuth })).status, 401, 'anonymous workspace tokens cannot access account-only routes');
+  const anonymousRecord = JSON.parse(await readFile(path.join(dir, 'anonymous-workspaces.json'), 'utf8'))[0];
+  assert.notEqual(anonymousRecord.tokenHash, anonymous.token, 'only a hash of the anonymous bearer capability is persisted');
+  assert.equal(JSON.stringify(anonymousRecord).includes('private anonymous project'), false, 'anonymous workspace data is encrypted at rest');
+
   // Every person owns an isolated account, workspace, and manually supplied key.
   const register = async (email) => fetch(`${base}/v1/auth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'correct horse battery' }) });
   const firstResponse = await register('first@example.test');

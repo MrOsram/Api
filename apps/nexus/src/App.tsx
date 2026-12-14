@@ -26,6 +26,7 @@ import { ErrorBoundary } from "./ui/ErrorBoundary";
 import { InstrumentStrip } from "./ui/InstrumentStrip";
 import { ActivitySpider } from "./ui/ActivitySpider";
 import { CommanderView } from "./views/CommanderView";
+import { AnonymousWorkspaceSync } from "./state/AnonymousWorkspaceSync";
 
 bindEngine();
 
@@ -186,6 +187,7 @@ function Workspace() {
       )}
       <CommandPalette open={palette} onClose={() => setPalette(false)} />
       {st.view === "graph" && <ActivitySpider />}
+      <AnonymousWorkspaceSync />
       <ApprovalHost /><VaultGate /><Toast />
     </div>
   );

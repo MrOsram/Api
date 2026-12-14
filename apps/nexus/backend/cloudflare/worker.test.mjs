@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import worker from "./worker.mjs";
 
 class MemoryD1 {
-  constructor() { this.accounts = []; this.sessions = []; this.workspaces = new Map(); this.providers = new Map(); this.jobs = new Map(); this.attempts = []; }
+  constructor() { this.accounts = []; this.sessions = []; this.workspaces = new Map(); this.anonymousWorkspaces = new Map(); this.providers = new Map(); this.jobs = new Map(); this.attempts = []; }
   prepare(sql) {
     const db = this;
     return {
@@ -18,6 +18,9 @@ class MemoryD1 {
           const account = db.accounts.find((x) => x.id === session?.accountId);
           return account ? { id: account.id, email: account.email } : null;
         }
+        if (sql.includes("SELECT token_hash FROM anonymous_workspaces")) return db.anonymousWorkspaces.has(a[0]) ? { token_hash: a[0] } : null;
+        if (sql.includes("SELECT workspace_json,version,updated_at FROM anonymous_workspaces")) return db.anonymousWorkspaces.get(a[0]) || null;
+        if (sql.includes("SELECT version FROM anonymous_workspaces")) return db.anonymousWorkspaces.has(a[0]) ? { version: db.anonymousWorkspaces.get(a[0]).version } : null;
         if (sql.includes("SELECT workspace_json,version,updated_at FROM workspaces")) return db.workspaces.get(a[0]) || null;
         if (sql.includes("SELECT version FROM workspaces")) return db.workspaces.has(a[0]) ? { version: db.workspaces.get(a[0]).version } : null;
         if (sql.includes("SELECT base_url,protocol,key_iv,key_ciphertext FROM providers")) return db.providers.get(`${a[0]}:${a[1]}`) || null;
@@ -33,6 +36,16 @@ class MemoryD1 {
       },
       async run() {
         const a = this.args;
+        if (sql.includes("INSERT INTO anonymous_workspaces")) {
+          db.anonymousWorkspaces.set(a[0], { token_hash: a[0], workspace_json: null, version: 0, created_at: a[1], updated_at: null });
+          return { meta: { changes: 1 } };
+        }
+        if (sql.includes("UPDATE anonymous_workspaces SET workspace_json=?")) {
+          const old = db.anonymousWorkspaces.get(a[3]);
+          if (!old || old.version !== a[4]) return { meta: { changes: 0 } };
+          db.anonymousWorkspaces.set(a[3], { ...old, workspace_json: a[0], version: a[1], updated_at: a[2] });
+          return { meta: { changes: 1 } };
+        }
         if (sql.includes("UPDATE workspaces SET workspace_json=?")) {
           const old = db.workspaces.get(a[1]);
           if (!old || old.version !== a[2]) return { meta: { changes: 0 } };
@@ -122,6 +135,26 @@ const req = (path, { method = "GET", token, body, origin = "https://aroman.altio
     assert.equal(missingApi.status, 404);
     assert.deepEqual(await missingApi.json(), { error: "Not found." });
     assert.equal(requestedPath, "");
+  });
+
+  it("creates private backend workspaces without accounts and isolates their capability tokens", async () => {
+    const bindings = env();
+    const created = await worker.fetch(req("/v1/anonymous/workspace", { method: "POST", body: {} }), bindings);
+    assert.equal(created.status, 201);
+    const { token } = await created.json();
+    assert.ok(token);
+    const noAuth = await worker.fetch(req("/v1/workspace"), bindings);
+    assert.equal(noAuth.status, 401);
+    const saved = await worker.fetch(req("/v1/workspace", { method: "PUT", token, body: { workspace: { projects: { one: { name: "guest work" } } }, version: 0 } }), bindings);
+    assert.equal(saved.status, 200);
+    const hash = [...bindings.DB.anonymousWorkspaces.keys()][0];
+    assert.equal(bindings.DB.anonymousWorkspaces.get(hash).workspace_json.includes("guest work"), false, "anonymous workspace blobs are encrypted at rest");
+    assert.deepEqual((await (await worker.fetch(req("/v1/workspace", { token }), bindings)).json()).workspace, { projects: { one: { name: "guest work" } } });
+    assert.equal((await worker.fetch(req("/v1/workspace", { method: "PUT", token, body: { workspace: { stale: true }, version: 0 } }), bindings)).status, 409);
+    assert.equal((await worker.fetch(req("/v1/account/providers", { token }), bindings)).status, 401, "anonymous workspace tokens cannot access account vaults");
+    const second = await worker.fetch(req("/v1/anonymous/workspace", { method: "POST", body: {} }), bindings).then((response) => response.json());
+    assert.notEqual(second.token, token);
+    assert.equal((await (await worker.fetch(req("/v1/workspace", { token: second.token }), bindings)).json()).workspace, null);
   });
 
   it("registers separate accounts, syncs versioned workspaces, and encrypts provider keys per owner", async () => {
