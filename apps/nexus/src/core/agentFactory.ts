@@ -154,7 +154,9 @@ export function graphForAgentTeam(projectId: string, agents: Agent[], specs: Age
   const addEdge = (from: string, to: string) => {
     if (from === to || edgePairs.has(`${from}:${to}`)) return;
     edgePairs.add(`${from}:${to}`);
-    edges.push({ id: `auto-${edges.length + 1}`, from, to, type: "sequential" });
+    // A synthesis agent should still produce a useful, honest partial answer if
+    // one specialist fails; other dependencies remain strict by default.
+    edges.push({ id: `auto-${edges.length + 1}`, from, to, type: "sequential", ...(to === finalId ? { tolerateFailure: true } : {}) });
   };
 
   for (let i = 0; i < specs.length; i++) {

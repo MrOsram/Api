@@ -140,7 +140,7 @@ export function narrower(a: PermitMode, b: PermitMode): PermitMode {
 }
 
 export type EdgeType = "sequential" | "parallel" | "conditional" | "delegation" | "review" | "feedback" | "hierarchical" | "supervisor" | "artifact" | "approval";
-export interface GraphEdge { id: string; from: string; to: string; type: EdgeType; condition?: string }
+export interface GraphEdge { id: string; from: string; to: string; type: EdgeType; condition?: string; /** Let synthesis consume available results when this upstream task fails. */ tolerateFailure?: boolean }
 export interface GraphGroup { id: string; name: string; color: string; collapsed: boolean; members: string[] }
 export interface Graph { projectId: string; nodes: Record<string, { x: number; y: number }>; edges: GraphEdge[]; groups: GraphGroup[]; maxLoops: number; maxParallel: number }
 
