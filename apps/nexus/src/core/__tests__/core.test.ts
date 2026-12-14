@@ -590,7 +590,9 @@ describe("unexpected provider bodies", () => {
   });
 
   it("surfaces a non-streaming body when a stream was requested", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("<!DOCTYPE html><html></html>", { status: 200, headers: { "content-type": "text/html" } })));
+    // An event-stream content-type keeps the streaming parser in play; a gateway
+    // that answers HTML instead of SSE frames is still not an empty completion.
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("<!DOCTYPE html><html></html>", { status: 200, headers: { "content-type": "text/event-stream" } })));
     const err = await chat({ conn: miaConn(), apiKey: "k", model: miaModel(), messages: [{ role: "user", content: "hi" }], onDelta: () => {} }).catch((e) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect(err.kind).toBe("server");
