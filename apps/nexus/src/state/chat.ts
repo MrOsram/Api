@@ -11,6 +11,7 @@ import { describeError } from "../core/providers/adapters";
 import { runResearch } from "../core/research";
 import { generateImages } from "../core/media";
 import { repoContext } from "../core/repoService";
+import { executeNaturalCommand } from "../core/naturalControl";
 
 const controllers = new Map<string, AbortController>();
 export const isBusy = (convId: string) => controllers.has(convId);
@@ -70,6 +71,14 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
   const { cmd, rest } = parseSlash(text);
   const note = (t: string) => update("conversations", convId, (c) => ({ ...c!, messages: [...c!.messages, { id: uid(), role: "assistant", content: t, ts: Date.now(), notice: "system" }] }));
   const userMsg: Message = { id: uid(), role: "user", content: text, ts: Date.now(), attachments: o.attachments?.length ? o.attachments : undefined };
+  if (!o.regenerate && !o.attachments?.length && text) {
+    const result = executeNaturalCommand(conv.projectId, text);
+    if (result.handled) {
+      const planText = result.plan ? `\n\n**Plan · ${result.plan.risk}**\n${result.plan.steps.map((step, i) => `${i + 1}. ${step}`).join("\n")}\n\n**Verify:** ${result.plan.verification}\n**Undo:** ${result.plan.rollback}` : "";
+      update("conversations", convId, (c) => ({ ...c!, messages: [...c!.messages, userMsg, { id: uid(), role: "assistant", content: (result.message ?? "Command completed.") + planText, ts: Date.now(), notice: "system" }] }));
+      return;
+    }
+  }
   if (cmd && !o.regenerate) {
     const known: Record<string, ModeId> = { ask: "ask", think: "think", plan: "plan", agent: "agent", research: "research", code: "code", creative: "creative" };
     if (cmd === "clear") return updateConversation(convId, { messages: [], summary: undefined });
