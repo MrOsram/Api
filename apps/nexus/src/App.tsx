@@ -155,13 +155,13 @@ function Workspace() {
         <div className="fixed inset-0 z-40 lg:hidden"><button type="button" aria-label={t("Close")} className="absolute inset-0 cursor-default bg-black/50 backdrop-blur-[2px]" onClick={() => setDrawer(null)} /><aside data-mobile-drawer tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("Main")} className="fade-up absolute inset-y-0 start-0 w-[84vw] max-w-xs border-e border-line shadow-2xl"><Sidebar onNavigate={() => setDrawer(null)} /></aside></div>
       )}
       <main id="main" className="relative flex min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center gap-1.5 border-b border-line/80 bg-panel/75 px-2 pt-[env(safe-area-inset-top)] backdrop-blur-xl lg:hidden" style={{ height: "calc(3rem + env(safe-area-inset-top))" }}>
+        <header className="flex h-12 shrink-0 items-center gap-1.5 border-b border-line/80 bg-panel/85 px-2 pt-[env(safe-area-inset-top)] shadow-sm shadow-black/[0.03] backdrop-blur-xl lg:hidden" style={{ height: "calc(3rem + env(safe-area-inset-top))" }}>
           <IconBtn n="menu" label={t("Open menu")} onClick={() => setDrawer("left")} />
           <div data-testid="app-header-title" className="min-w-0 flex-1 truncate px-1 text-center text-sm font-semibold tracking-tight">{viewTitle}</div>
           <IconBtn n="search" label={t("Search (Ctrl+K)")} onClick={() => setPalette(true)} />
           {st.view === "chat" && <IconBtn n="layers" label={t("Context panel")} onClick={() => setDrawer("right")} />}
         </header>
-        <header className="hidden h-12 shrink-0 items-center gap-2 border-b border-line/80 bg-panel/75 px-3 backdrop-blur-xl lg:flex">
+        <header className="hidden h-14 shrink-0 items-center gap-2 border-b border-line/80 bg-panel/85 px-4 shadow-sm shadow-black/[0.03] backdrop-blur-xl lg:flex">
           <IconBtn n="panelL" label={t("Toggle sidebar (Ctrl+B)")} active={st.leftOpen} onClick={() => patchSettings({ leftOpen: !st.leftOpen })} />
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <h2 data-testid="app-header-title" className="min-w-0 truncate text-sm font-semibold tracking-tight">{viewTitle}</h2>

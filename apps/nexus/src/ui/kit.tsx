@@ -55,14 +55,14 @@ export function Icon({ n, className = "size-4", sw = 1.8 }: { n: string; classNa
 
 type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & { v?: "primary" | "ghost" | "soft" | "danger" | "outline"; s?: "sm" | "md" | "lg"; icon?: string };
 export function Btn({ v = "soft", s = "md", icon, className, children, ...p }: BtnProps) {
-  const base = "inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition active:scale-[.98] disabled:opacity-45 disabled:active:scale-100 select-none whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50";
-  const sizes = { sm: "h-7 px-2.5 text-xs", md: "h-9 px-3.5 text-sm", lg: "h-11 px-5 text-sm" }[s];
+  const base = "inline-flex items-center justify-center gap-1.5 rounded-xl font-medium transition-all duration-150 active:scale-[.985] disabled:translate-y-0 disabled:opacity-45 disabled:active:scale-100 select-none whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50";
+  const sizes = { sm: "h-8 px-3 text-xs", md: "h-9 px-4 text-sm", lg: "h-11 px-5 text-sm" }[s];
   const vs = {
-    primary: "bg-accent text-white shadow-sm shadow-accent/30 ring-1 ring-white/10 hover:brightness-110",
-    ghost: "text-muted hover:text-fg hover:bg-panel2 focus-visible:ring-accent/40",
-    soft: "bg-panel2 text-fg hover:bg-line border border-line hover:shadow-sm hover:shadow-black/10",
-    danger: "bg-red-500/10 text-red-400 hover:bg-red-500/20 border border-red-500/30",
-    outline: "border border-line text-fg hover:bg-panel2 hover:shadow-sm hover:shadow-black/10",
+    primary: "bg-accent text-white shadow-md shadow-accent/20 ring-1 ring-white/10 hover:-translate-y-px hover:brightness-110 hover:shadow-lg hover:shadow-accent/25",
+    ghost: "text-muted hover:bg-panel2 hover:text-fg focus-visible:ring-accent/40",
+    soft: "border border-line/90 bg-panel2 text-fg shadow-sm shadow-black/5 hover:-translate-y-px hover:border-accent/25 hover:bg-panel hover:shadow-md",
+    danger: "border border-red-500/25 bg-red-500/10 text-red-400 hover:-translate-y-px hover:bg-red-500/15",
+    outline: "border border-line bg-transparent text-fg hover:-translate-y-px hover:border-accent/30 hover:bg-panel2 hover:shadow-sm",
   }[v];
   return <button type="button" className={cn(base, sizes, vs, className)} {...p}>{icon && <Icon n={icon} className="size-3.5" />}{children}</button>;
 }
@@ -70,7 +70,7 @@ export function IconBtn({ n, label, className, active, ...p }: ButtonHTMLAttribu
   return <button type="button" aria-label={label} title={label} className={cn("grid size-8 place-items-center rounded-lg text-muted transition hover:bg-panel2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:opacity-40 max-sm:size-9", active && "bg-panel2 text-fg", className)} {...p}><Icon n={n} /></button>;
 }
 
-const field = "w-full min-w-0 max-w-full rounded-lg border border-line bg-bg/60 px-3 text-sm text-fg placeholder:text-muted/70 outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/25";
+const field = "w-full min-w-0 max-w-full rounded-xl border border-line bg-panel/70 px-3 text-sm text-fg shadow-sm shadow-black/[0.02] placeholder:text-muted/65 outline-none transition-all duration-150 hover:border-line/80 focus:border-accent focus:bg-panel focus:ring-4 focus:ring-accent/10";
 export const Input = ({ className, ...p }: InputHTMLAttributes<HTMLInputElement>) => <input className={cn(field, "h-9", className)} {...p} />;
 export const Textarea = ({ className, ...p }: TextareaHTMLAttributes<HTMLTextAreaElement>) => <textarea className={cn(field, "py-2 leading-relaxed", className)} {...p} />;
 export const Select = ({ className, children, ...p }: SelectHTMLAttributes<HTMLSelectElement>) => <select className={cn(field, "h-9 pe-8", className)} {...p}>{children}</select>;
@@ -87,7 +87,7 @@ export function Field({ label, hint, children, className }: { label: string; hin
     : children;
   return (
     <div className={cn("min-w-0 space-y-1.5", className)}>
-      <label htmlFor={id} id={`${id}-label`} className="block break-words text-xs font-medium text-muted">{label}</label>
+      <label htmlFor={id} id={`${id}-label`} className="block break-words text-[12px] font-semibold text-fg/80">{label}</label>
       <div role="group" aria-labelledby={`${id}-label`} className="min-w-0">{control}</div>
       {hint && <p id={`${id}-hint`} className="text-[11px] leading-snug text-muted">{hint}</p>}
     </div>
@@ -178,14 +178,14 @@ export function Empty({ icon, title, hint, action }: { icon: string; title: stri
 }
 export const Page = ({ title, sub, actions, children }: { title: string; sub?: string; actions?: ReactNode; children: ReactNode }) => (
   <div className="flex h-full min-h-0 flex-col">
-    <header className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-7">
-      <div className="min-w-0"><h1 className="truncate text-lg font-semibold tracking-tight">{title}</h1>{sub && <p className="truncate text-xs text-muted">{sub}</p>}</div>
+    <header className="relative z-[1] flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-line/80 bg-panel/70 px-4 py-3.5 shadow-sm shadow-black/[0.03] backdrop-blur-xl sm:px-7">
+      <div className="min-w-0"><h1 className="truncate text-xl font-semibold tracking-tight">{title}</h1>{sub && <p className="mt-0.5 truncate text-xs text-muted">{sub}</p>}</div>
       <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{actions}</div>
     </header>
     <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
   </div>
 );
-export const Card = ({ className, children }: { className?: string; children: ReactNode }) => <div data-spider-surface="" className={cn("min-w-0 rounded-xl border border-line bg-panel p-4 shadow-sm shadow-black/5", className)}>{children}</div>;
+export const Card = ({ className, children }: { className?: string; children: ReactNode }) => <div data-spider-surface="" className={cn("min-w-0 rounded-2xl border border-line/90 bg-panel/90 p-5 shadow-[var(--surface-shadow)] backdrop-blur-sm", className)}>{children}</div>;
 export const Spinner = ({ className }: { className?: string }) => <span className={cn("inline-block size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent", className)} />;
 export function Dots() { return <span className="inline-flex gap-1 align-middle"><i className="dot size-1.5 rounded-full bg-accent" /><i className="dot size-1.5 rounded-full bg-accent" /><i className="dot size-1.5 rounded-full bg-accent" /></span>; }
 
