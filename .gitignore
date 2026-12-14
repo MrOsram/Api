@@ -8,5 +8,6 @@ site/
 *.log
 .vite/
 coverage/
+.wrangler/
 *.zip
 apps/nexus/src/_astra/
