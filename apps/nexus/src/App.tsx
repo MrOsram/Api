@@ -30,15 +30,16 @@ import { CommanderView } from "./views/CommanderView";
 
 bindEngine();
 
-function Resizer({ side, onDrag }: { side: "left" | "right"; onDrag: (dx: number) => void }) {
+function Resizer({ side, value, min, max, onDrag }: { side: "left" | "right"; value: number; min: number; max: number; onDrag: (dx: number) => void }) {
   const rtl = document.documentElement.dir === "rtl";
+  const direction = (side === "left" ? 1 : -1) * (rtl ? -1 : 1);
   return (
-    <div role="separator" aria-orientation="vertical" aria-label={`Resize ${side} panel`} tabIndex={0}
-      onKeyDown={(e) => { if (e.key === "ArrowLeft") onDrag(-16); if (e.key === "ArrowRight") onDrag(16); }}
+    <div role="separator" aria-orientation="vertical" aria-label={`Resize ${side} panel`} aria-valuemin={min} aria-valuemax={max} aria-valuenow={value} tabIndex={0}
+      onKeyDown={(e) => { if (e.key === "ArrowLeft") onDrag(-16 * direction); if (e.key === "ArrowRight") onDrag(16 * direction); }}
       onPointerDown={(e) => {
         e.preventDefault();
         let x = e.clientX;
-        const mv = (ev: PointerEvent) => { onDrag((ev.clientX - x) * (rtl ? -1 : 1)); x = ev.clientX; };
+        const mv = (ev: PointerEvent) => { onDrag((ev.clientX - x) * direction); x = ev.clientX; };
         const up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); };
         window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up);
       }}
@@ -91,6 +92,23 @@ function Workspace() {
   const [palette, setPalette] = useState(false);
   usePaletteHotkey(() => setPalette(true));
   useEffect(() => onPaletteRequest(() => setPalette(true)), []);
+  useEffect(() => {
+    if (!drawer) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const panel = document.querySelector<HTMLElement>("[data-mobile-drawer]");
+    const focusable = () => [...(panel?.querySelectorAll<HTMLElement>('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex=\"-1\"])') ?? [])].filter((el) => !el.hidden && el.getAttribute("aria-hidden") !== "true");
+    focusable()[0]?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { setDrawer(null); return; }
+      if (e.key !== "Tab") return;
+      const items = focusable();
+      if (!items.length) { e.preventDefault(); panel?.focus(); return; }
+      if (e.shiftKey && document.activeElement === items[0]) { e.preventDefault(); items.at(-1)?.focus(); }
+      else if (!e.shiftKey && document.activeElement === items.at(-1)) { e.preventDefault(); items[0].focus(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => { window.removeEventListener("keydown", onKey); previous?.focus(); };
+  }, [drawer]);
   const [vw, setVw] = useState(typeof window !== "undefined" ? window.innerWidth : 1280);
   const wide = vw >= 1100;
   const started = useRef(false);
@@ -132,9 +150,9 @@ function Workspace() {
       <div className="ambient" aria-hidden="true" />
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-[80] focus:m-2 focus:rounded focus:bg-accent focus:px-3 focus:py-1 focus:text-white">{t("Skip to content")}</a>
       {desktop && st.leftOpen && <aside style={{ width: st.leftW }} className="hidden shrink-0 md:block"><Sidebar /></aside>}
-      {desktop && st.leftOpen && <Resizer side="left" onDrag={(dx) => patchSettings({ leftW: Math.max(220, Math.min(420, st.leftW + dx)) })} />}
+      {desktop && st.leftOpen && <Resizer side="left" value={st.leftW} min={220} max={420} onDrag={(dx) => patchSettings({ leftW: Math.max(220, Math.min(420, st.leftW + dx)) })} />}
       {drawer === "left" && (
-        <div className="fixed inset-0 z-40 md:hidden"><div className="absolute inset-0 bg-black/50 backdrop-blur-[2px]" onClick={() => setDrawer(null)} /><aside className="fade-up absolute inset-y-0 start-0 w-[84vw] max-w-xs border-e border-line shadow-2xl"><Sidebar onNavigate={() => setDrawer(null)} /></aside></div>
+        <div className="fixed inset-0 z-40 md:hidden"><button type="button" aria-label={t("Close")} className="absolute inset-0 cursor-default bg-black/50 backdrop-blur-[2px]" onClick={() => setDrawer(null)} /><aside data-mobile-drawer tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("Main")} className="fade-up absolute inset-y-0 start-0 w-[84vw] max-w-xs border-e border-line shadow-2xl"><Sidebar onNavigate={() => setDrawer(null)} /></aside></div>
       )}
       <main id="main" className="relative flex min-w-0 flex-1 flex-col">
         <div className="flex h-11 shrink-0 items-center gap-1 border-b border-line px-2 pt-[env(safe-area-inset-top)] md:hidden" style={{ height: "calc(2.75rem + env(safe-area-inset-top))" }}>
@@ -161,10 +179,10 @@ function Workspace() {
         <div className="min-h-0 flex-1"><View id={st.view} /></div>
         <InstrumentStrip />
       </main>
-      {showRight && <Resizer side="right" onDrag={(dx) => patchSettings({ rightW: Math.max(260, Math.min(520, st.rightW - dx)) })} />}
+      {showRight && <Resizer side="right" value={st.rightW} min={260} max={520} onDrag={(dx) => patchSettings({ rightW: Math.max(260, Math.min(520, st.rightW + dx)) })} />}
       {showRight && <aside style={{ width: st.rightW }} className="hidden shrink-0 lg:block"><RightPanel /></aside>}
       {drawer === "right" && (
-        <div className="fixed inset-0 z-40"><div className="absolute inset-0 bg-black/50 backdrop-blur-[2px]" onClick={() => setDrawer(null)} /><aside className="fade-up absolute inset-y-0 end-0 w-[88vw] max-w-sm border-s border-line shadow-2xl"><RightPanel /></aside></div>
+        <div className="fixed inset-0 z-40"><button type="button" aria-label={t("Close")} className="absolute inset-0 cursor-default bg-black/50 backdrop-blur-[2px]" onClick={() => setDrawer(null)} /><aside data-mobile-drawer tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("Context panel")} className="fade-up absolute inset-y-0 end-0 w-[88vw] max-w-sm border-s border-line shadow-2xl"><RightPanel /></aside></div>
       )}
       <CommandPalette open={palette} onClose={() => setPalette(false)} />
       <ActivitySpider />
