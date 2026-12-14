@@ -18,7 +18,7 @@ export function fleeTarget(spider: Point, pointer: Point, width: number, height:
   else { dx /= length; dy /= length; }
   return {
     direction: { x: dx, y: dy },
-    target: { x: clamp(spider.x + dx * distance, 30, width - 30), y: clamp(spider.y + dy * distance, 30, height - 30) },
+    target: { x: clamp(spider.x + dx * distance, 36, width - 36), y: clamp(spider.y + dy * distance, 36, height - 36) },
   };
 }
 
@@ -44,14 +44,17 @@ function limb(ctx: CanvasRenderingContext2D, hip: Point, foot: Point, l1: number
 }
 
 function drawSpider(ctx: CanvasRenderingContext2D, x: number, y: number, heading: number, gait: number, speed: number, mode: Exclude<Mode, "disabled">, time: number) {
-  const size = 1;
+  // Keep the companion legible on large monitors without overpowering phone layouts.
+  const size = innerWidth >= 1280 ? 1.42 : innerWidth >= 768 ? 1.28 : 1.12;
   ctx.save(); ctx.translate(x, y); ctx.rotate(heading); ctx.scale(size * 1.3, size * 1.3);
   ctx.translate(0, Math.sin(time * (mode === "active" ? 10 : mode === "thinking" ? 6 : 3)) * (mode === "active" ? .58 : .32));
   const pulse = .84 + .16 * Math.sin(time * (mode === "active" ? 9 : mode === "thinking" ? 5.5 : 2.2));
-  const color = mode === "alert" ? "#ff718f" : mode === "scared" ? "#ff8be7" : "#ff39c8";
-  const glow = mode === "alert" ? "rgba(255,85,125,.52)" : mode === "scared" ? "rgba(255,70,220,.62)" : "rgba(255,40,203,.43)";
-  ctx.globalAlpha = mode === "idle" ? .78 : .96;
-  ctx.shadowColor = glow; ctx.shadowBlur = 5.5 * pulse;
+  const color = mode === "alert" ? "#ff718f" : mode === "scared" ? "#ffb4f3" : mode === "thinking" ? "#d28cff" : mode === "waiting" ? "#a9bdd1" : mode === "active" ? "#ff62d7" : "#ff39c8";
+  const glow = mode === "alert" ? "rgba(255,85,125,.58)" : mode === "scared" ? "rgba(255,120,235,.68)" : mode === "thinking" ? "rgba(190,110,255,.52)" : mode === "waiting" ? "rgba(125,165,205,.3)" : "rgba(255,40,203,.5)";
+  ctx.save(); ctx.globalAlpha = (mode === "idle" ? .13 : .2) * pulse; ctx.fillStyle = glow; ctx.shadowColor = glow; ctx.shadowBlur = 14 * pulse;
+  ctx.beginPath(); ctx.ellipse(0, 1.5, 12.5, 8, 0, 0, TAU); ctx.fill(); ctx.restore();
+  ctx.globalAlpha = mode === "idle" ? .84 : .98;
+  ctx.shadowColor = glow; ctx.shadowBlur = 7 * pulse;
   ctx.strokeStyle = color; ctx.fillStyle = "#ffd5f5"; ctx.lineWidth = .78;
   for (const leg of LEG_LAYOUT) {
     const phaseOffset = (leg.index % 2 === 0 ? 0 : Math.PI) + (leg.side < 0 ? Math.PI : 0);
@@ -67,14 +70,14 @@ function drawSpider(ctx: CanvasRenderingContext2D, x: number, y: number, heading
     // Stagger intensity and line weight per limb so the gait reads as eight
     // independently articulated structures, not a mirrored icon stamp.
     ctx.globalAlpha = (mode === "idle" ? .78 : .96) * (.82 + .18 * (.5 + .5 * Math.sin(phase + leg.index * .7)));
-    ctx.strokeStyle = leg.index % 2 ? "#ff51cf" : "#ff8be2"; ctx.lineWidth = .55;
+    ctx.strokeStyle = leg.index % 2 ? color : "#ffb4ec"; ctx.lineWidth = .62;
     ctx.beginPath(); ctx.moveTo(leg.root.x, leg.root.y); ctx.lineTo(mid.x, mid.y); ctx.stroke();
     ctx.lineWidth = .68 + (leg.index % 3) * .035;
     limb(ctx, mid, foot, 13.2, 12.2, leg.index % 2 ? -leg.side : leg.side, phase);
     // A pin-sized glint on each knee gives the fine joints depth without thickening the limb.
     ctx.globalAlpha *= .72; ctx.fillStyle = "#fff0fc"; ctx.beginPath(); ctx.arc(mid.x, mid.y, .48, 0, TAU); ctx.fill();
   }
-  ctx.shadowBlur = 3.8 * pulse; ctx.lineWidth = .7; ctx.strokeStyle = "#ff8fe2";
+  ctx.shadowBlur = 4.8 * pulse; ctx.lineWidth = .8; ctx.strokeStyle = color;
   // Compact plated body with a dark enamel fill and a fine luminous seam.
   const shell = ctx.createRadialGradient(-1.5, -1.5, .5, 0, 0, 9);
   shell.addColorStop(0, "#501044"); shell.addColorStop(.52, "#210b25"); shell.addColorStop(1, "#090b12");
@@ -158,7 +161,7 @@ export function ActivitySpider() {
     let width = innerWidth, height = innerHeight, dpr = Math.min(2, devicePixelRatio || 1);
     let x = width * .16, y = height * .22, vx = 0, vy = 0, heading = 0, target: Point = { x: width * .7, y: height * .6 };
     let pauseUntil = 0, completionUntil = 0, last = 0, lastObstacleRead = 0, obstacles: ReturnType<typeof readObstacles> = [], surfaces: ReturnType<typeof getSurfaceTargets> = [];
-    let raf = 0, lastMode = modeRef.current, lastAgent = agentRef.current, scaredUntil = 0;
+    let raf = 0, timer = 0, lastMode = modeRef.current, lastAgent = agentRef.current, scaredUntil = 0;
     const motionPreference = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
     let reduceMotion = !!motionPreference?.matches;
     const resize = () => { width = innerWidth; height = innerHeight; dpr = Math.min(2, devicePixelRatio || 1); canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr); canvas.style.width = `${width}px`; canvas.style.height = `${height}px`; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); };
@@ -184,10 +187,10 @@ export function ActivitySpider() {
       pauseUntil = now + (Math.random() < .28 ? 700 + Math.random() * 1000 : 180);
     };
     let resume = () => {};
-    const onVisibility = () => { if (document.hidden) { cancelAnimationFrame(raf); raf = 0; last = 0; } else resume(); };
+    const onVisibility = () => { if (document.hidden) { cancelAnimationFrame(raf); clearTimeout(timer); raf = 0; timer = 0; last = 0; } else resume(); };
     const onMotionPreference = (event: MediaQueryListEvent) => {
       reduceMotion = event.matches;
-      if (reduceMotion) { cancelAnimationFrame(raf); raf = 0; last = 0; frame(performance.now()); }
+      if (reduceMotion) { cancelAnimationFrame(raf); clearTimeout(timer); raf = 0; timer = 0; last = 0; frame(performance.now()); }
       else resume();
     };
     const onPointerDown = (event: PointerEvent) => {
@@ -202,7 +205,8 @@ export function ActivitySpider() {
       resume();
     };
     const frame = (stamp: number) => {
-      if (modeRef.current === "disabled" || document.hidden) { raf = 0; return; }
+      raf = 0;
+      if (modeRef.current === "disabled" || document.hidden) return;
       const dt = Math.min(.034, last ? (stamp - last) / 1000 : 1 / 60); last = stamp;
       const now = stamp, currentMode = reduceMotion || reducedBySettingRef.current ? "waiting" : now < scaredUntil ? "scared" : modeRef.current;
       if (currentMode !== lastMode) {
@@ -232,9 +236,10 @@ export function ActivitySpider() {
       const speed = Math.hypot(vx, vy);
       if (speed > 58) { ctx.save(); ctx.globalAlpha = .12; ctx.translate(x - Math.cos(heading) * 8, y - Math.sin(heading) * 8); ctx.rotate(heading); ctx.fillStyle = "#ff39c8"; ctx.beginPath(); ctx.ellipse(0, 0, 4, 1.2, 0, 0, TAU); ctx.fill(); ctx.restore(); }
       drawSpider(ctx, x, y, heading, stamp / 1000, speed, currentMode, stamp / 1000);
-      if (currentMode !== "waiting") raf = requestAnimationFrame(frame); else raf = 0;
+      if (currentMode === "active" || currentMode === "scared") raf = requestAnimationFrame(frame);
+      else if (currentMode !== "waiting") timer = window.setTimeout(() => { timer = 0; raf = requestAnimationFrame(frame); }, 32);
     };
-    resume = () => { if (!raf && !reduceMotion && !reducedBySettingRef.current && !document.hidden && (modeRef.current !== "waiting" || performance.now() < scaredUntil) && modeRef.current !== "disabled") raf = requestAnimationFrame(frame); };
+    resume = () => { if (!raf && !timer && !reduceMotion && !reducedBySettingRef.current && !document.hidden && (modeRef.current !== "waiting" || performance.now() < scaredUntil) && modeRef.current !== "disabled") raf = requestAnimationFrame(frame); };
     wakeRef.current = resume;
     const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
     observer?.observe(document.documentElement);
@@ -243,7 +248,7 @@ export function ActivitySpider() {
     motionPreference?.addEventListener("change", onMotionPreference);
     chooseTarget(performance.now());
     if (modeRef.current === "waiting" || reduceMotion) { frame(performance.now()); } else resume();
-    return () => { cancelAnimationFrame(raf); wakeRef.current = () => {}; observer?.disconnect(); window.removeEventListener("resize", resize); document.removeEventListener("visibilitychange", onVisibility); document.removeEventListener("pointerdown", onPointerDown); motionPreference?.removeEventListener("change", onMotionPreference); };
+    return () => { cancelAnimationFrame(raf); clearTimeout(timer); wakeRef.current = () => {}; observer?.disconnect(); window.removeEventListener("resize", resize); document.removeEventListener("visibilitychange", onVisibility); document.removeEventListener("pointerdown", onPointerDown); motionPreference?.removeEventListener("change", onMotionPreference); };
   }, [mode === "disabled"]);
 
   useEffect(() => { if (mode !== "waiting" && mode !== "disabled") wakeRef.current(); }, [mode]);

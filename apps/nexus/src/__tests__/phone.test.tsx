@@ -66,22 +66,30 @@ describe("Aroman responsive layout", () => {
     for (let i = 0; i < 80 && !getState().ready; i++) await tick();
     await act(async () => { patchSettings({ view: "chat" }); });
     await tick();
+    expect(el.querySelector('[data-testid="app-header-title"]')?.textContent).toBe("Chat");
+    const status = el.querySelector('footer[aria-label="Status"]');
+    expect(status).toBeTruthy();
+    expect(status?.querySelector('[role="group"][aria-label="TOK IN"]')?.className).toContain("max-sm:hidden");
+    expect(status?.querySelector('[role="group"][aria-label="COST"]')).toBeTruthy();
 
     const menu = el.querySelector<HTMLButtonElement>('button[aria-label="Open menu"]');
     expect(menu).toBeTruthy();
 
     const before = el.querySelectorAll("aside").length;
+    menu!.focus();
     await act(async () => { menu!.click(); });
     await tick();
-    // opening the drawer mounts one more sidebar panel and a dismiss backdrop
+    // opening the drawer mounts one more sidebar panel as a modal dialog.
     expect(el.querySelectorAll("aside").length).toBe(before + 1);
-    const backdrop = el.querySelector<HTMLElement>("div.fixed.inset-0.z-40 > div.absolute.inset-0");
-    expect(backdrop).toBeTruthy();
+    const drawer = el.querySelector<HTMLElement>('[data-mobile-drawer][role="dialog"]');
+    expect(drawer?.getAttribute("aria-modal")).toBe("true");
+    expect(document.activeElement?.closest("[data-mobile-drawer]")).toBe(drawer);
 
-    // dismissing it returns to a single sidebar
-    await act(async () => { backdrop!.click(); });
+    // Escape dismisses it and restores focus to the control that opened it.
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     await tick();
     expect(el.querySelectorAll("aside").length).toBe(before);
+    expect(document.activeElement).toBe(menu);
 
     // a new chat docks the composer: this is what a phone user types into
     await act(async () => { createConversation(); });
