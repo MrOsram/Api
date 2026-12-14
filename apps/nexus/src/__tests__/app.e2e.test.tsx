@@ -29,7 +29,18 @@ beforeAll(async () => {
     requests.push({ url, body });
     if (url.endsWith("/responses")) {
       const sys = String(body.instructions ?? "");
-      const text = sys.includes("handoff") ? `Agent says hi.\n<handoff>{"summary":"done","decisions":["d1"],"verdict":"approve"}</handoff>` : "Hello from gpt-6.3-astra";
+      const isAgentCreation = JSON.stringify(body.input ?? body.messages ?? "").includes("Creation-only request: yes");
+      const text = sys.includes("automatic agent-team designer")
+        ? isAgentCreation
+          ? JSON.stringify({ execute: false, agents: [
+            { name: "Security Analyst", role: "Security specialist", category: "Quality", description: "Finds security risks", objectives: "Review the requested scope", systemPrompt: "Be careful", constraints: "Never write", outputFormat: "Prioritized risks", tools: ["repo_search"], dependsOn: [], final: true },
+          ] })
+          : JSON.stringify({ execute: true, rationale: "parallel research and architecture with a final synthesis", agents: [
+          { name: "Research Analyst", role: "Research specialist", category: "Research", description: "Finds evidence", objectives: "Research the request", systemPrompt: "Use evidence", constraints: "Cite sources", outputFormat: "Notes", tools: ["web_search"], dependsOn: [], final: false },
+          { name: "Solution Architect", role: "Architecture specialist", category: "Engineering", description: "Designs solutions", objectives: "Develop the architecture", systemPrompt: "Reason carefully", constraints: "State assumptions", outputFormat: "Design", tools: ["repo_tree"], dependsOn: [], final: false },
+          { name: "Delivery Lead", role: "Synthesis lead", category: "Management", description: "Integrates results", objectives: "Deliver the answer", systemPrompt: "Synthesize evidence", constraints: "Do not invent", outputFormat: "Markdown", tools: [], dependsOn: ["Research Analyst", "Solution Architect"], final: true },
+        ] })
+        : sys.includes("handoff") ? `Agent says hi.\n<handoff>{"summary":"done","decisions":["d1"],"verdict":"approve"}</handoff>` : "Hello from gpt-6.3-astra";
       if (!body.stream) return new Response(JSON.stringify({ model: body.model, status: "completed", output: [{ type: "message", content: [{ type: "output_text", text }] }], usage: { input_tokens: 30, output_tokens: 10 } }), { status: 200 });
       return sse([{ type: "response.output_text.delta", delta: text }, { type: "response.completed", response: { model: body.model, usage: { input_tokens: 12, output_tokens: 6 } } }]);
     }
@@ -112,6 +123,37 @@ describe("app smoke + mocked end-to-end", () => {
     await act(async () => { await sendMessage(cid, { text: "again" }); });
     expect(requests[requests.length - 1].body.model).toBe("gpt-6.1-terra");
     expect(requests[requests.length - 1].body.reasoning).toBeUndefined();
+  });
+
+  it("automatically creates, saves and runs a specialist team from a complex chat prompt", async () => {
+    const pid = getState().settings.activeProjectId;
+    const savedGraph = JSON.stringify(graphOf(pid));
+    const cid = createConversation(undefined, { modelKey, mode: "ask" });
+    await act(async () => { await sendMessage(cid, { text: "Please assemble an agent team to research the market, design an architecture, and review key risks." }); });
+
+    const reply = getState().conversations[cid].messages.at(-1)!;
+    const team = Object.values(getState().agents).filter((item) => item.projectId === pid && item.templateId === "auto-generated");
+    const run = reply.runId ? getState().runs[reply.runId] : undefined;
+    expect(team.map((item) => item.name)).toEqual(["Research Analyst", "Solution Architect", "Delivery Lead"]);
+    expect(team.every((item) => item.permissions.readOnly && item.templateId === "auto-generated")).toBe(true);
+    expect(JSON.stringify(graphOf(pid))).toBe(savedGraph); // ephemeral orchestration preserves the user's graph
+    expect(run?.status).toBe("completed");
+    expect(reply.agentId).toBe(team[2].id);
+    expect(reply.content).toContain("Agent says hi");
+    expect(reply.notice).toContain("saved in Agents");
+  });
+
+  it("creates a requested reusable agent directly from chat without asking the user to configure it", async () => {
+    const pid = getState().settings.activeProjectId;
+    const cid = createConversation(undefined, { modelKey, mode: "ask" });
+    await act(async () => { await sendMessage(cid, { text: "Create a reusable security reviewer agent for this project." }); });
+    const reply = getState().conversations[cid].messages.at(-1)!;
+    const created = Object.values(getState().agents).find((item) => item.projectId === pid && item.name === "Security Analyst" && item.templateId === "auto-generated");
+    expect(created).toBeTruthy();
+    expect(created?.systemPrompt).toBe("Be careful");
+    expect(created?.tools).toEqual(["repo_search"]);
+    expect(reply.content).toContain("saved in Agents");
+    expect(reply.runId).toBeUndefined(); // creation-only request, no surprise work
   });
 
   it("runs a multi-agent graph with real orchestration (mocked model)", async () => {
