@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fleeTarget, gaitPhaseAfterDistance, solveLegJoint } from "../ActivitySpider";
+import { fleeTarget, gaitPhaseAfterDistance, legStepAtPhase, solveLegJoint } from "../ActivitySpider";
 
 const distance = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -29,6 +29,15 @@ describe("spider locomotion timing", () => {
 
   it("wraps accumulated leg phase after a complete stride cycle", () => {
     expect(gaitPhaseAfterDistance(0, 38, 38)).toBeCloseTo(0);
+  });
+
+  it("keeps feet planted through stance and lifts only during swing", () => {
+    expect(legStepAtPhase(0, 8, 5)).toEqual({ offset: 8, lift: 0 });
+    expect(legStepAtPhase(Math.PI / 2, 8, 5)).toEqual({ offset: 0, lift: 0 });
+    expect(legStepAtPhase(Math.PI, 8, 5)).toEqual({ offset: -8, lift: 0 });
+    const midSwing = legStepAtPhase(Math.PI * 1.5, 8, 5);
+    expect(midSwing.offset).toBeCloseTo(0);
+    expect(midSwing.lift).toBeCloseTo(5);
   });
 });
 
