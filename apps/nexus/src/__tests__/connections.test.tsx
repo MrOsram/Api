@@ -373,7 +373,7 @@ describe("workspace lifecycle", () => {
     const { enableVault } = await import("../state/store");
     await expect(enableVault("correct horse battery")).rejects.toThrow(/IndexedDB is unavailable/i);
     expect(getState().vault.exists).toBe(false);
-    expect(getState().settings.persistSecrets).toBe(false);
+    expect(getState().settings.persistSecrets).toBe(true);
   });
 
   it("does not claim a GitHub token was connected when browser storage is unavailable", async () => {
@@ -414,11 +414,11 @@ describe("workspace lifecycle", () => {
     const deleting = deleteAllKeys();
     await Promise.all([saving, deleting]);
     expect(getState().vault.exists).toBe(false);
-    expect(getState().settings.persistSecrets).toBe(false);
+    expect(getState().settings.persistSecrets).toBe(true);
     expect(getState().secrets).toEqual({});
     await act(async () => { await boot(); });
     expect(getState().vault.exists).toBe(false);
-    expect(getState().settings.persistSecrets).toBe(false);
+    expect(getState().settings.persistSecrets).toBe(true);
   });
 
   it("saves a GitHub token before connect completes and restores it after refresh", async () => {

@@ -58,6 +58,8 @@ const fa: Record<string, string> = {
  "Honest limits of the browser runtime": "محدودیت‌های صادقانهٔ زمان اجرای مرورگر",
  "Workspace data syncs across devices when signed in; browser files and tools remain local to keep them private.": "پس از ورود، داده‌های فضای کار بین دستگاه‌ها همگام می‌شوند؛ فایل‌ها و ابزارهای مرورگر برای حفظ حریم خصوصی محلی می‌مانند.",
  "Backend URL": "نشانی بک‌اند",
+ "Enter the backend root URL only; do not add /health or /v1 paths.": "فقط نشانی اصلی بک‌اند را وارد کنید؛ مسیر /health یا /v1 را اضافه نکنید.",
+ "The backend route was not found. Set Backend URL to the backend root only (not /health or /v1/...), and verify this host serves the Aroman API.": "مسیر بک‌اند پیدا نشد. نشانی بک‌اند را فقط به‌صورت نشانی اصلی وارد کنید (نه /health یا /v1/...) و مطمئن شوید این میزبان API آرومان را ارائه می‌کند.",
  "Signed in as": "واردشده با حساب",
  "Save workspace to account": "ذخیرهٔ فضای کار در حساب",
  "Load workspace from account": "بارگیری فضای کار از حساب",
@@ -1147,7 +1149,8 @@ const fa: Record<string, string> = {
   "Requests are blocked once the last 24 h exceed this amount. Per-provider budgets are in Providers.": "پس از عبور هزینهٔ ۲۴ ساعت گذشته از این مبلغ، درخواست‌ها مسدود می‌شوند. بودجهٔ هر ارائه‌دهنده در بخش ارائه‌دهندگان است.",
   "Manage tools & skills →": "مدیریت ابزارها و مهارت‌ها ←",
   "Use a fine-grained token limited to the repositories you need: “Contents: read” (add “write” + “Pull requests” only if you want to open PRs — each write still asks for approval).": "از یک توکن ریزدانه که به مخزن‌های موردنیاز محدود شده استفاده کنید: «Contents: read» (تنها اگر می‌خواهید PR بسازید، «write» و «Pull requests» را اضافه کنید — هر نوشتن باز هم تأیید می‌خواهد).",
-  "By default API keys exist only in memory and vanish on reload. You can persist them encrypted (PBKDF2 → AES-GCM) with a passphrase that is never stored. Local encryption cannot protect against malicious scripts running in this page — keep the site origin clean.": "به‌طور پیش‌فرض کلیدهای API فقط در حافظه‌اند و با بازخوانی پاک می‌شوند. می‌توانید آن‌ها را رمزگذاری‌شده (PBKDF2 ← AES-GCM) با عبارت عبوری که هرگز ذخیره نمی‌شود نگه دارید. رمزگذاری محلی در برابر اسکریپت‌های مخرب اجراشده در همین صفحه محافظت نمی‌کند — مبدأ سایت را پاکیزه نگه دارید.",
+  "Keeping secrets after reload is enabled by default as a preference. To actually save keys persistently, create a passphrase below; until then, keys stay in memory and disappear on reload. Your passphrase is never stored. Local encryption cannot protect against malicious scripts running in this page — keep the site origin clean.": "نگه‌داری اسرار پس از بارگذاری دوباره به‌طور پیش‌فرض به‌عنوان ترجیح فعال است. برای ذخیرهٔ پایدار کلیدها، در پایین عبارت عبور بسازید؛ تا آن زمان، کلیدها فقط در حافظه می‌مانند و با بارگذاری دوباره از بین می‌روند. عبارت عبور شما ذخیره نمی‌شود. رمزگذاری محلی در برابر اسکریپت‌های مخرب اجراشده در همین صفحه محافظت نمی‌کند — مبدأ سایت را پاکیزه نگه دارید.",
+
   "Exports never contain API keys, GitHub or search tokens. There is no sync: move your workspace between devices with export/import.": "برون‌بری‌ها هرگز کلید API، توکن GitHub یا توکن جستجو را در بر نمی‌گیرند. همگام‌سازی وجود ندارد: فضای کار را با برون‌بری/درون‌بری بین دستگاه‌ها جابه‌جا کنید.",
   "Token counts without provider usage data are estimates and are labelled as such.": "شمارش توکن بدون دادهٔ مصرف ارائه‌دهنده تخمینی است و همان‌طور برچسب می‌خورد.",
   "Only Wikipedia is searched until you add a Tavily key in Settings → Search. Results from a single source cannot be cross-verified.": "تا زمانی که کلید Tavily را در تنظیمات ← جستجو اضافه نکنید، فقط ویکی‌پدیا جستجو می‌شود. نتایج یک منبع واحد را نمی‌توان به‌صورت متقابل راستی‌آزمایی کرد.",

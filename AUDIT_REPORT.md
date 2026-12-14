@@ -164,3 +164,13 @@ PR #75 تغییر کد را merge کرد؛ تغییر گزارش حاضر فقط
 - Chromium در محیط موجود نیست؛ رفتار focus/چیدمان پس از اصلاح با screenshot تازهٔ Chromium بررسی نشده است.
 
 اصلاحات UI در PR [#78](https://github.com/MrOsram/Api/pull/78) در ۱۴ دسامبر ۲۰۲۶ ادغام شدند (merge commit `2d892ee8dd9cc9db26721681d190477ab81e0112`). اجرای [GitHub Actions #49302881517](https://github.com/MrOsram/Api/actions/runs/49302881517) موفق بود و typecheck، suiteها، build، مرحلهٔ D1 migration و deploy Worker/frontend را گذراند. این تأیید workflow است، نه تست تعاملی زنده در مرورگر؛ پس نمایش واقعی روی گوشی و پیکربندی کلید/provider کاربر از این محیط تأیید نشده است.
+
+## پیگیری خطای «Backend returned HTTP 404»
+
+جست‌وجوی literal خطا نشان داد این پیام فقط از `PersonalAccountCard.callApi` و `state/backendSync.api` می‌آید؛ این‌ها درخواست‌های حساب/فضای‌کار مثل `/v1/auth/session` و `/v1/workspace` هستند. فراخوانی مدل چت مستقیم از مرورگر به endpoint ارائه‌دهنده انجام می‌شود، پس این خطای مشخص نشان‌دهندهٔ 404 در مسیر backend حساب/همگام‌سازی است، نه اثبات خرابی chat-send. منبع محتمل، نشانی Backend URL ذخیره‌شدهٔ قدیمی/اشتباه، مسیر اضافه مثل `/health` یا `/v1/...` در انتهای آن، یا میزبان frontend-only است. تنظیم Worker در repository از ریشهٔ `https://aroman.altiora-ir.workers.dev` و مسیرهای API ریشه‌ای استفاده می‌کند.
+
+اصلاح تشخیصی: 404 حالا مسیر API ناموفق و راهنمای «Backend URL باید ریشه باشد» را نشان می‌دهد؛ خطای 404 یا شبکه دیگر باعث حذف خودکار session token نمی‌شود (فقط پاسخ 401 آن را منقضی می‌کند). راهنمای نشانی ریشه در فیلد Backend URL اضافه شد. تست regression با URL اشتباه ثابت می‌کند که مسیر `/v1/auth/session` در پیام خطا مشخص و token حفظ می‌شود. این تغییر خطای پیکربندی را شفاف می‌کند؛ بدون دیدن مقدار URL ذخیره‌شده نمی‌توان ادعا کرد endpoint خاص کاربر را به‌طور قطعی پیدا یا اصلاح کرده‌ایم.
+
+پس از این اصلاح: frontend **۲۴ فایل/۲۵۰ تست** موفق؛ backend **۶ تست** موفق؛ TypeScript، build و پوشش فارسی موفق. Rollup دو warning پیشین Zod و هشدارهای React `act()` در suite باقی‌اند. هیچ اتصال با کلید واقعی یا تست Chromium انجام نشد.
+
+PR [#80](https://github.com/MrOsram/Api/pull/80) ادغام شد. اجرای اولیهٔ [#49304378128](https://github.com/MrOsram/Api/actions/runs/49304378128) پس از مراحل validation و D1 به‌دلیل رقابت با push بعدی لغو شد؛ سپس اجرای [#49304817433](https://github.com/MrOsram/Api/actions/runs/49304817433) روی main جدیدتر (شامل PR #80) همهٔ مراحل از جمله deploy Worker/frontend را با موفقیت گذراند. این deployment خطای 404 را diagnostically روشن می‌کند، اما URL ذخیره‌شدهٔ خاص کاربر را بدون مشاهدهٔ آن خودکار تصحیح نمی‌کند.
