@@ -546,6 +546,10 @@ export async function listModels(conn: ProviderConn, apiKey: string, signal?: Ab
   const url = joinUrl(conn.baseUrl, conn.endpoints.models);
   const bad = validateEndpoint(url);
   if (bad) throw new ApiError("invalid_config", bad);
+  // Same guard as the chat path: a connection that requires a key must not be
+  // sent unauthenticated — the provider's 401 would be the only thing the
+  // user sees, and it says nothing about the real cause (the key is missing).
+  if (conn.auth !== "none" && !apiKey.trim()) throw new ApiError("auth", `No API key loaded for “${conn.name}”. Add it in Providers (or unlock the vault).`);
   try {
     const res = await withRetry(() => fetchChecked(url, { headers: authHeaders(conn, apiKey) }, { timeoutMs: 20_000, signal }), 1, signal);
     return mapModels(await res.json(), conn);
@@ -559,12 +563,13 @@ export async function listModels(conn: ProviderConn, apiKey: string, signal?: Ab
 
 export function describeError(e: unknown): { kind: ErrorKind | "unknown"; message: string; status?: number; requestId?: string } {
   if (e instanceof ApiError) {
-    const msg = e.message;
-    // Detect provider-specific account-inactive errors and give a clearer, actionable message.
-    if (/user account is not active/i.test(msg) || /account has been (suspended|deactivated|disabled|restricted)/i.test(msg)) {
-      return { kind: e.kind, message: `Account not active: ${e.message.split(":").slice(1).join(":").trim() || "your provider account is not active or has been suspended."} Please check your account status on the provider's website and make sure your API key is valid and your account is in good standing.` };
-    }
-    return { kind: e.kind, message: msg, status: e.status, requestId: e.requestId };
+    // Keep the provider's own words, status and request id. Gateways report
+    // auth failures with the same generic phrase ("User account is not
+    // active") no matter what actually went wrong — a missing key, a quota
+    // problem, a gateway fault — so re-labelling it as an account inactive
+    // misdirects the user toward the provider's signup page instead of the
+    // one thing this workspace owns: the key in its store.
+    return { kind: e.kind, message: e.message, status: e.status, requestId: e.requestId };
   }
   return { kind: "unknown", message: (e as Error)?.message ?? String(e) };
 }
