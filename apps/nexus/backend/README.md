@@ -2,7 +2,9 @@
 
 A standalone Node.js 20+ backend provides individual accounts, tenant-isolated workspace snapshots, a per-account encrypted API-key vault, account-scoped jobs, and the optional background job runner and video-tool MCP server. Every person creates their own account and manually supplies their own provider API keys; there are no shared or preloaded user keys. API keys are encrypted at rest with a private 32-byte key in `DATA_DIR/encryption.key`, and the API returns a key only to its authenticated owner on the explicit `/key` route. Workspace snapshots are isolated by account and protected with optimistic version checks.
 
-The browser workspace remains local-first by default. The service is opt-in; its REST API can be used independently. This is **not** a server-side copy of the full Aroman runtime: browser tools, local files, and the UI's multi-step orchestration still run in the browser. The `provider` aliases `miarouter`, `coarena`, and `coarena-anthropic` preconfigure their endpoints for background jobs; other providers can use the supported protocols directly.
+The browser workspace remains local-first until a user signs in. The account panel then synchronizes all workspace collections and settings automatically, after safely restoring the cloud copy, backing up to an empty account, or asking the user to choose when both copies have data. Version checks prevent silent cross-device overwrites; detected conflicts pause synchronization until the user chooses a copy. Provider keys are excluded from workspace snapshots and remain local unless the user explicitly uploads/imports them through the encrypted account vault.
+
+The service is opt-in; its REST API can be used independently. This is **not** a server-side copy of the full Aroman runtime: browser tools, local files, and the UI's multi-step orchestration still run in the browser. The `provider` aliases `miarouter`, `coarena`, and `coarena-anthropic` preconfigure their endpoints for background jobs; other providers can use the supported protocols directly.
 
 ## Deploy
 

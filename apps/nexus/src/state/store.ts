@@ -28,8 +28,10 @@ export interface State {
   bootError?: string;
   /** Last successful IndexedDB write — drives the "saved" indicator. */
   savedAt?: number;
-  /** True while a write is queued or in flight. */
+  /** True while a local IndexedDB write is queued or in flight. */
   saving?: boolean;
+  /** Status of the optional account-backed workspace sync. */
+  backendSync?: { status: "syncing" | "synced" | "conflict" | "error" | "offline"; version: number; error?: string };
   toast?: { id: number; text: string; kind: "info" | "error" | "ok" };
 }
 

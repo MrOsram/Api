@@ -120,7 +120,7 @@ Open `https://aroman.altiora-ir.workers.dev`, then go to **Settings → Personal
 https://aroman.altiora-ir.workers.dev
 ```
 
-Create a personal account and test saving/loading its workspace. Since the app and API are on the same origin, use exactly the same Worker URL. Every person creates a separate account. Provider API keys used by the frontend are added manually under **Providers** and remain in that person's browser; workspace sync does not upload them.
+Create a personal account. If its cloud workspace is empty, the current workspace is backed up automatically; otherwise the app safely restores the cloud copy when the local workspace is empty, or asks you which copy to keep when both contain data. From then on, workspace collections and settings sync automatically with version checks and conflict protection. Since the app and API are on the same origin, no URL entry is needed; every person creates a separate account. Provider keys stay browser-local unless the user explicitly uploads them to or imports them from **Settings → Personal account & workspace → encrypted account vault**.
 
 ## Updating the site or Worker
 
