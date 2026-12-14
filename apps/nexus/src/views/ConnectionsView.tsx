@@ -436,14 +436,14 @@ export function ConnectionsView() {
         {tab === "add" && <AddRepoTab connection={github} pid={pid} />}
         {tab === "catalog" && (
           <div className="space-y-3">
-            <p className="text-xs leading-relaxed text-muted">{t("Each tile says honestly whether a browser-only page can connect it. “Needs relay” ones stay listed with the reason — no button that fails halfway.")}</p>
+            <p className="text-xs leading-relaxed text-muted">{t("Each service tile explains whether the current deployment can connect it. Services that need an OAuth relay or server credentials stay listed with the reason.")}</p>
             <ServiceCards onManage={(id) => setDialog({ id })} />
           </div>
         )}
 
         <div className="rounded-xl border border-line bg-panel2/60 p-3 text-[11px] leading-relaxed text-muted">
-          <b className="text-fg">{t("How this stays backend-free")}</b>{" "}
-          {t("GitHub's API allows browser calls (CORS *), so a credential you generate on GitHub works directly from this page. GitHub's own login endpoints do not allow them, which is why the grant is a pre-filled token page rather than a server-mediated sign-in. Every credential stays in this browser and every write still needs your approval.")}
+          <b className="text-fg">{t("GitHub connection details")}</b>{" "}
+          {t("This GitHub connection currently uses a fine-grained token generated on GitHub because the server-side OAuth relay is not configured yet. GitHub's API allows these credentialed requests from this origin (CORS *). Credentials are scoped to this workspace, and every write still needs your approval.")}
         </div>
       </div>
       <ConnectDialog service={service} open={!!dialog} onClose={() => setDialog(null)} initialAccess={dialog?.access} initialStep={dialog?.access === undefined && dialog ? "oauth" : undefined} />
