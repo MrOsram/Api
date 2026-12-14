@@ -54,3 +54,10 @@ max_batch_size = 5
 max_batch_timeout = 5
 max_retries = 2
 dead_letter_queue = "aroman-jobs-dlq"
+
+# Cron triggers for scheduled execution (fallback when queues unavailable)
+[triggers]
+crons = [
+  { name = "process-runs", schedule = "*/2 * * * *" },  # Every 2 minutes
+  { name = "cleanup-runs", schedule = "0 3 * * *" },     # Every day at 3 AM UTC
+]
