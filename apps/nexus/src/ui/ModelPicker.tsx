@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import type { ModelInfo, ModelKind } from "../core/types";
 import { useStore } from "./../state/store";
 import { addCustomModel } from "../state/actions";
@@ -24,15 +25,71 @@ interface Props { value?: string; auto?: boolean; onChange: (key: string | undef
 export function ModelPicker({ value, auto, onChange, kind = "chat", allowAuto = true, up, className, compact, placeholder }: Props) {
   const t = useT();
   const models = useStore((s) => s.models), providers = useStore((s) => s.providers), secrets = useStore((s) => s.secrets);
-  const [open, setOpen] = useState(false), [alignEnd, setAlignEnd] = useState(false), [q, setQ] = useState(""), [custom, setCustom] = useState(""), [cp, setCp] = useState(""), [providerFilter, setProviderFilter] = useState("all");
+  const [open, setOpen] = useState(false), [alignEnd, setAlignEnd] = useState(false), [openUp, setOpenUp] = useState(Boolean(up)), [q, setQ] = useState(""), [custom, setCustom] = useState(""), [cp, setCp] = useState(""), [providerFilter, setProviderFilter] = useState("all");
+  const [pos, setPos] = useState<CSSProperties | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  // Compute the fixed-position rectangle for the popover so it can never be
+  // clipped by an `overflow` ancestor (scroll containers clip absolutely
+  // positioned descendants). Rendered in a portal to <body> and clamped to the
+  // viewport, with a vertical auto-flip when there isn't room below.
+  const place = useCallback(() => {
+    const node = ref.current;
+    if (!node) return;
+    const rect = node.getBoundingClientRect();
+    const dir = node ? getComputedStyle(node).direction : (document.documentElement.dir || "ltr");
+    const menuWidth = Math.min(window.innerWidth * 0.92, 432);
+    let width = Math.min(menuWidth, Math.max(220, window.innerWidth - 16));
+    // The popover aligns its inline-start edge to the trigger by default.
+    // In RTL that edge is on the right, so available space is to the left.
+    const roomAtStart = dir === "rtl" ? rect.right : window.innerWidth - rect.left;
+    const alignEnd = roomAtStart < width;
+    const startAligned = dir === "ltr" ? !alignEnd : alignEnd;
+    let left = startAligned ? rect.left : rect.right - width;
+    let right = left + width;
+    const pad = 8;
+    if (left < pad) { const d = pad - left; left += d; right += d; }
+    if (right > window.innerWidth - pad) { const d = right - (window.innerWidth - pad); left -= d; right -= d; }
+    if (right - left > window.innerWidth - 2 * pad) { left = pad; width = window.innerWidth - 2 * pad; }
+    const marginTop = 8;
+    const below = window.innerHeight - rect.bottom;
+    const above = rect.top;
+    const est = Math.min(window.innerHeight * 0.6, 520);
+    const upDir = up !== undefined ? up : (below < est && above > below);
+    const avail = (upDir ? above : below) - marginTop - 8;
+    const maxHeight = Math.max(160, avail);
+    const vert: CSSProperties = upDir
+      ? { bottom: window.innerHeight - rect.top + marginTop, maxHeight }
+      : { top: rect.bottom + marginTop, maxHeight };
+    setAlignEnd(alignEnd);
+    setOpenUp(upDir);
+    setPos({ position: "fixed", left, width, zIndex: 60, ...vert });
+  }, [up]);
+
+  useEffect(() => { if (open) place(); }, [open, place]);
+
   useEffect(() => {
     if (!open) return;
-    const h = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const onScroll = () => place();
+    const onResize = () => place();
+    // capture: catch scrolls on any ancestor scroll container too
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [open, place]);
+
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node) && !menuRef.current?.contains(e.target as Node)) setOpen(false); };
     const k = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
     document.addEventListener("mousedown", h); document.addEventListener("keydown", k);
     return () => { document.removeEventListener("mousedown", h); document.removeEventListener("keydown", k); };
   }, [open]);
+
   const enabledProviders = useMemo(() => Object.values(providers).filter((p) => p.enabled), [providers]);
   const groups = useMemo(() => {
     const ql = q.trim().toLowerCase();
@@ -48,13 +105,7 @@ export function ModelPicker({ value, auto, onChange, kind = "chat", allowAuto = 
   const noMatches = !noEnabledProviders && matchCount === 0;
   const toggleOpen = () => {
     if (open) { setOpen(false); return; }
-    const rect = ref.current?.getBoundingClientRect();
-    const dir = ref.current ? getComputedStyle(ref.current).direction : document.documentElement.dir;
-    const menuWidth = Math.min(window.innerWidth * 0.92, 432);
-    // The popover aligns its inline-start edge to the trigger by default.
-    // In RTL that edge is on the right, so available space is to the left.
-    const roomAtStart = dir === "rtl" ? (rect?.right ?? 0) : window.innerWidth - (rect?.left ?? 0);
-    setAlignEnd(roomAtStart < menuWidth);
+    place();
     setOpen(true);
   };
   return (
@@ -67,21 +118,21 @@ export function ModelPicker({ value, auto, onChange, kind = "chat", allowAuto = 
         </span>
         <Icon n="down" className={cn("size-3.5 shrink-0 text-muted transition-transform", open && "rotate-180")} />
       </button>
-      {open && (
-        <div role="dialog" aria-label={t("Select model")} className={cn("fade-up absolute z-40 w-[min(92vw,27rem)] max-w-[calc(100vw-1rem)] rounded-xl border border-line bg-panel p-2 shadow-2xl", up ? "bottom-full mb-2" : "top-full mt-2", alignEnd ? "end-0" : "start-0")}>
-          <div className="relative">
+      {open && createPortal(
+        <div ref={menuRef} role="dialog" aria-label={t("Select model")} data-align={alignEnd ? "end" : "start"} data-dir={openUp ? "up" : "down"} style={pos ?? undefined} className="fade-up fixed z-[60] flex max-h-[calc(100dvh-1rem)] w-[min(92vw,27rem)] max-w-[calc(100vw-1rem)] flex-col rounded-xl border border-line bg-panel p-2 shadow-2xl">
+          <div className="relative shrink-0">
             <Icon n="search" className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
             <Input autoFocus placeholder={t("Search models…")} aria-label={t("Search models…")} value={q} onChange={(e) => setQ(e.target.value)} className="h-10 ps-9 pe-9" />
             {q && <button type="button" aria-label={t("Clear")} onClick={() => setQ("")} className="absolute end-2 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-md text-muted hover:bg-panel2 hover:text-fg"><Icon n="x" className="size-3.5" /></button>}
           </div>
           {enabledProviders.length > 1 && (
-            <div aria-label={t("Filter by provider")} className="scrollbar-none -mx-0.5 mt-2 flex gap-1 overflow-x-auto pb-1">
+            <div aria-label={t("Filter by provider")} className="scrollbar-none -mx-0.5 mt-2 flex shrink-0 gap-1 overflow-x-auto pb-1">
               <button type="button" aria-pressed={providerFilter === "all"} onClick={() => setProviderFilter("all")} className={cn("shrink-0 rounded-full border px-2.5 py-1 text-[11px] transition", providerFilter === "all" ? "border-accent/40 bg-accent/10 text-accent" : "border-line text-muted hover:bg-panel2")}>{t("All")}</button>
               {enabledProviders.map((p) => <button key={p.id} type="button" aria-pressed={providerFilter === p.id} onClick={() => setProviderFilter(p.id)} className={cn("max-w-36 shrink-0 truncate rounded-full border px-2.5 py-1 text-[11px] transition", providerFilter === p.id ? "border-accent/40 bg-accent/10 text-accent" : "border-line text-muted hover:bg-panel2")}>{p.name}</button>)}
             </div>
           )}
-          <div className="mt-2 flex items-center justify-between px-1 text-[10px] text-muted"><span>{t("Models")}</span><span>{matchCount}</span></div>
-          <div role="listbox" aria-label={t("Models")} className="mt-1 max-h-[min(45vh,24rem)] overflow-y-auto overscroll-contain">
+          <div className="mt-2 flex shrink-0 items-center justify-between px-1 text-[10px] text-muted"><span>{t("Models")}</span><span>{matchCount}</span></div>
+          <div role="listbox" aria-label={t("Models")} className="mt-1 min-h-0 flex-1 overflow-y-auto overscroll-contain">
             {allowAuto && !q && providerFilter === "all" && (
               <button type="button" role="option" aria-selected={!!auto} onClick={() => { onChange(undefined, true); setOpen(false); }} className={cn("mb-1 flex w-full items-center gap-2.5 rounded-lg border border-transparent px-2.5 py-2 text-start transition hover:bg-panel2", auto && "border-accent/25 bg-accent/10")}>
                 <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent/10 text-accent"><Icon n="zap" /></span>
@@ -113,7 +164,7 @@ export function ModelPicker({ value, auto, onChange, kind = "chat", allowAuto = 
             {noEnabledProviders && <div className="p-5 text-center"><span className="mx-auto mb-2 grid size-9 place-items-center rounded-full bg-panel2 text-muted"><Icon n="plug" /></span><div className="text-sm font-medium">{t("No providers yet. Add one in Providers.")}</div></div>}
             {noMatches && <div className="p-5 text-center"><div className="text-sm font-medium">{t("No match")}</div><div className="mt-1 text-xs text-muted">{q ? t("Search models…") : t("No models for this provider")}</div></div>}
           </div>
-          <div className="mt-2 space-y-2 border-t border-line pt-2">
+          <div className="mt-2 shrink-0 space-y-2 border-t border-line pt-2">
             <div className="text-[11px] font-medium text-muted">{t("Use a model ID not listed (e.g. gpt-6.3-astra)")}</div>
             <Select value={cp || firstProv} onChange={(e) => setCp(e.target.value)} aria-label={t("Provider")} className="h-8 w-full text-xs" disabled={!enabledProviders.length}>{enabledProviders.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select>
             <div className="flex min-w-0 gap-1.5">
@@ -121,7 +172,8 @@ export function ModelPicker({ value, auto, onChange, kind = "chat", allowAuto = 
               <Btn s="sm" v="primary" disabled={!custom.trim() || !(cp || firstProv)} onClick={() => { const k = addCustomModel(cp || firstProv, custom, {}, { kind }); onChange(k, false); setCustom(""); setOpen(false); }}>{t("Use")}</Btn>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
