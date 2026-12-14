@@ -11,6 +11,8 @@ const __dirname = path.dirname(__filename);
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss(), viteSingleFile()],
+  // the sandbox preview serves the dev server under a proxied host name
+  server: { allowedHosts: [".e2b.app"] },
   // `test` is only understood by the vitest config type; plain vite ignores it.
   test: {
     exclude: ["**/node_modules/**", "**/dist/**"],

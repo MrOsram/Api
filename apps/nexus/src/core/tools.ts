@@ -39,7 +39,7 @@ export const BUILTIN_TOOLS: ToolDef[] = [
   },
   {
     id: "repo_read_file", name: "repo_read_file", category: "repo", sensitive: false, readOnly: true, description: "Read one file from the project's repository (read-only).", params: { path: "file path" },
-    async run(a, c) { const r = repoOf(c); return (await getFileText(r.owner, r.name, str(a.path), r.branch, D().secret("github"), c.signal)).slice(0, 14_000); },
+    async run(a, c) { const r = repoOf(c); return (await getFileText(r.owner, r.name, str(a.path), r.branch, D().secret("github", c.projectId), c.signal)).slice(0, 14_000); },
   },
   {
     id: "repo_tree", name: "repo_tree", category: "repo", sensitive: false, readOnly: true, description: "List repository file paths (optionally under a prefix).", params: { prefix: "optional path prefix" },

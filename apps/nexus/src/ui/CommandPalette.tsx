@@ -17,7 +17,7 @@ export interface Command {
 const NAV: [string, string, string][] = [
   ["chat", "chat", "Chat"], ["agents", "bot", "Agents"], ["graph", "graph", "Agent Graph"], ["skills", "spark", "Skills & Tools"],
   ["repo", "git", "Repository"], ["research", "search", "Research"], ["media", "image", "Media"], ["providers", "plug", "Providers"],
-  ["usage", "chart", "Usage"], ["settings", "settings", "Settings"],
+  ["connections", "link", "Connections"], ["usage", "chart", "Usage"], ["settings", "settings", "Settings"],
 ];
 
 /** Every destination, recent conversation and agent, in one searchable list. */
@@ -37,6 +37,7 @@ export function useCommands(): Command[] {
 
     out.push(
       { id: "act:new-chat", label: t("New chat"), group: t("Actions"), icon: "plus", hint: "⌘⇧O", run: () => createConversation() },
+      { id: "act:connect-github", label: t("Connect GitHub"), group: t("Actions"), icon: "link", keywords: "github token repo account connection", run: () => patchSettings({ view: "connections" }) },
       { id: "act:theme", label: settings.theme === "dark" ? t("Switch to light theme") : t("Switch to dark theme"), group: t("Actions"), icon: "sun", run: () => patchSettings({ theme: settings.theme === "dark" ? "light" : "dark" }) },
       { id: "act:lang", label: settings.lang === "en" ? "تغییر به فارسی" : "Switch to English", group: t("Actions"), icon: "globe", run: () => patchSettings({ lang: settings.lang === "en" ? "fa" : "en" }) },
       { id: "act:sidebar", label: settings.leftOpen ? t("Hide sidebar") : t("Show sidebar"), group: t("Actions"), icon: "panelL", hint: "⌘B", run: () => patchSettings({ leftOpen: !settings.leftOpen }) },

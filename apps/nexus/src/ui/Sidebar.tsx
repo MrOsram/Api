@@ -9,7 +9,7 @@ import { seededName } from "../core/i18n";
 
 const NAV = [
   ["chat", "chat", "Chat"], ["agents", "bot", "Agents"], ["graph", "graph", "Agent Graph"], ["skills", "spark", "Skills & Tools"], ["repo", "git", "Repository"],
-  ["research", "search", "Research"], ["media", "image", "Media"], ["providers", "plug", "Providers"], ["usage", "chart", "Usage"], ["settings", "settings", "Settings"],
+  ["research", "search", "Research"], ["media", "image", "Media"], ["providers", "plug", "Providers"], ["connections", "link", "Connections"], ["usage", "chart", "Usage"], ["settings", "settings", "Settings"],
 ] as const;
 
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {

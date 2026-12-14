@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { Agent } from "../core/types";
-import { getState, toast, toastT, useStore } from "../state/store";
+import { checkRepoAccess, getState, githubToken, toast, toastT, useStore } from "../state/store";
 import { addRepo, loadBranch } from "../state/actions";
 import { compare, createBranch, createPR, getFileMeta, getFileText, listBranches, listCommits, putFile } from "../core/github";
 import { cachedFile, indexFor, indexRepo, repoContext } from "../core/repoService";
@@ -10,6 +10,8 @@ import { describeError } from "../core/providers/adapters";
 import { DiffView, CodeBlock, Markdown } from "../ui/Markdown";
 import { Badge, Btn, Card, Empty, Field, Input, Page, Select, Spinner, Tabs, Textarea, useT } from "../ui/kit";
 import { VirtualList } from "./AgentsView";
+import { ConnectDialog } from "../ui/ConnectDialog";
+import { SERVICES } from "../core/connections";
 import { requestApproval } from "../core/permissions";
 import { diffStats, unifiedDiff } from "../core/diff";
 import { cn } from "../utils/cn";
@@ -20,7 +22,14 @@ const virtual = (pid: string, name: string, extra: Partial<Agent>): Agent => ({ 
 
 export function RepoView() {
   const t = useT();
-  const pid = useStore((s) => s.settings.activeProjectId), project = useStore((s) => s.projects[pid]), repos = useStore((s) => s.repos), agents = useStore((s) => s.agents), token = useStore((s) => s.secrets.github);
+  const pid = useStore((s) => s.settings.activeProjectId), project = useStore((s) => s.projects[pid]), repos = useStore((s) => s.repos), agents = useStore((s) => s.agents);
+  const secrets = useStore((s) => s.secrets);
+  // the project's verified connection wins; an unadopted legacy key keeps working
+  const conns = useStore((s) => s.connections);
+  const github = conns[`github:${pid}`];
+  void secrets; // re-render when a credential is set or cleared; githubToken() reads the live store
+  const token = githubToken(pid);
+  const [connectOpen, setConnectOpen] = useState(false);
   const repo = project?.repoId ? repos[project.repoId] : undefined;
   const [input, setInput] = useState(""), [busy, setBusy] = useState(""), [err, setErr] = useState(""), [tab, setTab] = useState<"files" | "search" | "compare" | "ai">("files");
   const [branches, setBranches] = useState<string[]>([]), [filter, setFilter] = useState(""), [file, setFile] = useState<{ path: string; text: string } | null>(null), [prog, setProg] = useState("");
@@ -72,11 +81,16 @@ export function RepoView() {
     <Page title={t("Repository")} sub={repo ? `${repo.owner}/${repo.name} · ${repo.branch} · ${t("read-only by default")}` : t("Connect GitHub repositories (public, or private with your token)")}>
       <div className="mx-auto max-w-5xl space-y-4 p-4 sm:p-7">
         <Card className="space-y-3">
-          <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); if (input.trim()) void go("add", async () => { await addRepo(input, pid); setInput(""); const r = getState().repos[getState().projects[pid].repoId!]; setBranches((await listBranches(r.owner, r.name, token)).map((b) => b.name)); }); }}>
+          <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); if (input.trim()) void go("add", async () => { await addRepo(input, pid); const r = getState().repos[getState().projects[pid].repoId!]; if (github) void checkRepoAccess(pid, r.owner, r.name); setInput(""); setBranches((await listBranches(r.owner, r.name, token)).map((b) => b.name)); }); }}>
             <Input dir="ltr" className="min-w-64 flex-1" value={input} onChange={(e) => setInput(e.target.value)} placeholder={t("owner/name or https://github.com/owner/name")} aria-label={t("Repository")} />
             <Btn v="primary" type="submit" icon="git" disabled={busy === "add"}>{busy === "add" ? <Spinner /> : null}{repo ? t("Switch repository") : t("Add repository")}</Btn>
           </form>
-          <div className="flex flex-wrap items-center gap-2 text-xs text-muted">{token ? <Badge tone="ok">{t("GitHub token loaded")}</Badge> : <Badge tone="warn">{t("No token — public repos only, 60 API req/h")}</Badge>}<span>{t("Private repos: add a fine-grained, read-only token in Settings.")}</span></div>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+            {token
+              ? <>{github ? <Badge tone="ok">{t("Connected")} @{github.account}</Badge> : <Badge tone="warn">{t("stored — not verified")}</Badge>}<span>{github ? github.access === "write" ? t("read & PR") : t("read-only") : t("Verified accounts are created in Connections.")}</span></>
+              : <><Badge tone="warn">{t("No token — public repos only, 60 API req/h")}</Badge><span>{t("Connect an account to use private repositories, higher rate limits and pull requests.")}</span></>}
+            <Btn s="sm" v={token ? "ghost" : "primary"} icon="link" onClick={() => setConnectOpen(true)}>{token ? t("Manage connection") : t("Connect GitHub")}</Btn>
+          </div>
           {err && <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300 break-words">{err}</div>}
         </Card>
         {!repo ? <Empty icon="git" title={t("No repository attached")} hint={t("Attach a repository to let agents search, read and review code with local, incremental indexing.")} /> : (
@@ -131,6 +145,7 @@ export function RepoView() {
         )}
       </div>
       <span className="hidden">{String(cachedFile)}</span>
+      <ConnectDialog service={SERVICES.find((x) => x.id === "github") ?? null} open={connectOpen} onClose={() => setConnectOpen(false)} />
     </Page>
   );
 }

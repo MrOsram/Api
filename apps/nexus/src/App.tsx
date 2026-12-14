@@ -11,6 +11,7 @@ import { AgentsView } from "./views/AgentsView";
 import { GraphView } from "./views/GraphView";
 import { SkillsToolsView } from "./views/SkillsToolsView";
 import { RepoView } from "./views/RepoView";
+import { ConnectionsView } from "./views/ConnectionsView";
 import { ResearchView } from "./views/ResearchView";
 import { MediaView } from "./views/MediaView";
 import { UsageView } from "./views/UsageView";
@@ -46,6 +47,7 @@ function View({ id }: { id: string }): ReactNode {
     case "graph": return <GraphView />;
     case "skills": return <SkillsToolsView />;
     case "repo": return <RepoView />;
+    case "connections": return <ConnectionsView />;
     case "research": return <ResearchView />;
     case "media": return <MediaView />;
     case "usage": return <UsageView />;

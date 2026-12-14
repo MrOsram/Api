@@ -12,7 +12,8 @@ export function SettingsView() {
   const t = useT();
   const st = useStore((s) => s.settings), vault = useStore((s) => s.vault), secrets = useStore((s) => s.secrets);
   const pid = st.activeProjectId, project = useStore((s) => s.projects[pid]), skills = useStore((s) => s.skills), providers = useStore((s) => s.providers);
-  const [pass, setPass] = useState(""), [pass2, setPass2] = useState(""), [tav, setTav] = useState(""), [gh, setGh] = useState("");
+  const conns = useStore((s) => s.connections), githubConn = conns[`github:${pid}`];
+  const [pass, setPass] = useState(""), [pass2, setPass2] = useState(""), [tav, setTav] = useState("");
   const file = useRef<HTMLInputElement>(null);
   return (
     <Page title={t("Settings")} sub={t("Everything is stored locally in this browser")}>
@@ -59,12 +60,18 @@ export function SettingsView() {
           <Row label={t("Web search provider")} hint={st.search.provider === "wikipedia" ? "Wikipedia only — keyless, CORS-friendly, limited coverage" : "Tavily — general web search (your key)"}><Select value={st.search.provider} onChange={(e) => patchSettings({ search: { ...st.search, provider: e.target.value as "wikipedia" | "tavily" } })} className="w-36"><option value="wikipedia">{t("Wikipedia")}</option><option value="tavily">{t("Tavily")}</option></Select></Row>
           <div className="grid gap-2 sm:grid-cols-[1fr_auto]"><Input type="password" dir="ltr" value={tav} onChange={(e) => setTav(e.target.value)} placeholder={secrets.tavily ? `Tavily key saved: ${maskKey(secrets.tavily)}` : "Tavily API key (tvly-…)"} aria-label={t("Tavily key")} /><Btn disabled={!tav} onClick={() => { setSecret("tavily", tav.trim()); setTav(""); toast("Saved", "ok"); }}>{t("Save")}</Btn></div>
           <Row label={t("Third-party page reader (r.jina.ai)")} hint={t("Opt-in. Lets agents read pages blocked by CORS — the URL is sent to Jina.")}><Toggle on={st.search.readerOptIn} label={t("Reader")} onChange={(v) => patchSettings({ search: { ...st.search, readerOptIn: v } })} /></Row>
-          <div className="grid gap-2 sm:grid-cols-[1fr_auto]"><Input type="password" dir="ltr" value={gh} onChange={(e) => setGh(e.target.value)} placeholder={secrets.github ? `GitHub token saved: ${maskKey(secrets.github)}` : "GitHub personal access token (fine-grained, read-only recommended)"} aria-label={t("GitHub token")} /><Btn disabled={!gh} onClick={() => { setSecret("github", gh.trim()); setGh(""); toast("Saved", "ok"); }}>{t("Save")}</Btn></div>
-          <p className="text-xs text-muted">{t("Use a fine-grained token limited to the repositories you need: “Contents: read” (add “write” + “Pull requests” only if you want to open PRs — each write still asks for approval).")}</p>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-bg/50 p-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-sm">{t("GitHub")} {githubConn ? <Badge tone="ok">{t("connected")} @{githubConn.account}</Badge> : secrets.github || secrets[`provider:github:${pid}`] ? <Badge tone="warn">{t("stored — not verified")}</Badge> : <Badge>{t("not connected")}</Badge>}</div>
+              <p className="text-[11px] text-muted">{t("Accounts are per project and verified against GitHub before they are stored. One click grants the exact permissions.")}</p>
+            </div>
+            <Btn v="primary" icon="link" onClick={() => patchSettings({ view: "connections" })}>{githubConn ? t("Manage") : t("Connect GitHub")}</Btn>
+          </div>
         </Card>
 
         <Card className="space-y-3">
           <h2 className="flex items-center gap-2 font-semibold">{t("Privacy")} <Badge tone={vault.exists ? "ok" : "neutral"}>{vault.exists ? t("Encrypted vault") : t("Session only")}</Badge></h2>
+          <Row label={t("Keep secrets after reload")} hint={t("On: encrypted with your passphrase and stored in IndexedDB. Off: memory only — closing the tab deletes every key.")}><Toggle on={!!st.persistSecrets && vault.exists} label={t("Keep secrets after reload")} onChange={async (v) => { if (!v) { if (vault.exists) await disableVault(); else patchSettings({ persistSecrets: false }); } }} /></Row>
           <p className="text-xs text-muted">{t("By default API keys exist only in memory and vanish on reload. You can persist them encrypted (PBKDF2 → AES-GCM) with a passphrase that is never stored. Local encryption cannot protect against malicious scripts running in this page — keep the site origin clean.")}</p>
           {!vault.exists ? (
             <div className="grid gap-2 sm:grid-cols-3"><Input type="password" placeholder={t("Passphrase")} value={pass} onChange={(e) => setPass(e.target.value)} aria-label={t("New passphrase")} /><Input type="password" placeholder={t("Repeat")} value={pass2} onChange={(e) => setPass2(e.target.value)} aria-label={t("Repeat passphrase")} /><Btn v="primary" icon="lock" disabled={pass.length < 8 || pass !== pass2} onClick={async () => { await enableVault(pass); setPass(""); setPass2(""); toast("Vault enabled — keys are now saved encrypted", "ok"); }}>{t("Enable vault (min 8 chars)")}</Btn></div>

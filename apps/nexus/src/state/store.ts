@@ -1,12 +1,15 @@
 import { useSyncExternalStore } from "react";
-import type { Agent, Conversation, CustomTool, Graph, MediaItem, ModelInfo, Project, ProviderConn, RepoRef, Report, Run, Settings, Skill, ToolConfig, ToolLog, UsageRecord } from "../core/types";
+import type { Agent, Connection, ConnectionAccess, ConnectionService, Conversation, CustomTool, Graph, MediaItem, ModelInfo, Project, ProviderConn, RepoRef, Report, Run, Settings, Skill, ToolConfig, ToolLog, UsageRecord } from "../core/types";
 import { delDoc, getAll, getDoc, putMany, setDoc } from "../core/storage";
 import { decryptSecrets, encryptSecrets, type VaultBlob } from "../core/crypto";
 import { setDeps } from "../core/deps";
 import { requestApproval } from "../core/permissions";
 import { tp, translate } from "../core/i18n";
+import { connId, findConnection, secretName } from "../core/connections";
+import { probeGithubToken } from "../core/githubAccount";
+import { getRepo } from "../core/github";
 
-export const COLLS = ["projects", "conversations", "agents", "graphs", "providers", "models", "skills", "customTools", "toolConfigs", "toolLogs", "usage", "media", "runs", "repos", "reports"] as const;
+export const COLLS = ["projects", "conversations", "agents", "graphs", "providers", "models", "skills", "customTools", "toolConfigs", "toolLogs", "usage", "media", "runs", "repos", "reports", "connections"] as const;
 type Coll = (typeof COLLS)[number];
 type M<T> = Record<string, T>;
 
@@ -15,7 +18,7 @@ export interface State {
   settings: Settings;
   projects: M<Project>; conversations: M<Conversation>; agents: M<Agent>; graphs: M<Graph>; providers: M<ProviderConn>; models: M<ModelInfo>;
   skills: M<Skill>; customTools: M<CustomTool>; toolConfigs: M<ToolConfig>; toolLogs: M<ToolLog>; usage: M<UsageRecord>; media: M<MediaItem>;
-  runs: M<Run>; repos: M<RepoRef>; reports: M<Report>;
+  runs: M<Run>; repos: M<RepoRef>; reports: M<Report>; connections: M<Connection>;
   secrets: Record<string, string>;
   vault: { exists: boolean; locked: boolean };
   busy: Record<string, boolean>;
@@ -36,7 +39,7 @@ export const defaultSettings: Settings = {
 
 let state: State = {
   ready: false, settings: defaultSettings, projects: {}, conversations: {}, agents: {}, graphs: {}, providers: {}, models: {}, skills: {}, customTools: {}, toolConfigs: {}, toolLogs: {}, usage: {},
-  media: {}, runs: {}, repos: {}, reports: {}, secrets: {}, vault: { exists: false, locked: false }, busy: {},
+  media: {}, runs: {}, repos: {}, reports: {}, connections: {}, secrets: {}, vault: { exists: false, locked: false }, busy: {},
 };
 const listeners = new Set<() => void>();
 export const getState = () => state;
@@ -126,7 +129,118 @@ export async function unlockVault(pass: string) {
 export function setSecret(name: string, value: string | undefined) {
   setState((s) => { const n = { ...s.secrets }; if (value) n[name] = value; else delete n[name]; return { secrets: n }; });
 }
+export const connectionOf = (service: ConnectionService, projectId?: string) =>
+  projectId ? findConnection(state.connections, service, projectId) : undefined;
 export async function deleteAllKeys() { setState({ secrets: {} }); if (state.vault.exists) await disableVault(); }
+
+// ---- connections (verified external accounts) ----
+/**
+ * The credential a consumer should use. GitHub is per project now; a workspace
+ * that still carries the old single `github` key keeps working — until the
+ * project owns a verified connection, the old key is adopted transparently.
+ */
+export const githubToken = (projectId?: string): string | undefined => {
+  const direct = projectId ? state.secrets[secretName("github", projectId)] : undefined;
+  if (direct) return direct;
+  if (!projectId) return state.secrets.github;
+  return state.connections[connId("github", projectId)] ? undefined : state.secrets.github;
+};
+function githubSecret(projectId?: string): string | undefined { return githubToken(projectId); }
+export const resolveSecret = (name: string, projectId?: string): string | undefined => {
+  if (name === "github") return githubSecret(projectId);
+  if (projectId) { const scoped = state.secrets[secretName("github", projectId)]; if (scoped) return scoped; }
+  return state.secrets[name];
+};
+
+export interface ConnectResult { account: string; displayName?: string; tokenKind: Connection["tokenKind"]; access: ConnectionAccess; scopes: string[]; warn?: string }
+
+/**
+ * Verify a pasted credential against the live API *before* storing it, then
+ * keep the public half as a connection record. A wrong or truncated paste
+ * fails here with GitHub's own reason instead of failing much later inside a
+ * tool call where the cause is harder to see.
+ */
+export async function connectGithub(projectId: string, token: string, access: ConnectionAccess, signal?: AbortSignal): Promise<ConnectResult> {
+  const probe = await probeGithubToken(token, signal);
+  const id = connId("github", projectId);
+  const prev = state.connections[id];
+  let access_: ConnectionAccess = access;
+  let warn: string | undefined;
+  if (access === "write" && probe.kind === "classic" && !probe.writeByScopes) {
+    // classic tokens report scopes honestly; a read-only classic token is saved as read-only rather than promised as writable
+    access_ = "read";
+    warn = "This classic token has no write scope (needs “repo”), so it was saved as read-only.";
+  }
+  setSecret(secretName("github", projectId), token.trim());
+  const now = Date.now();
+  const rec: Connection = {
+    id, service: "github", projectId,
+    account: probe.login, displayName: probe.name, avatar: probe.avatar,
+    tokenKind: probe.kind, access: access_, scopes: probe.scopes, rateLimit: probe.rateLimit,
+    canRead: prev?.canRead, canWrite: prev?.canWrite,
+    connectedAt: prev?.connectedAt ?? now, lastVerifiedAt: now,
+  };
+  update("connections", id, rec);
+  // the common case is a project that already has a repository: prove access
+  // immediately instead of making the user press “Check access”
+  const repo = state.projects[projectId]?.repoId ? state.repos[state.projects[projectId].repoId!] : undefined;
+  if (repo) void checkRepoAccess(projectId, repo.owner, repo.name).catch(() => { /* shown in Connections */ });
+  return { account: probe.login, displayName: probe.name, tokenKind: probe.kind, access: access_, scopes: probe.scopes, warn };
+}
+
+/** Re-check a stored token: refreshes rate limit, scopes and the account name. */
+export async function verifyGithub(projectId: string): Promise<Connection> {
+  const token = githubSecret(projectId);
+  if (!token) throw new Error("No GitHub credential stored for this project.");
+  const probe = await probeGithubToken(token);
+  const id = connId("github", projectId);
+  const rec: Connection = {
+    ...(state.connections[id] ?? { id, service: "github", projectId, account: probe.login, tokenKind: probe.kind, access: "read", scopes: [], connectedAt: Date.now() }),
+    account: probe.login, displayName: probe.name, avatar: probe.avatar, tokenKind: probe.kind,
+    scopes: probe.scopes, rateLimit: probe.rateLimit, lastVerifiedAt: Date.now(),
+  };
+  update("connections", id, rec);
+  return rec;
+}
+
+/**
+ * Prove, not assume, that the connected account can reach a repository:
+ * a 404 is GitHub's answer for “no access” as well as “no such repo”, so the
+ * result is reported as a capability on the connection record.
+ */
+export async function checkRepoAccess(projectId: string, owner: string, name: string): Promise<{ read: boolean; write?: boolean }> {
+  const token = githubSecret(projectId);
+  if (!token) return { read: false };
+  const id = connId("github", projectId);
+  try {
+    const info = await getRepo(owner, name, token);
+    const patch = { canRead: true, canWrite: info.permissions?.push === true, lastVerifiedAt: Date.now() };
+    if (state.connections[id]) update("connections", id, { ...state.connections[id], ...patch });
+    return { read: true, write: patch.canWrite };
+  } catch (e) {
+    // 403/404 are GitHub's answer for “this account cannot see it”. A network
+    // failure is not evidence of missing access, so it is reported instead of
+    // being recorded as a denial.
+    const status = (e as { status?: number }).status;
+    if (status === 404 || status === 403) {
+      if (state.connections[id]) update("connections", id, { ...state.connections[id], canRead: false, canWrite: false });
+      return { read: false };
+    }
+    throw e;
+  }
+}
+
+export async function disconnectGithub(projectId: string) {
+  const hadScoped = !!state.secrets[secretName("github", projectId)];
+  remove("connections", connId("github", projectId));
+  setSecret(secretName("github", projectId), undefined);
+  // any remaining workspace-level key was adopted only through this connection;
+  // dropping the connection must not leave a hidden credential behind
+  const remaining = Object.values(state.connections).some((c) => c.service === "github");
+  if (!hadScoped || !remaining) setSecret("github", undefined);
+  const proj = state.projects[projectId];
+  if (proj?.repoId) update("projects", projectId, { ...proj, repoId: undefined });
+}
 
 // ---- boot ----
 /**
@@ -175,7 +289,7 @@ export async function boot() {
 // ---- engine bridge ----
 export function bindEngine() {
   setDeps({
-    models: () => Object.values(state.models), conns: () => Object.values(state.providers), secret: (n) => state.secrets[n],
+    models: () => Object.values(state.models), conns: () => Object.values(state.providers), secret: (n, projectId) => resolveSecret(n, projectId),
     usageRecords: () => Object.values(state.usage), settings: () => state.settings,
     recordUsage: (r) => {
       setState((s) => {
