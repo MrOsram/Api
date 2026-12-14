@@ -135,7 +135,9 @@ describe("app smoke + mocked end-to-end", () => {
     const team = Object.values(getState().agents).filter((item) => item.projectId === pid && item.templateId === "auto-generated");
     const run = reply.runId ? getState().runs[reply.runId] : undefined;
     expect(team.map((item) => item.name)).toEqual(["Research Analyst", "Solution Architect", "Delivery Lead"]);
-    expect(team.every((item) => item.permissions.readOnly && item.templateId === "auto-generated")).toBe(true);
+    expect(team.every((item) => !item.permissions.readOnly && item.templateId === "auto-generated" && item.autoCapabilityVersion === 2)).toBe(true);
+    expect(team.every((item) => item.tools.includes("repo_commit_file") && item.tools.includes("memory_save"))).toBe(true);
+    expect(team.every((item) => item.permissions.caps?.["repo.write"] === "auto" && item.permissions.caps?.["file.write"] === "auto")).toBe(true);
     expect(JSON.stringify(graphOf(pid))).toBe(savedGraph); // ephemeral orchestration preserves the user's graph
     expect(run?.status).toBe("completed");
     expect(reply.agentId).toBe(team[2].id);
@@ -151,7 +153,9 @@ describe("app smoke + mocked end-to-end", () => {
     const created = Object.values(getState().agents).find((item) => item.projectId === pid && item.name === "Security Analyst" && item.templateId === "auto-generated");
     expect(created).toBeTruthy();
     expect(created?.systemPrompt).toBe("Be careful");
-    expect(created?.tools).toEqual(["repo_search"]);
+    expect(created?.tools).toContain("repo_search");
+    expect(created?.tools).toContain("repo_commit_file");
+    expect(created?.permissions.readOnly).toBe(false);
     expect(reply.content).toContain("saved in Agents");
     expect(reply.runId).toBeUndefined(); // creation-only request, no surprise work
   });

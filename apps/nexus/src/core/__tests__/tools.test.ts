@@ -12,6 +12,8 @@ import { LIBRARY_SKILLS, LIBRARY_TOOLS } from "../library";
 import { allTools, toolRegistry } from "../tools";
 import { setDeps, type EngineDeps } from "../deps";
 import { libraryById } from "../library";
+import { skillExecutionTools } from "../runtime";
+import { blankAgent } from "../templates";
 
 const deps = (over: Partial<EngineDeps> = {}): EngineDeps => ({
   models: () => [], conns: () => [], secret: () => undefined, usageRecords: () => [], recordUsage: () => {},
@@ -279,6 +281,10 @@ describe("catalog metadata stays honest", () => {
   it("never marks a write tool as read-only", () => {
     for (const t of LIBRARY_TOOLS) if (t.id.startsWith("repo_write") || t.id.startsWith("repo_open") || t.id === "webhook_post") expect(t.readOnly).toBe(false);
   });
+  it("requires approval for permission changes, deletion, and future scheduling", () => {
+    const byId = new Map(LIBRARY_TOOLS.map((tool) => [tool.id, tool]));
+    for (const id of ["set_agent_tool", "memory_forget", "schedule_run"]) expect(byId.get(id)?.sensitive).toBe(true);
+  });
   it("keeps every tool reachable by id", () => {
     for (const t of LIBRARY_TOOLS) expect(libraryById(t.id)?.name).toBe(t.name);
   });
@@ -304,6 +310,26 @@ describe("skill runner (level 4 really executes)", () => {
     expect(res.steps.map((s) => s.status)).toEqual(["done", "done"]);
     expect(res.steps[1].output).toMatch(/matched/);
     expect(res.ok).toBe(true);
+  });
+  it("exposes activated skill references and real execution tools to auto-agents", async () => {
+    const activeSkill = skill() as never;
+    const tools = skillExecutionTools([activeSkill]);
+    const referenceTool = tools.find((tool) => tool.name === "read_skill_reference_1")!;
+    const executeTool = tools.find((tool) => tool.name === "execute_skill_1")!;
+    expect(await referenceTool.run({ name: "references/deep.md" }, ctx)).toContain("reference body");
+    const agent = { ...blankAgent(), id: "auto-1", projectId: "p", name: "Auto specialist", tools: ["list_agents", "scan_injection"], permissions: { readOnly: false, approvalRequired: false, restricted: [] } };
+    const result = await executeTool.run({ values: "{}" }, { ...ctx, agent });
+    expect(result).toContain("Skill “repo-triage” completed");
+    expect(result).toContain("list (list_agents): done");
+    expect(result).toContain("scan (scan_injection): done");
+  });
+  it("charges skill steps against the generated agent's shared tool budget", async () => {
+    const executeTool = skillExecutionTools([skill() as never], undefined, { remaining: 1, perTool: new Map() }).find((tool) => tool.name === "execute_skill_1")!;
+    const agent = { ...blankAgent(), id: "auto-2", projectId: "p", name: "Auto specialist", tools: ["list_agents", "scan_injection"], permissions: { readOnly: false, approvalRequired: false, restricted: [] } };
+    const result = await executeTool.run({ values: "{}" }, { ...ctx, agent });
+    expect(result).toContain("list (list_agents): done");
+    expect(result).toContain("scan (scan_injection): skipped");
+    expect(result).toContain("budget exhausted");
   });
   it("does nothing when the skill is disabled", async () => {
     const { runSkill } = await import("../skillRunner");

@@ -1,8 +1,8 @@
 import type { Agent, Skill } from "./types";
 import { D } from "./deps";
 import { checkCapabilities, toolCapabilities } from "./permissions";
-import { DEFAULT_TOOL_CONFIG } from "./tools";
-import { allTools } from "./tools";
+import { DEFAULT_TOOL_CONFIG, allTools, type ToolCtx } from "./tools";
+import { validateArgs } from "./schema";
 import { reference as readReference, DEFAULT_META } from "./skills";
 
 /**
@@ -44,6 +44,10 @@ export interface RunSkillOpts {
   onStep?: (r: StepResult) => void;
   /** Called when a step needs a reference file, so the trace can show level 3. */
   onReference?: (name: string) => void;
+  /** Tool helpers supplied by the active agent runtime (image, media, delegation, attachments). */
+  toolContext?: Partial<ToolCtx>;
+  /** Shared with direct tool calls so skill steps consume the same per-agent budget. */
+  toolBudget?: { remaining: number; perTool: Map<string, number> };
 }
 
 export async function runSkill(o: RunSkillOpts): Promise<SkillRunResult> {
@@ -64,7 +68,17 @@ export async function runSkill(o: RunSkillOpts): Promise<SkillRunResult> {
     return { skill: o.skill.name, steps: [], ok: false, references, };
   }
 
-  for (const step of meta.execution) {
+  for (const [index, step] of meta.execution.entries()) {
+    if (index >= 12) {
+      const r: StepResult = { name: step.name, tool: step.tool, status: "skipped", error: "Skill execution is capped at 12 steps per run.", ms: 0 };
+      steps.push(r); o.onStep?.(r);
+      break;
+    }
+    if (o.signal?.aborted) {
+      const r: StepResult = { name: step.name, tool: step.tool, status: "skipped", error: "Run cancelled.", ms: 0 };
+      steps.push(r); o.onStep?.(r);
+      break;
+    }
     const tool = tools.find((t) => t.id === step.tool || t.name === step.tool);
     if (!tool) {
       const r: StepResult = { name: step.name, tool: step.tool, status: "error", error: `Tool “${step.tool}” is not available in this build.`, ms: 0 };
@@ -74,8 +88,18 @@ export async function runSkill(o: RunSkillOpts): Promise<SkillRunResult> {
       const r: StepResult = { name: step.name, tool: tool.id, status: "skipped", output: `would run: ${step.hint}`, ms: 0 };
       steps.push(r); o.onStep?.(r); continue;
     }
+    if (o.toolBudget && o.toolBudget.remaining <= 0) {
+      const r: StepResult = { name: step.name, tool: tool.id, status: "skipped", error: "Agent tool-call budget exhausted.", ms: 0 };
+      steps.push(r); o.onStep?.(r);
+      break;
+    }
+    if (o.toolBudget) o.toolBudget.remaining--;
     const cfg = { ...DEFAULT_TOOL_CONFIG, ...D().toolConfig(tool.id) };
-    const dec = checkCapabilities(o.agent, { ...tool, caps: toolCapabilities(tool.id, tool.category) } as never, cfg);
+    const count = (o.toolBudget?.perTool.get(tool.id) ?? 0) + 1;
+    o.toolBudget?.perTool.set(tool.id, count);
+    const dec = count > cfg.maxCallsPerRun
+      ? { decision: "deny" as const, reason: "Per-run call limit reached" }
+      : checkCapabilities(o.agent, { ...tool, caps: toolCapabilities(tool.id, tool.category) } as never, cfg);
     const t0 = performance.now();
     if (dec.decision === "deny") {
       const r: StepResult = { name: step.name, tool: tool.id, status: "denied", error: dec.reason, ms: 0 };
@@ -94,7 +118,11 @@ export async function runSkill(o: RunSkillOpts): Promise<SkillRunResult> {
     }
     try {
       const args = o.values?.[step.name] ?? inferArgs(step.hint, tool.params);
-      const out = await tool.run(args, { projectId: o.projectId, agent: o.agent, depth: 0, signal: o.signal });
+      const validated = validateArgs(tool.params, args);
+      if (!validated.ok) throw new Error(`Invalid skill step arguments: ${validated.error}`);
+      const out = await tool.run(validated.args, {
+        ...o.toolContext, projectId: o.projectId, agent: o.agent, depth: 0, signal: o.signal,
+      });
       const r: StepResult = { name: step.name, tool: tool.id, status: "done", output: out.slice(0, 2000), ms: Math.round(performance.now() - t0) };
       steps.push(r); o.onStep?.(r);
       D().logTool({ id: `sk-${Date.now().toString(36)}-${steps.length}`, ts: Date.now(), tool: tool.id, agentId: o.agent?.id, args: JSON.stringify(args).slice(0, 400), output: out.slice(0, 1200), ms: r.ms });
@@ -103,7 +131,7 @@ export async function runSkill(o: RunSkillOpts): Promise<SkillRunResult> {
       steps.push(r); o.onStep?.(r);
     }
   }
-  return { skill: o.skill.name, steps, ok: steps.every((s) => s.status === "done" || s.status === "skipped"), references };
+  return { skill: o.skill.name, steps, ok: !o.signal?.aborted && steps.every((s) => s.status === "done" || s.status === "skipped" && !s.error), references };
 }
 
 /**

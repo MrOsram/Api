@@ -56,7 +56,7 @@ export const LIBRARY_TOOLS: LibraryTool[] = [
     params: {}, availability: "native", note: "Reads local state only.",
   }),
   T({
-    id: "set_agent_tool", name: "set_agent_tool", group: "agents", readOnly: false, sensitive: false, caps: ["tool.execute"],
+    id: "set_agent_tool", name: "set_agent_tool", group: "agents", readOnly: false, sensitive: true, caps: ["tool.execute"],
     description: "Enable or disable one tool on another agent.",
     params: { agent: "agent name", tool: "tool id", enable: "true or false" },
     availability: "native", note: "Changes local configuration; cannot grant a capability the runtime denies.",
@@ -386,7 +386,7 @@ export const LIBRARY_TOOLS: LibraryTool[] = [
     availability: "native", note: "Lexical scoring over local text — no embeddings service, no upload.",
   }),
   T({
-    id: "memory_forget", name: "memory_forget", group: "memory", readOnly: false, sensitive: false, caps: ["local_storage"],
+    id: "memory_forget", name: "memory_forget", group: "memory", readOnly: false, sensitive: true, caps: ["local_storage"],
     description: "Remove memory entries matching a phrase.",
     params: { text: "phrase to remove" },
     availability: "native", note: "Irreversible within the local index; asks first.",
@@ -477,7 +477,7 @@ export const LIBRARY_TOOLS: LibraryTool[] = [
 
   /* ----------------------------- L · workflow ------------------------------ */
   T({
-    id: "schedule_run", name: "schedule_run", group: "workflow", readOnly: false, sensitive: false, caps: ["tool.execute"],
+    id: "schedule_run", name: "schedule_run", group: "workflow", readOnly: false, sensitive: true, caps: ["tool.execute"],
     description: "Queue a prompt to run later in this browser (next open, or after a delay).",
     params: { prompt: "what to run", after: "delay like 30m or 2h" },
     availability: "native", note: "Local queue; it runs when the app is open. No server scheduler exists or is required.",
