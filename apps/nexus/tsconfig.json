@@ -30,5 +30,5 @@
   "include": ["src", "vite.config.ts"],
   /* this harness file imports src/_astra, which only exists while
      scripts/phone-test.mjs is running (it stages Astra for the test run) */
-  "exclude": ["src/__tests__/phone.astra.test.tsx"]
+  "exclude": ["src/__tests__/phone.astra.test.tsx", "src/__tests__/i18n.astra.test.tsx"]
 }

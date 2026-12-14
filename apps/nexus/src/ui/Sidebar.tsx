@@ -13,6 +13,7 @@ const NAV = [
 
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const t = useT();
+  const st = useStore((s) => s.settings);
   const view = useStore((s) => s.settings.view), pid = useStore((s) => s.settings.activeProjectId), cid = useStore((s) => s.settings.activeConversationId);
   const projects = useStore((s) => s.projects), conversations = useStore((s) => s.conversations), agents = useStore((s) => s.agents), busy = useStore((s) => s.busy);
   const [q, setQ] = useState(""), [pOpen, setPOpen] = useState(false), [adding, setAdding] = useState("");
@@ -26,8 +27,16 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <div className="mb-3 flex items-center gap-2 px-1">
           <div className="grid size-8 place-items-center rounded-xl bg-gradient-to-br from-accent to-sky-500 text-white shadow-md shadow-accent/25"><Icon n="spark" /></div>
           <div className="text-[15px] font-semibold tracking-tight">Nexus</div>
-          <span className="ms-auto rounded-md border border-line px-1.5 py-0.5 text-[10px] text-muted">local-first</span>
+          <span className="ms-auto rounded-md border border-line px-1.5 py-0.5 text-[10px] text-muted">{t("local-first")}</span>
         </div>
+        {/* the language switch belongs where every session sees it, not three
+            clicks deep in settings — and it is the first thing a Persian user
+            looks for on a fresh install */}
+        <button onClick={() => patchSettings({ lang: st.lang === "fa" ? "en" : "fa" })} title={t("Switch language")}
+          aria-label={t("Switch language")}
+          className="mb-2 flex h-7 w-full items-center justify-center gap-1.5 rounded-lg border border-line bg-panel2 text-[11px] font-medium text-muted transition hover:border-accent/40 hover:text-fg">
+          <Icon n="globe" className="size-3.5" />{st.lang === "fa" ? "English" : "فارسی"}
+        </button>
         <button onClick={() => setPOpen(!pOpen)} aria-expanded={pOpen} className="flex w-full items-center gap-2 rounded-xl border border-line bg-panel2 px-2.5 py-2 text-start text-sm transition hover:bg-line">
           <span className="size-2.5 rounded-full" style={{ background: proj?.color }} /><span className="min-w-0 flex-1 truncate font-medium">{proj?.name}</span><Icon n="down" className={cn("size-3.5 text-muted transition", pOpen && "rotate-180")} />
         </button>
@@ -53,7 +62,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           <kbd className="hidden rounded border border-line bg-bg px-1 text-[10px] sm:block">Ctrl K</kbd>
         </button>
       </div>
-      <nav aria-label="Main" className="space-y-0.5 px-2">
+      <nav aria-label={t("Main")} className="space-y-0.5 px-2">
         {NAV.map(([id, icon, label]) => (
           <button key={id} onClick={() => go(id)} aria-current={view === id ? "page" : undefined} className={cn("dens flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition", view === id ? "bg-accent/12 font-medium text-accent" : "text-muted hover:bg-panel2 hover:text-fg")}>
             <Icon n={icon} className="size-[15px]" />{t(label)}{id === "agents" && agentCount > 0 && <span className="ms-auto rounded bg-panel2 px-1.5 text-[10px] text-muted">{agentCount}</span>}
@@ -61,16 +70,16 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         ))}
       </nav>
       <div className="mt-3 flex items-center justify-between px-4 text-[11px] font-semibold uppercase tracking-wide text-muted">{t("Recent chats")}</div>
-      <div className="px-3 pt-1.5"><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Search")} className="h-8 text-xs" aria-label="Search chats" /></div>
+      <div className="px-3 pt-1.5"><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Search")} className="h-8 text-xs" aria-label={t("Search chats")} /></div>
       <div className="mt-1 min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
-        {convs.length === 0 && <div className="px-3 py-4 text-center text-xs text-muted">No conversations yet</div>}
+        {convs.length === 0 && <div className="px-3 py-4 text-center text-xs text-muted">{t("No conversations yet")}</div>}
         {convs.map((c) => (
           <div key={c.id} className={cn("group flex items-center rounded-lg transition", cid === c.id && view === "chat" ? "bg-panel2" : "hover:bg-panel2/70")}>
             <button onClick={() => { patchSettings({ activeConversationId: c.id, view: "chat" }); onNavigate?.(); }} className="dens flex min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5 text-start text-[13px]">
               {busy[c.id] ? <span className="size-2 shrink-0 animate-pulse rounded-full bg-accent" /> : <Icon n="chat" className="size-3.5 shrink-0 text-muted" />}
               <span className="truncate">{c.title}</span>
             </button>
-            <button aria-label="Delete conversation" onClick={() => deleteConversation(c.id)} className="me-1 hidden size-6 place-items-center rounded text-muted hover:bg-line hover:text-red-400 group-hover:grid"><Icon n="trash" className="size-3.5" /></button>
+            <button aria-label={t("Delete conversation")} onClick={() => deleteConversation(c.id)} className="me-1 hidden size-6 place-items-center rounded text-muted hover:bg-line hover:text-red-400 group-hover:grid"><Icon n="trash" className="size-3.5" /></button>
           </div>
         ))}
       </div>

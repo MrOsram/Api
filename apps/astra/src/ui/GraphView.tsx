@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useT } from '../lib/useT';
 import { useWorkspace } from '../store';
 import type { GraphEdge, NodeStatus } from '../lib/types';
 import { EDGE_KINDS, runGraph, validateGraph } from '../lib/graph';
@@ -16,6 +17,7 @@ const STATUS_TONE: Record<NodeStatus, string> = {
 const W = 176, H = 74;
 
 export default function GraphView() {
+  const T = useT();
   const { s, set, patchGraph, undo, redo, canUndo, canRedo, pushUsage } = useWorkspace();
   const graph = s.graphs.find((g) => g.id === s.ui.activeGraphId) || s.graphs[0];
   const [zoom, setZoom] = useState(1);
@@ -60,7 +62,7 @@ export default function GraphView() {
     return () => window.removeEventListener('keydown', onKey);
   }, [selected, undo, redo, patchGraph]);
 
-  if (!graph) return <div className="p-6 text-inks">No graph yet.</div>;
+  if (!graph) return <div className="p-6 text-inks">{T("No graph yet.")}</div>;
 
   const startWire = (id: string) => setWire({ from: id, x: 0, y: 0 });
   const finishWire = (toId: string) => {
@@ -76,7 +78,7 @@ export default function GraphView() {
   const run = async () => {
     if (running) { abortRef.current?.abort(); return; }
     const v = validateGraph(graph);
-    if (!v.ok) { setErrors({ __g: v.cycles.length ? 'Cycle detected — resolve feedback edges before running.' : 'Graph has no runnable nodes.' }); return; }
+    if (!v.ok) { setErrors({ __g: v.cycles.length ? T('Cycle detected — resolve feedback edges before running.') : T('Graph has no runnable nodes.') }); return; }
     setRunning(true); setErrors({}); setOutputs({});
     const ctrl = new AbortController(); abortRef.current = ctrl;
     const agentMap = Object.fromEntries(s.agents.map((a) => [a.id, a]));
@@ -162,17 +164,17 @@ export default function GraphView() {
     <div className="flex h-full min-w-0 flex-col bg-panel">
       <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-rule px-4 py-2">
         <div>
-          <div className="mlabel">ORCHESTRATION</div>
+          <div className="mlabel">{T("ORCHESTRATION")}</div>
           <h1 className="cond text-[1.02rem] font-bold uppercase tracking-[0.04em]">{graph.name}</h1>
         </div>
         <Chip tone={validation?.ok ? 'ok' : 'signal'}>{validation?.ok ? 'VALID' : 'ISSUES'}</Chip>
         <span className="mono text-[0.7rem] text-inks">{nodes.length} nodes · {graph.edges.length} edges</span>
         <span className="flex-1" />
-        <Btn onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)" aria-label="Undo" className="max-sm:px-2"><Icon d={ICONS.undo} size={13} /></Btn>
-        <Btn onClick={redo} disabled={!canRedo} title="Redo" aria-label="Redo" className="max-sm:px-2"><Icon d={ICONS.redo} size={13} /></Btn>
+        <Btn onClick={undo} disabled={!canUndo} title={T("Undo (Ctrl+Z)")} aria-label={T("Undo")} className="max-sm:px-2"><Icon d={ICONS.undo} size={13} /></Btn>
+        <Btn onClick={redo} disabled={!canRedo} title={T("Redo")} aria-label={T("Redo")} className="max-sm:px-2"><Icon d={ICONS.redo} size={13} /></Btn>
         <Btn onClick={() => { if (fit) { setZoom(1); setPan({ x: 0, y: 0 }); setFit(false); } else { fitView(); setFit(true); } }}>{fit ? '1:1' : 'FIT'}</Btn>
-        <Btn onClick={() => setZoom((z) => Math.min(2.4, z + 0.15))} aria-label="Zoom in" className="max-sm:hidden">＋</Btn>
-        <Btn onClick={() => setZoom((z) => Math.max(0.35, z - 0.15))} aria-label="Zoom out" className="max-sm:hidden">－</Btn>
+        <Btn onClick={() => setZoom((z) => Math.min(2.4, z + 0.15))} aria-label={T("Zoom in")} className="max-sm:hidden">＋</Btn>
+        <Btn onClick={() => setZoom((z) => Math.max(0.35, z - 0.15))} aria-label={T("Zoom out")} className="max-sm:hidden">－</Btn>
         <Btn variant={running ? 'danger' : 'signal'} onClick={() => void run()}>
           <Icon d={running ? ICONS.stop : ICONS.play} size={13} />{running ? 'STOP' : 'RUN GRAPH'}
         </Btn>
@@ -320,7 +322,7 @@ export default function GraphView() {
 
           {/* minimap */}
           <div className="absolute bottom-3 end-3 hidden h-28 w-44 border border-rule2 bg-panel/95 p-1 sm:block">
-            <div className="mlabel mb-0.5">MINIMAP</div>
+            <div className="mlabel mb-0.5">{T("MINIMAP")}</div>
             <svg viewBox={`${bbox.x1 - 40} ${bbox.y1 - 40} ${bbox.x2 - bbox.x1 + 80} ${bbox.y2 - bbox.y1 + 80}`} className="h-[80px] w-full">
               {graph.edges.map((e) => {
                 const a = nodes.find((n) => n.id === e.from), b = nodes.find((n) => n.id === e.to);
@@ -333,8 +335,8 @@ export default function GraphView() {
 
           <div className="pointer-events-none absolute inset-x-3 top-3 flex justify-center sm:justify-start">
             <span className="border border-rule bg-panel/95 px-2 py-1">
-              <span className="mlabel hidden sm:inline">DRAG PORT → PORT TO WIRE · DOUBLE-CLICK NODE FOR OUTPUT · CTRL+Z UNDO</span>
-              <span className="mlabel sm:hidden">DRAG TO PAN · PINCH TO ZOOM · DOUBLE-TAP A NODE</span>
+              <span className="mlabel hidden sm:inline">{T("DRAG PORT → PORT TO WIRE · DOUBLE-CLICK NODE FOR OUTPUT · CTRL+Z UNDO")}</span>
+              <span className="mlabel sm:hidden">{T("DRAG TO PAN · PINCH TO ZOOM · DOUBLE-TAP A NODE")}</span>
             </span>
           </div>
         </div>
@@ -342,25 +344,25 @@ export default function GraphView() {
         {/* inspector */}
         <aside className={cx('w-full shrink-0 flex-col gap-2 overflow-y-auto border-s border-rule bg-panel2 p-3 lg:flex lg:w-72', pane === 'inspect' ? 'flex' : 'hidden lg:flex')}>
           <div className="flex items-baseline justify-between">
-            <span className="cond text-[0.85rem] font-bold uppercase tracking-[0.08em]">Inspector</span>
-            <span className="mlabel">EDG / NOD</span>
+            <span className="cond text-[0.85rem] font-bold uppercase tracking-[0.08em]">{T("Inspector")}</span>
+            <span className="mlabel">{T("EDG / NOD")}</span>
           </div>
 
           {selectedEdge ? (
-            <Panel title="Edge" code="EDG-01">
-              <Label className="mb-1">TYPE</Label>
+            <Panel title={T("Edge")} code="EDG-01">
+              <Label className="mb-1">{T("TYPE")}</Label>
               <Select value={selectedEdge.kind} className="mb-2"
                 onChange={(e) => patchGraph((g) => ({ ...g, edges: g.edges.map((x) => (x.id === selectedEdge.id ? { ...x, kind: e.target.value as GraphEdge['kind'] } : x)) }))}>
-                {EDGE_KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
+                {EDGE_KINDS.map((k) => <option key={k.id} value={k.id}>{T(k.label)}</option>)}
               </Select>
-              <p className="text-[0.74rem] leading-snug text-inks">{EDGE_KINDS.find((k) => k.id === selectedEdge.kind)?.desc}</p>
+              <p className="text-[0.74rem] leading-snug text-inks">{T(EDGE_KINDS.find((k) => k.id === selectedEdge.kind)?.desc || '')}</p>
               <div className="mt-2 flex gap-1.5">
-                <Btn variant="danger" onClick={() => { patchGraph((g) => ({ ...g, edges: g.edges.filter((x) => x.id !== selectedEdge.id) })); setSelected(null); }}>REMOVE</Btn>
-                <Btn onClick={() => { const { from, to } = selectedEdge; patchGraph((g) => ({ ...g, edges: g.edges.map((x) => (x.id === selectedEdge.id ? { ...x, from: to, to: from } : x)) })); }}>REVERSE</Btn>
+                <Btn variant="danger" onClick={() => { patchGraph((g) => ({ ...g, edges: g.edges.filter((x) => x.id !== selectedEdge.id) })); setSelected(null); }}>{T("REMOVE")}</Btn>
+                <Btn onClick={() => { const { from, to } = selectedEdge; patchGraph((g) => ({ ...g, edges: g.edges.map((x) => (x.id === selectedEdge.id ? { ...x, from: to, to: from } : x)) })); }}>{T("REVERSE")}</Btn>
               </div>
             </Panel>
           ) : selected && agentOf(selected) ? (
-            <Panel title="Node" code={`NOD-${selected.slice(-4)}`} right={<Chip tone="blue">{status[selected] || 'idle'}</Chip>}>
+            <Panel title={T("Node")} code={`NOD-${selected.slice(-4)}`} right={<Chip tone="blue">{status[selected] || 'idle'}</Chip>}>
               <div className="mb-2 flex items-center gap-2">
                 <span className="mono flex h-8 w-8 items-center justify-center text-[0.66rem] font-semibold text-white" style={{ background: agentOf(selected)!.color }}>
                   {agentOf(selected)!.avatar}
@@ -371,34 +373,34 @@ export default function GraphView() {
                 </div>
               </div>
               <div className="space-y-1 text-[0.74rem]">
-                <div className="flex justify-between"><span className="mlabel">MODEL</span><span className="mono truncate">{agentOf(selected)!.modelId}</span></div>
-                <div className="flex justify-between"><span className="mlabel">REASONING</span><span className="mono">{agentOf(selected)!.reasoning}</span></div>
-                <div className="flex justify-between"><span className="mlabel">BUDGET</span><span className="mono">{fmtTokens(agentOf(selected)!.contextBudget)}</span></div>
-                <div className="flex justify-between"><span className="mlabel">PERMISSION</span><span className="mono">{agentOf(selected)!.permissions}</span></div>
-                <div className="flex justify-between"><span className="mlabel">CONCURRENCY</span><span className="mono">{agentOf(selected)!.limits.concurrency}</span></div>
+                <div className="flex justify-between"><span className="mlabel">{T("MODEL")}</span><span className="mono truncate">{agentOf(selected)!.modelId}</span></div>
+                <div className="flex justify-between"><span className="mlabel">{T("REASONING")}</span><span className="mono">{agentOf(selected)!.reasoning}</span></div>
+                <div className="flex justify-between"><span className="mlabel">{T("BUDGET")}</span><span className="mono">{fmtTokens(agentOf(selected)!.contextBudget)}</span></div>
+                <div className="flex justify-between"><span className="mlabel">{T("PERMISSION")}</span><span className="mono">{agentOf(selected)!.permissions}</span></div>
+                <div className="flex justify-between"><span className="mlabel">{T("CONCURRENCY")}</span><span className="mono">{agentOf(selected)!.limits.concurrency}</span></div>
               </div>
               {errors[selected] && <div className="mt-2 border border-signal/50 bg-signal/8 p-2 text-[0.72rem] text-signal">{errors[selected]}</div>}
               <div className="mt-2 flex gap-1.5">
-                <Btn onClick={() => setShowOutput(selected)}>OUTPUT</Btn>
-                <Btn onClick={() => set((p) => ({ ...p, ui: { ...p.ui, view: 'agents', editingAgentId: agentOf(selected)!.id } }))}>EDIT AGENT</Btn>
+                <Btn onClick={() => setShowOutput(selected)}>{T("OUTPUT")}</Btn>
+                <Btn onClick={() => set((p) => ({ ...p, ui: { ...p.ui, view: 'agents', editingAgentId: agentOf(selected)!.id } }))}>{T("EDIT AGENT")}</Btn>
               </div>
             </Panel>
           ) : (
-            <Panel title="Graph checks" code="VAL-01">
+            <Panel title={T("Graph checks")} code="VAL-01">
               <ul className="space-y-1.5 text-[0.75rem]">
                 {(validation?.issues.length ? validation.issues : ['No structural issues detected.']).map((i) => (
                   <li key={i} className="flex gap-1.5"><span className="text-blue">▸</span><span className="text-inks">{i}</span></li>
                 ))}
               </ul>
               <div className="mt-3 space-y-1">
-                <Label>EXECUTION LEVELS</Label>
+                <Label>{T("EXECUTION LEVELS")}</Label>
                 {['—'].map((x) => <span key={x} className="mono text-[0.72rem] text-inks">{x}</span>)}
               </div>
             </Panel>
           )}
 
-          <Panel title="Run log" code="LOG-01" className="min-h-40">
-            {Object.keys(status).length === 0 && <div className="text-[0.75rem] text-inkf">Nothing executed yet. Press RUN GRAPH.</div>}
+          <Panel title={T("Run log")} code="LOG-01" className="min-h-40">
+            {Object.keys(status).length === 0 && <div className="text-[0.75rem] text-inkf">{T("Nothing executed yet. Press RUN GRAPH.")}</div>}
             <ul className="space-y-1">
               {Object.entries(status).map(([id, st]) => {
                 const ag = agentOf(id);
@@ -420,8 +422,8 @@ export default function GraphView() {
           {outputs[showOutput || ''] || 'No output captured for this node.'}
         </pre>
         <div className="mt-2 flex justify-between">
-          <span className="mlabel">PASSED AS STRUCTURED ENVELOPE — TASK ID · AGENT ID · STATUS · RESULT · WARNINGS · TOKENS · NEXT ACTIONS</span>
-          <Btn onClick={() => void navigator.clipboard?.writeText(outputs[showOutput || ''] || '')}>COPY</Btn>
+          <span className="mlabel">{T("PASSED AS STRUCTURED ENVELOPE — TASK ID · AGENT ID · STATUS · RESULT · WARNINGS · TOKENS · NEXT ACTIONS")}</span>
+          <Btn onClick={() => void navigator.clipboard?.writeText(outputs[showOutput || ''] || '')}>{T("COPY")}</Btn>
         </div>
       </Modal>
     </div>

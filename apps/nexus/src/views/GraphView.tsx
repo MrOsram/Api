@@ -229,10 +229,10 @@ export function GraphView() {
     <div className="flex h-full min-h-0 flex-col">
       <div className="space-y-2 border-b border-line p-3">
         <div className="text-xs font-semibold uppercase tracking-wide text-muted">Agents not on canvas ({offGraph.length})</div>
-        {offGraph.length > 0 && <Btn s="sm" className="w-full" icon="plus" onClick={() => addNodes(offGraph.map((a) => a.id))}>Add all to canvas</Btn>}
+        {offGraph.length > 0 && <Btn s="sm" className="w-full" icon="plus" onClick={() => addNodes(offGraph.map((a) => a.id))}>{t("Add all to canvas")}</Btn>}
       </div>
       <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
-        {Object.keys(agents).length === 0 && <div className="p-3 text-center text-xs text-muted">Create agents first (Agents → Templates).</div>}
+        {Object.keys(agents).length === 0 && <div className="p-3 text-center text-xs text-muted">{t("Create agents first (Agents → Templates).")}</div>}
         {offGraph.slice(0, 300).map((a) => <button key={a.id} onClick={() => { addNodes([a.id]); setPane("canvas"); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-sm hover:bg-panel2"><span>{a.avatar}</span><span className="min-w-0 flex-1 truncate">{a.name}</span><Icon n="plus" className="size-3.5 text-muted" /></button>)}
       </div>
     </div>
@@ -241,26 +241,26 @@ export function GraphView() {
   const inspector = (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto">
       <div className="space-y-3 border-b border-line p-3">
-        <Field label="Objective for the team"><Textarea rows={3} value={objective} onChange={(e) => setObjective(e.target.value)} placeholder="What should the agents accomplish together?" dir="auto" /></Field>
+        <Field label={t("Objective for the team")}><Textarea rows={3} value={objective} onChange={(e) => setObjective(e.target.value)} placeholder={t("What should the agents accomplish together?")} dir="auto" /></Field>
         <div className="grid grid-cols-2 gap-2">
-          <Field label="Max parallel"><Input type="number" min={1} max={20} value={graph.maxParallel} onChange={(e) => commit({ ...graph, maxParallel: Math.max(1, Number(e.target.value)) })} /></Field>
-          <Field label="Max feedback loops"><Input type="number" min={0} max={10} value={graph.maxLoops} onChange={(e) => commit({ ...graph, maxLoops: Math.max(0, Number(e.target.value)) })} /></Field>
+          <Field label={t("Max parallel")}><Input type="number" min={1} max={20} value={graph.maxParallel} onChange={(e) => commit({ ...graph, maxParallel: Math.max(1, Number(e.target.value)) })} /></Field>
+          <Field label={t("Max feedback loops")}><Input type="number" min={0} max={10} value={graph.maxLoops} onChange={(e) => commit({ ...graph, maxLoops: Math.max(0, Number(e.target.value)) })} /></Field>
         </div>
-        <div className="flex gap-2">{running ? <Btn v="danger" className="flex-1" icon="stop" onClick={() => run && cancelRun(run.id)}>Cancel run</Btn> : <Btn v="primary" className="flex-1" icon="play" onClick={start}>{t("Run graph")}</Btn>}</div>
+        <div className="flex gap-2">{running ? <Btn v="danger" className="flex-1" icon="stop" onClick={() => run && cancelRun(run.id)}>{t("Cancel run")}</Btn> : <Btn v="primary" className="flex-1" icon="play" onClick={start}>{t("Run graph")}</Btn>}</div>
         {(validation.errors.length > 0 || validation.warnings.length > 0) && (
           <div className="space-y-1 text-xs">{validation.errors.map((x, i) => <div key={i} className="rounded-md border border-red-500/30 bg-red-500/10 px-2 py-1 text-red-300">✕ {x}</div>)}{validation.warnings.slice(0, 5).map((x, i) => <div key={i} className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-amber-200">! {x}</div>)}</div>
         )}
       </div>
       {selEdgeObj && (
-        <div className="space-y-2 border-b border-line p-3"><div className="text-xs font-semibold uppercase text-muted">Connection</div>
+        <div className="space-y-2 border-b border-line p-3"><div className="text-xs font-semibold uppercase text-muted">{t("Connection")}</div>
           <div className="text-sm">{agents[selEdgeObj.from]?.name} → {agents[selEdgeObj.to]?.name}</div>
           <Select value={selEdgeObj.type} onChange={(e) => commit({ ...graph, edges: graph.edges.map((x) => (x.id === selEdgeObj.id ? { ...x, type: e.target.value as EdgeType } : x)) })}>{TYPES.map((x) => <option key={x} value={x}>{edgeLabel[x]}</option>)}</Select>
-          {(selEdgeObj.type === "conditional" || selEdgeObj.type === "feedback") && <Input placeholder="Condition keyword (matches decision/summary)" value={selEdgeObj.condition ?? ""} onChange={(e) => commit({ ...graph, edges: graph.edges.map((x) => (x.id === selEdgeObj.id ? { ...x, condition: e.target.value } : x)) })} />}
-          <Btn s="sm" v="danger" icon="trash" onClick={deleteSelection}>Remove connection</Btn></div>
+          {(selEdgeObj.type === "conditional" || selEdgeObj.type === "feedback") && <Input placeholder={t("Condition keyword (matches decision/summary)")} value={selEdgeObj.condition ?? ""} onChange={(e) => commit({ ...graph, edges: graph.edges.map((x) => (x.id === selEdgeObj.id ? { ...x, condition: e.target.value } : x)) })} />}
+          <Btn s="sm" v="danger" icon="trash" onClick={deleteSelection}>{t("Remove connection")}</Btn></div>
       )}
       <div className="space-y-3 p-3">
-        {run ? <RunTimeline run={run} /> : <p className="py-6 text-center text-xs text-muted">Run history appears here: per-agent status, model, tokens, tool calls and approvals. Failed runs can be resumed.</p>}
-        {run?.finalText && <div className="rounded-xl border border-line bg-bg/50 p-3"><div className="mb-1 flex items-center justify-between text-xs font-semibold uppercase text-muted">Final result<IconBtn n="copy" label="Copy result" className="size-6" onClick={() => void navigator.clipboard?.writeText(run.finalText!)} /></div><Markdown text={run.finalText} /></div>}
+        {run ? <RunTimeline run={run} /> : <p className="py-6 text-center text-xs text-muted">{t("Run history appears here: per-agent status, model, tokens, tool calls and approvals. Failed runs can be resumed.")}</p>}
+        {run?.finalText && <div className="rounded-xl border border-line bg-bg/50 p-3"><div className="mb-1 flex items-center justify-between text-xs font-semibold uppercase text-muted">{t("Final result")}<IconBtn n="copy" label={t("Copy result")} className="size-6" onClick={() => void navigator.clipboard?.writeText(run.finalText!)} /></div><Markdown text={run.finalText} /></div>}
       </div>
     </div>
   );
@@ -269,24 +269,24 @@ export function GraphView() {
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2 max-sm:gap-1.5 max-sm:px-2">
         <div className="lg:hidden"><Tabs value={pane} onChange={setPane} items={[{ id: "canvas", label: "Canvas" }, { id: "agents", label: "Agents" }, { id: "run", label: "Run" }]} /></div>
-        <Select aria-label="New connection type" value={edgeType} onChange={(e) => setEdgeType(e.target.value as EdgeType)} className="h-8 w-full text-xs sm:w-44">{TYPES.map((x) => <option key={x} value={x}>↳ {edgeLabel[x]}</option>)}</Select>
+        <Select aria-label={t("New connection type")} value={edgeType} onChange={(e) => setEdgeType(e.target.value as EdgeType)} className="h-8 w-full text-xs sm:w-44">{TYPES.map((x) => <option key={x} value={x}>↳ {edgeLabel[x]}</option>)}</Select>
         <span className="size-2.5 rounded-full" style={{ background: edgeColor[edgeType] }} />
-        <IconBtn n="undo" label="Undo (Ctrl+Z)" onClick={doUndo} disabled={!undo.current.length} /><IconBtn n="redo" label="Redo" onClick={doRedo} disabled={!redo.current.length} />
-        <IconBtn n="group" label="Group selected" onClick={group} disabled={sel.size < 2} /><IconBtn n="copy" label="Duplicate selected" onClick={duplicate} disabled={!sel.size} />
-        <IconBtn n="bot" label="Add sub-agent to selected" onClick={subAgent} disabled={sel.size !== 1} /><IconBtn n="trash" label="Delete selected" onClick={deleteSelection} disabled={!sel.size && !selEdge} />
-        <Btn s="sm" v="ghost" onClick={autoLayout}>Auto-layout</Btn><Btn s="sm" v="ghost" onClick={fit}>Fit</Btn>
-        <div className="ms-auto flex w-full items-center gap-2 sm:w-auto"><Input placeholder="Find node…" value={q} onChange={(e) => setQ(e.target.value)} className="h-8 min-w-0 flex-1 text-xs sm:w-36 sm:flex-none" aria-label="Find node" />
-          <Select value={role} onChange={(e) => setRole(e.target.value)} aria-label="Filter by role" className="h-8 w-28 shrink-0 text-xs sm:w-32"><option value="">All roles</option>{roles.map((r) => <option key={r}>{r}</option>)}</Select>
+        <IconBtn n="undo" label={t("Undo (Ctrl+Z)")} onClick={doUndo} disabled={!undo.current.length} /><IconBtn n="redo" label={t("Redo")} onClick={doRedo} disabled={!redo.current.length} />
+        <IconBtn n="group" label={t("Group selected")} onClick={group} disabled={sel.size < 2} /><IconBtn n="copy" label={t("Duplicate selected")} onClick={duplicate} disabled={!sel.size} />
+        <IconBtn n="bot" label={t("Add sub-agent to selected")} onClick={subAgent} disabled={sel.size !== 1} /><IconBtn n="trash" label={t("Delete selected")} onClick={deleteSelection} disabled={!sel.size && !selEdge} />
+        <Btn s="sm" v="ghost" onClick={autoLayout}>{t("Auto-layout")}</Btn><Btn s="sm" v="ghost" onClick={fit}>{t("Fit")}</Btn>
+        <div className="ms-auto flex w-full items-center gap-2 sm:w-auto"><Input placeholder={t("Find node…")} value={q} onChange={(e) => setQ(e.target.value)} className="h-8 min-w-0 flex-1 text-xs sm:w-36 sm:flex-none" aria-label={t("Find node")} />
+          <Select value={role} onChange={(e) => setRole(e.target.value)} aria-label={t("Filter by role")} className="h-8 w-28 shrink-0 text-xs sm:w-32"><option value="">{t("All roles")}</option>{roles.map((r) => <option key={r}>{r}</option>)}</Select>
           <Badge>{nodeIds.length} nodes · {graph.edges.length} links</Badge></div>
       </div>
       <div className="flex min-h-0 flex-1">
         <aside className={cn("w-60 shrink-0 border-e border-line", pane === "agents" ? "block w-full lg:w-60" : "hidden lg:block")}>{palette}</aside>
         <div className={cn("relative min-w-0 flex-1", pane === "canvas" ? "block" : "hidden lg:block")}>
-          <div ref={wrap} tabIndex={0} dir="ltr" role="application" aria-label="Agent graph canvas. Drag nodes, connect ports, Delete removes selection."
+          <div ref={wrap} tabIndex={0} dir="ltr" role="application" aria-label={t("Agent graph canvas. Drag nodes, connect ports, Delete removes selection.")}
             onPointerDown={onBgDown} onWheel={onWheel}
             onKeyDown={(e) => { if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); deleteSelection(); } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); setSel(new Set(nodeIds)); } }}
             className="absolute inset-0 touch-none overflow-hidden bg-bg outline-none" style={{ backgroundImage: "radial-gradient(var(--line) 1px, transparent 1px)", backgroundSize: `${24 * view.k}px ${24 * view.k}px`, backgroundPosition: `${view.x}px ${view.y}px` }}>
-            {nodeIds.length === 0 && <div className="pointer-events-none absolute inset-0 grid place-items-center"><Empty icon="graph" title="Your agent canvas is empty" hint="Add agents from the left list, then drag from a node's right port to another node to connect them." /></div>}
+            {nodeIds.length === 0 && <div className="pointer-events-none absolute inset-0 grid place-items-center"><Empty icon="graph" title={t("Your agent canvas is empty")} hint={t("Add agents from the left list, then drag from a node's right port to another node to connect them.")} /></div>}
             <div style={{ transform: `translate(${view.x}px,${view.y}px) scale(${view.k})`, transformOrigin: "0 0" }} className="absolute start-0 top-0">
               <svg className="pointer-events-none absolute overflow-visible" width="1" height="1">
                 <defs>{TYPES.map((x) => <marker key={x} id={"ar-" + x} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill={edgeColor[x]} /></marker>)}</defs>
@@ -311,8 +311,8 @@ export function GraphView() {
               {graph.groups.map((g) => { const b = groupBox(g.id); if (!b) return null; return (
                 <div key={g.id} data-gh style={{ left: b.x + 8, top: b.y + (g.collapsed ? 6 : 6) }} className="absolute flex items-center gap-1.5 text-xs font-medium" >
                   <button aria-label={g.collapsed ? "Expand group" : "Collapse group"} className="grid size-5 place-items-center rounded bg-panel2/80 hover:bg-line" onClick={() => commit({ ...graph, groups: graph.groups.map((x) => (x.id === g.id ? { ...x, collapsed: !x.collapsed } : x)) })}><Icon n={g.collapsed ? "right" : "down"} className="size-3" /></button>
-                  <input aria-label="Group name" value={g.name} onChange={(e) => saveGraph({ ...graph, groups: graph.groups.map((x) => (x.id === g.id ? { ...x, name: e.target.value } : x)) })} className="w-28 rounded bg-transparent px-1 outline-none focus:bg-panel2" style={{ color: g.color }} />
-                  {g.collapsed ? <span className="text-muted">{g.members.length} agents</span> : <button aria-label="Ungroup" className="text-muted hover:text-red-400" onClick={() => commit({ ...graph, groups: graph.groups.filter((x) => x.id !== g.id) })}>✕</button>}
+                  <input aria-label={t("Group name")} value={g.name} onChange={(e) => saveGraph({ ...graph, groups: graph.groups.map((x) => (x.id === g.id ? { ...x, name: e.target.value } : x)) })} className="w-28 rounded bg-transparent px-1 outline-none focus:bg-panel2" style={{ color: g.color }} />
+                  {g.collapsed ? <span className="text-muted">{g.members.length} agents</span> : <button aria-label={t("Ungroup")} className="text-muted hover:text-red-400" onClick={() => commit({ ...graph, groups: graph.groups.filter((x) => x.id !== g.id) })}>✕</button>}
                 </div>); })}
               {nodeIds.map((id) => {
                 const a = agents[id]; if (!a || hidden.has(id)) return null;
@@ -324,20 +324,20 @@ export function GraphView() {
                     <span className="grid size-8 shrink-0 place-items-center rounded-lg text-base" style={{ background: a.color + "30" }}>{a.avatar}</span>
                     <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-medium leading-tight">{a.name}</span><span className="block truncate text-[10.5px] text-muted">{st ? st.replace("_", " ") : a.role || a.category}</span></span>
                     <span data-port style={{ insetInlineStart: -6 }} className="absolute top-1/2 size-3 -translate-y-1/2 rounded-full border-2 border-bg bg-muted" />
-                    <span data-port onPointerDown={(e) => portDown(e, id)} title="Drag to connect" style={{ insetInlineEnd: -7 }} className="absolute top-1/2 size-3.5 -translate-y-1/2 cursor-crosshair rounded-full border-2 border-bg bg-accent transition hover:scale-150" />
+                    <span data-port onPointerDown={(e) => portDown(e, id)} title={t("Drag to connect")} style={{ insetInlineEnd: -7 }} className="absolute top-1/2 size-3.5 -translate-y-1/2 cursor-crosshair rounded-full border-2 border-bg bg-accent transition hover:scale-150" />
                   </div>
                 );
               })}
             </div>
             {mini && (
-              <svg className="absolute bottom-3 end-3 hidden rounded-lg border border-line bg-panel/90 shadow-lg sm:block" width={170} height={116} viewBox={`${mini.x0} ${mini.y0} ${mini.w} ${mini.h}`} preserveAspectRatio="xMidYMid meet" aria-label="Minimap"
+              <svg className="absolute bottom-3 end-3 hidden rounded-lg border border-line bg-panel/90 shadow-lg sm:block" width={170} height={116} viewBox={`${mini.x0} ${mini.y0} ${mini.w} ${mini.h}`} preserveAspectRatio="xMidYMid meet" aria-label={t("Minimap")}
                 onPointerDown={(e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); const sc = Math.max(mini.w / r.width, mini.h / r.height); const wx = mini.x0 + (e.clientX - r.left - (r.width - mini.w / sc) / 2) * sc, wy = mini.y0 + (e.clientY - r.top - (r.height - mini.h / sc) / 2) * sc; setView((v) => ({ ...v, x: size.w / 2 - wx * v.k, y: size.h / 2 - wy * v.k })); }}>
                 {nodeIds.map((id) => <rect key={id} x={graph.nodes[id].x} y={graph.nodes[id].y} width={NW} height={NH} rx={8} fill={sel.has(id) ? "var(--accent)" : agents[id]?.color ?? "#888"} opacity={0.8} />)}
                 <rect x={-view.x / view.k} y={-view.y / view.k} width={size.w / view.k} height={size.h / view.k} fill="none" stroke="var(--accent)" strokeWidth={Math.max(mini.w, mini.h) / 90} />
               </svg>
             )}
             <div className="absolute bottom-3 start-3 flex items-center gap-1 rounded-lg border border-line bg-panel/90 p-1 max-sm:gap-0.5">
-              <IconBtn n="minus" label="Zoom out" onClick={() => setView((v) => ({ ...v, k: Math.max(0.08, v.k / 1.2) }))} /><span className="w-10 text-center text-[11px] text-muted">{Math.round(view.k * 100)}%</span><IconBtn n="plus" label="Zoom in" onClick={() => setView((v) => ({ ...v, k: Math.min(2, v.k * 1.2) }))} />
+              <IconBtn n="minus" label={t("Zoom out")} onClick={() => setView((v) => ({ ...v, k: Math.max(0.08, v.k / 1.2) }))} /><span className="w-10 text-center text-[11px] text-muted">{Math.round(view.k * 100)}%</span><IconBtn n="plus" label={t("Zoom in")} onClick={() => setView((v) => ({ ...v, k: Math.min(2, v.k * 1.2) }))} />
             </div>
           </div>
         </div>

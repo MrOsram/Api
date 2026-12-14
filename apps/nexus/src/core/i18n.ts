@@ -1,30 +1,849 @@
 import type { Lang } from "./types";
 
-// English strings are their own keys; only translations are listed. Missing keys fall back to English.
+/**
+ * English strings are their own keys; only translations are listed here.
+ * Missing keys fall back to English, so a gap degrades gracefully.
+ *
+ * Conventions
+ *  - Persian uses the Persian comma «،» and the Arabic-Persian question mark «؟».
+ *  - Product names (Nexus, Astra, GitHub, OpenAI…) and protocol names stay Latin.
+ *  - Technical nouns that Persian practitioners use in English keep the Latin word
+ *    with a Persian gloss the first time (e.g. «توکن» is used throughout, never "Token").
+ */
 const fa: Record<string, string> = {
-  Chat: "گفتگو", Agents: "ایجنت‌ها", "Agent Graph": "گراف ایجنت", Providers: "ارائه‌دهندگان", Research: "پژوهش", Repository: "مخزن", Media: "رسانه", "Skills & Tools": "مهارت‌ها و ابزارها",
-  Usage: "مصرف", Settings: "تنظیمات", Projects: "پروژه‌ها", "New chat": "گفتگوی جدید", "New project": "پروژه جدید", "Recent chats": "گفتگوهای اخیر", Send: "ارسال", Stop: "توقف",
-  "Type a message…": "پیام خود را بنویسید…", Model: "مدل", Provider: "ارائه‌دهنده", Reasoning: "استدلال", Mode: "حالت", Auto: "خودکار", "Auto (smart routing)": "خودکار (مسیریابی هوشمند)",
-  Save: "ذخیره", Cancel: "لغو", Delete: "حذف", Edit: "ویرایش", Duplicate: "تکثیر", Add: "افزودن", Close: "بستن", Copy: "کپی", Copied: "کپی شد", Search: "جستجو", Run: "اجرا",
-  Appearance: "ظاهر", Theme: "پوسته", Dark: "تیره", Light: "روشن", Language: "زبان", Accent: "رنگ تاکیدی", Density: "تراکم", "Font size": "اندازه قلم", Compact: "فشرده", Comfortable: "راحت",
-  "Add provider": "افزودن ارائه‌دهنده", "API key": "کلید API", "Test connection": "تست اتصال", "Fetch models": "دریافت مدل‌ها", "Base URL": "نشانی پایه", Enabled: "فعال", Models: "مدل‌ها",
-  "Create agent": "ساخت ایجنت", Templates: "قالب‌ها", Tools: "ابزارها", Skills: "مهارت‌ها", Memory: "حافظه", Limits: "محدودیت‌ها", Permissions: "دسترسی‌ها", Identity: "هویت", Intelligence: "هوش",
-  Instructions: "دستورالعمل‌ها", "System prompt": "پرامپت سیستم", Name: "نام", Description: "توضیح", Role: "نقش", Category: "دسته", Temperature: "دما", "Max output tokens": "حداکثر توکن خروجی",
-  "Run graph": "اجرای گراف", Objective: "هدف", "Token usage": "مصرف توکن", "Total cost": "هزینه کل", Today: "امروز", Estimated: "تخمینی", Actual: "واقعی",
-  Approve: "تأیید", Deny: "رد", "Approval required": "نیازمند تأیید", Lock: "قفل", Unlock: "بازکردن قفل", Export: "خروجی", Import: "ورودی", "Context usage": "مصرف زمینه", Activity: "فعالیت",
-  Attachments: "پیوست‌ها", "Image generation": "تولید تصویر", "Video generation": "تولید ویدئو", Generate: "تولید", Prompt: "پرامپت", Unknown: "نامشخص", Unavailable: "ناموجود",
-  "Deep research": "پژوهش عمیق", Report: "گزارش", Sources: "منابع", "Add repository": "افزودن مخزن", Branch: "شاخه", Files: "فایل‌ها", Index: "ایندکس", Diff: "تفاوت‌ها",
-  "Session only": "فقط نشست", "Encrypted vault": "گاوصندوق رمزنگاری‌شده", Passphrase: "گذرواژه", "Welcome": "خوش آمدید", Browser: "مرورگر", Regenerate: "تولید دوباره",
-  "Add your first provider to start chatting": "برای شروع، اولین ارائه‌دهنده را اضافه کنید", Workspace: "فضای کار", Data: "داده‌ها", Privacy: "حریم خصوصی",
-  // command palette & recovery actions
-  "Command palette": "پالت فرمان‌ها", "Search commands": "جستجوی فرمان", "Search or jump to…": "جستجو یا پرش به…",
-  "Search views, chats, agents, actions…": "جستجوی نماها، گفتگوها، ایجنت‌ها و کارها…", "Nothing matches": "چیزی پیدا نشد",
-  "to move": "برای حرکت", "to run": "برای اجرا", results: "نتیجه", "Go to": "برو به", Actions: "کارها",
-  "Switch to light theme": "تغییر به پوسته روشن", "Switch to dark theme": "تغییر به پوسته تیره",
-  "Hide sidebar": "پنهان کردن نوار کنار", "Show sidebar": "نمایش نوار کنار", Project: "پروژه",
-  Retry: "تلاش دوباره", "Check providers": "بررسی ارائه‌دهندگان", "Error copied": "خطا کپی شد",
-  "Undo last delete": "بازگرداندن آخرین حذف", "Nothing to undo": "چیزی برای بازگرداندن نیست", Restored: "بازگردانده شد",
+  /* ---------------- shell & navigation ---------------- */
+  Chat: "گفتگو",
+ Agents: "ایجنت‌ها",
+ "Agent Graph": "گراف ایجنت",
+ Research: "پژوهش",
+
+  Repository: "مخزن",
+ Media: "رسانه",
+ "Skills & Tools": "مهارت‌ها و ابزارها",
+ Usage: "مصرف",
+ Settings: "تنظیمات",
+
+  Projects: "پروژه‌ها",
+ Workspace: "فضای کار",
+ Project: "پروژه",
+ Main: "اصلی",
+ "Skip to content": "پرش به محتوا",
+ "Search (Ctrl+K)": "جستجو (Ctrl+K)",
+ "Search chats": "جستجوی گفتگوها",
+ "Search agents": "جستجوی ایجنت‌ها",
+
+  "Search models…": "جستجوی مدل‌ها…",
+ "Search code": "جستجوی کد",
+ "Find in page": "جستجو در صفحه",
+ "Find in page…": "جستجو در صفحه…",
+
+  "Find text": "جستجوی متن",
+ "Find node": "یافتن گره",
+ "Find node…": "یافتن گره…",
+ "Filter…": "پالایش…",
+
+  "Filter files": "پالایش فایل‌ها",
+ "Filter files…": "پالایش فایل‌ها…",
+ "Filter models": "پالایش مدل‌ها",
+
+  "Filter by role": "پالایش بر اساس نقش",
+ "All categories": "همهٔ دسته‌ها",
+ "All roles": "همهٔ نقش‌ها",
+
+  "No match": "بدون نتیجه",
+ "Ctrl K": "Ctrl K",
+ "Ctrl Z": "Ctrl Z",
+
+
+  /* ---------------- common actions ---------------- */
+  Save: "ذخیره",
+ Cancel: "لغو",
+ Delete: "حذف",
+ Edit: "ویرایش",
+ Duplicate: "تکثیر",
+ Add: "افزودن",
+ Close: "بستن",
+
+  Copy: "کپی",
+ "Copy result": "کپی نتیجه",
+ Copied: "کپی شد",
+ Run: "اجرا",
+ Open: "باز کردن",
+
+  Discard: "دور ریختن",
+ Restore: "بازگرداندن",
+ Resume: "ادامه",
+ Confirm: "تأیید",
+
+  Download: "دانلود",
+ Import: "ورودی",
+ Export: "خروجی",
+ "Export workspace": "خروجی فضای کار",
+ "Export this project": "خروجی این پروژه",
+
+  "Import file": "فایل ورودی",
+ Regenerate: "تولید دوباره",
+ Send: "ارسال",
+ Stop: "توقف",
+ "Not now": "اکنون نه",
+
+  "Save key": "ذخیرهٔ کلید",
+ Remove: "حذف",
+ Review: "بازبینی",
+ Compare: "مقایسه",
+ Generate: "تولید",
+
+  Try: "امتحان",
+ "Zoom in": "بزرگ‌نمایی",
+ "Zoom out": "کوچک‌نمایی",
+ "Auto-layout": "چیدمان خودکار",
+
+  "Add all to canvas": "افزودن همه به بوم",
+ "Group selected": "گروه‌بندی انتخاب‌شده",
+ "Duplicate selected": "تکثیر انتخاب‌شده",
+
+  "Delete selected": "حذف انتخاب‌شده",
+ "Add sub-agent to selected": "افزودن زیرایجنت به انتخاب‌شده",
+ Ungroup: "حذف گروه",
+
+  "Remove connection": "حذف اتصال",
+ "Remove model": "حذف مدل",
+ "Delete conversation": "حذف گفتگو",
+ "Delete report": "حذف گزارش",
+ "Delete all keys": "حذف همهٔ کلیدها",
+
+  "Disable vault": "غیرفعال کردن گاوصندوق",
+ "Erase everything": "پاک کردن همه‌چیز",
+ "Cancel job": "لغو کار",
+
+  "Cancel run": "لغو اجرا",
+ Undo: "بازگرداندن",
+ Redo: "ازنو",
+ "Undo (Ctrl+Z)": "بازگرداندن (Ctrl+Z)",
+
+
+  /* ---------------- settings & appearance ---------------- */
+  Appearance: "ظاهر",
+ Theme: "پوسته",
+ Dark: "تیره",
+ Light: "روشن",
+ Language: "زبان",
+ Accent: "رنگ تاکیدی",
+
+  "Custom accent": "رنگ تاکیدی سفارشی",
+ Density: "تراکم",
+ "Font size": "اندازه قلم",
+ Compact: "فشرده",
+ Comfortable: "راحت",
+
+  "Reduce motion": "کاهش حرکت",
+ Enabled: "فعال",
+ Enable: "فعال‌سازی",
+ Disabled: "غیرفعال",
+ On: "روشن",
+ Off: "خاموش",
+
+  English: "انگلیسی",
+ Persian: "فارسی",
+ "Persian (RTL)": "فارسی (راست‌به‌چپ)",
+ Loading: "در حال بارگذاری",
+
+  "Saving…": "در حال ذخیره…",
+ "Data": "داده‌ها",
+ Privacy: "حریم خصوصی",
+
+  "Lock": "قفل",
+ "Unlock": "بازکردن قفل",
+ Authentication: "احراز هویت",
+ Passphrase: "گذرواژه",
+
+  "New passphrase": "گذرواژهٔ جدید",
+ "Repeat passphrase": "تکرار گذرواژه",
+
+  "Enter your passphrase to decrypt API keys. They stay in memory only.":
+    "گذرواژهٔ خود را برای رمزگشایی کلیدهای API وارد کنید. کلیدها فقط در حافظه می‌مانند.",
+
+  "Continue without keys": "ادامه بدون کلیدها",
+ "Workspace locked": "فضای کار قفل است",
+
+  "Session only": "فقط نشست",
+ "Encrypted vault": "گاوصندوق رمزنگاری‌شده",
+
+  "Honest limits of a frontend-only app": "محدودیت‌های صادقانهٔ یک برنامهٔ فقط‑فرانت‌اند",
+
+
+  /* ---------------- models & providers ---------------- */
+  Model: "مدل",
+ Models: "مدل‌ها",
+ Provider: "ارائه‌دهنده",
+ Reasoning: "استدلال",
+ Mode: "حالت",
+ Auto: "خودکار",
+
+  "Auto (smart routing)": "خودکار (مسیریابی هوشمند)",
+ "Cheapest capable model per task": "ارزان‌ترین مدل توانمند برای هر کار",
+
+  "Auto-routing: the cheapest capable model is chosen per message.":
+    "مسیریابی خودکار: برای هر پیام ارزان‌ترین مدل توانمند انتخاب می‌شود.",
+ "Smart model routing": "مسیریابی هوشمند مدل",
+ "Prefer cheap": "ترجیح ارزان‌تر",
+
+  "Prefer cheaper tier": "ترجیح ردهٔ ارزان‌تر",
+ "Preferred providers (for auto-routing)": "ارائه‌دهندگان ترجیحی (برای مسیریابی خودکار)",
+
+  "Add provider": "افزودن ارائه‌دهنده",
+ "API key": "کلید API",
+ "API key (optional now)": "کلید API (اکنون اختیاری)",
+
+  "Test connection": "تست اتصال",
+ "Fetch models": "دریافت مدل‌ها",
+ "Base URL": "نشانی پایه",
+ "Provider name": "نام ارائه‌دهنده",
+
+  "Default model": "مدل پیش‌فرض",
+ "Fallback model (used only if capable)": "مدل جایگزین (فقط در صورت توانمندی)",
+
+  "Provider default": "پیش‌فرض ارائه‌دهنده",
+ "Chat endpoint": "نقطهٔ پایانی گفتگو",
+ "Responses endpoint": "نقطهٔ پایانی Responses",
+
+  "Messages endpoint": "نقطهٔ پایانی Messages",
+ "Models endpoint": "نقطهٔ پایانی مدل‌ها",
+ "Request format": "قالب درخواست",
+
+  "Protocol override": "بازنویسی پروتکل",
+ "OpenAI Chat Completions": "OpenAI Chat Completions",
+
+  "OpenAI Responses": "OpenAI Responses",
+ "Anthropic Messages": "Anthropic Messages",
+
+  "Custom header": "هدر سفارشی",
+ "Custom headers (JSON)": "هدرهای سفارشی (JSON)",
+ "Header name": "نام هدر",
+
+  "Headers (JSON)": "هدرها (JSON)",
+ "Authorization: Bearer": "Authorization: Bearer",
+ CORS: "CORS",
+ "CORS:": "CORS:",
+
+  "Max-tokens parameter": "پارامتر max_tokens",
+ "Request usage in streams": "درخواست مصرف در استریم‌ها",
+
+  "Retries (429/5xx before response)": "تلاش‌های مجدد (429/5xx پیش از پاسخ)",
+ "Timeout (s)": "زمان‌سنجی (ثانیه)",
+
+  "Max concurrent requests": "حداکثر درخواست هم‌زمان",
+ Temperature: "دما",
+ "Quality tier (1 cheap … 4 frontier)": "ردهٔ کیفیت (۱ ارزان … ۴ پیشرو)",
+
+  "The model is not marked": "مدل علامت‌گذاری نشده است",
+ "This model is not marked as an image model.": "این مدل به‌عنوان مدل تصویر علامت‌گذاری نشده است.",
+
+  "Add model id (e.g. gpt-6.3-astra)": "شناسهٔ مدل را اضافه کنید (مثلاً gpt-6.3-astra)",
+
+ Unavailable: "ناموجود",
+ None: "هیچ",
+ "No limit": "بدون سقف",
+ Manual: "دستی",
+
+  "Model to test": "مدل برای تست",
+ "Get a key:": "دریافت کلید:",
+ "Loaded": "بارگذاری شد",
+
+
+  /* ---------------- chat & composer ---------------- */
+  "Type a message…": "پیام خود را بنویسید…",
+ Message: "پیام",
+ "Attach files": "پیوست فایل",
+ "Attach files or images": "پیوست فایل یا تصویر",
+
+  "Attached files": "فایل‌های پیوست",
+ "Clear conversation": "پاک کردن گفتگو",
+ "Start the conversation below.": "گفتگو را از پایین شروع کنید.",
+
+  "Context": "زمینه",
+ "Context usage": "مصرف زمینه",
+ "Context panel": "پنل زمینه",
+ "Toggle context panel": "نمایش/پنهان پنل زمینه",
+
+  "Toggle sidebar (Ctrl+B)": "نمایش/پنهان نوار کنار (Ctrl+B)",
+ "Open context column": "باز کردن ستون زمینه",
+
+  "Open menu": "باز کردن منو",
+ "No model selected.": "مدلی انتخاب نشده.",
+ "Selected model": "مدل انتخاب‌شده",
+
+  "Active agent": "ایجنت فعال",
+ "Select or create an agent": "یک ایجنت انتخاب یا بسازید",
+
+  "No agents in this project.": "در این پروژه ایجنتی نیست.",
+ "Conversation title": "عنوان گفتگو",
+ "Conversation memory": "حافظهٔ گفتگو",
+
+  "No memory": "بدون حافظه",
+ "Efforts": "سطوح تلاش",
+ "Reasoning efforts (comma separated)": "سطوح تلاش استدلال (با کاما جدا کنید)",
+
+  "Max output": "حداکثر خروجی",
+ "Max output tokens": "حداکثر توکن خروجی",
+ "Context window (tokens)": "پنجرهٔ زمینه (توکن)",
+
+  "Context budget (tokens)": "بودجهٔ زمینه (توکن)",
+ "Context token budget": "بودجهٔ توکن زمینه",
+ "Token budget": "بودجهٔ توکن",
+
+  "Price in/out": "قیمت ورودی/خروجی",
+ "Input price / 1M tokens (USD)": "قیمت ورودی / ۱M توکن (دلار)",
+
+  "Output price / 1M tokens (USD)": "قیمت خروجی / ۱M توکن (دلار)",
+ "Cached input price / 1M": "قیمت ورودی کش‌شده / ۱M",
+
+  "Sample questions": "پرسش‌های نمونه",
+ "What do you want to find out?": "می‌خواهید چه چیزی را بفهمید؟",
+
+  "Review the authentication flow for security issues…": "جریان احراز هویت را از نظر امنیتی بازبینی کن…",
+
+  "Welcome": "خوش آمدید",
+ "New chat": "گفتگوی جدید",
+ "New project": "پروژهٔ جدید",
+ "Recent chats": "گفتگوهای اخیر",
+
+  "No conversations yet": "هنوز گفتگویی نیست",
+ "Add your first provider to start chatting": "برای شروع، اولین ارائه‌دهنده را اضافه کنید",
+
+
+  /* ---------------- agents ---------------- */
+  "Create agent": "ساخت ایجنت",
+ Templates: "قالب‌ها",
+ Tools: "ابزارها",
+ Skills: "مهارت‌ها",
+ Memory: "حافظه",
+
+  Limits: "محدودیت‌ها",
+ Permissions: "دسترسی‌ها",
+ Identity: "هویت",
+ Intelligence: "هوش",
+ Instructions: "دستورالعمل‌ها",
+
+  "System prompt": "پرامپت سیستم",
+ Name: "نام",
+ Description: "توضیح",
+ Role: "نقش",
+ Category: "دسته",
+
+  "Display name": "نام نمایشی",
+ "Description (shown to the model)": "توضیح (که به مدل نشان داده می‌شود)",
+
+  "Agent templates": "قالب‌های ایجنت",
+ "Browse templates": "مرور قالب‌ها",
+ "No provider": "بدون ارائه‌دهنده",
+
+  "Objectives": "اهداف",
+ "Constraints": "محدودیت‌ها",
+ "Preferred output format": "قالب خروجی ترجیحی",
+
+  "Restricted tools (never allowed for this agent)": "ابزارهای ممنوع (هرگز برای این ایجنت مجاز نیست)",
+
+  "Required tools (comma separated ids)": "ابزارهای الزامی (شناسه‌ها با کاما)",
+ "Declared permissions": "دسترسی‌های اعلام‌شده",
+
+  "Read only": "فقط خواندن",
+ "Require approval": "نیازمند تأیید",
+ "Require approval for every tool call": "تأیید برای هر فراخوانی ابزار",
+
+  "Max parallel agents (default)": "حداکثر ایجنت هم‌زمان (پیش‌فرض)",
+ "Assign to agents": "تخصیص به ایجنت‌ها",
+
+  "Avatar": "آواتار",
+ "Color": "رنگ",
+ "Kind": "نوع",
+ "Version": "نسخه",
+ "Version history": "تاریخچهٔ نسخه",
+
+  "Attach to project": "پیوست به پروژه",
+ "Edit / assign": "ویرایش / تخصیص",
+ "No agents yet": "هنوز ایجنتی نیست",
+
+  "Agent": "ایجنت",
+ "Approval": "تأیید",
+ "Approval required": "نیازمند تأیید",
+ Approve: "تأیید",
+ Deny: "رد",
+
+
+  /* ---------------- graph ---------------- */
+  "Run graph": "اجرای گراف",
+ Objective: "هدف",
+ "Objective for the team": "هدف تیم",
+
+  "What should the agents accomplish together?": "ایجنت‌ها با هم چه کاری باید انجام دهند؟",
+
+  "New connection type": "نوع اتصال جدید",
+ "Max parallel": "حداکثر هم‌زمانی",
+ "Max feedback loops": "حداکثر حلقهٔ بازخورد",
+
+  "Drag to connect": "برای اتصال بکشید",
+ "Group name": "نام گروه",
+ Minimap: "نقشهٔ کوچک",
+
+  "Condition keyword (matches decision/summary)": "کلیدواژهٔ شرط (با تصمیم/خلاصه تطبیق می‌یابد)",
+
+  "Your agent canvas is empty": "بوم ایجنت شما خالی است",
+ "No agent runs yet. Build a graph and run it from":
+    "هنوز اجرایی ثبت نشده است. یک گراف بسازید و از",
+
+  "Final result": "نتیجهٔ نهایی",
+ Execution: "اجرا",
+ Parameters: "پارامترها",
+
+  "Parameters (comma separated)": "پارامترها (با کاما جدا کنید)",
+ "Repeat": "تکرار",
+ "On-demand": "درخواستی",
+ "Trigger-based": "مبتنی بر محرک",
+
+
+  /* ---------------- research / repo / media ---------------- */
+  "Deep research": "پژوهش عمیق",
+ Report: "گزارش",
+ Sources: "منابع",
+ "Add repository": "افزودن مخزن",
+ Branch: "شاخه",
+
+  Files: "فایل‌ها",
+ Index: "ایندکس",
+ "Diff": "تفاوت‌ها",
+ "Recent commits": "کامیت‌های اخیر",
+ "Research question": "پرسش پژوهش",
+
+  "Research agents (parallel)": "ایجنت‌های پژوهش (موازی)",
+ "Web search provider": "ارائه‌دهندهٔ جستجوی وب",
+
+  "Third-party page reader (r.jina.ai)": "خوانندهٔ صفحهٔ شخص ثالث (r.jina.ai)",
+ "Read page content": "خواندن محتوای صفحه",
+
+  "Extract links": "استخراج پیوندها",
+ "No saved reports": "گزارشی ذخیره نشده",
+ "No repository attached": "مخزنی متصل نیست",
+
+  "GitHub token": "توکن GitHub",
+ "GitHub token loaded": "توکن GitHub بارگذاری شد",
+
+  "No token — public repos only, 60 API req/h": "بدون توکن — فقط مخزن‌های عمومی، ۶۰ درخواست در ساعت",
+
+  "Private repos: add a fine-grained, read-only token in Settings.":
+    "مخزن‌های خصوصی: یک توکن دقیق و فقط‑خواندنی در تنظیمات اضافه کنید.",
+
+  "GitHub: owner/repo/path/SKILL.md or https URL": "GitHub: owner/repo/path/SKILL.md یا نشانی https",
+
+  "Skill URL": "نشانی مهارت",
+ "Skill files are treated as": "فایل‌های مهارت این‌گونه تلقی می‌شوند",
+
+  "Built-in repository analyst": "تحلیل‌گر مخزن توکار",
+ "Proposed change — nothing is written until you approve":
+    "تغییر پیشنهادی — تا شما تأیید نکنید چیزی نوشته نمی‌شود",
+ "Download .patch": "دانلود .patch",
+
+  "File to patch (for “Propose patch”)": "فایل برای وصله (برای «پیشنهاد وصله»)",
+ "Screenshots — unavailable": "اسکرین‌شات — در دسترس نیست",
+
+ "Image model": "مدل تصویر",
+ "Video model": "مدل ویدئو",
+
+  "Speech-to-text model": "مدل تبدیل گفتار به متن",
+ "Text-to-speech model": "مدل تبدیل متن به گفتار",
+
+  "Choose image model": "انتخاب مدل تصویر",
+ "Choose video model": "انتخاب مدل ویدئو",
+ "Generate video": "تولید ویدئو",
+
+  "Image generation": "تولید تصویر",
+ "Video generation": "تولید ویدئو",
+ Prompt: "پرامپت",
+ "Negative prompt (appended as “avoid”)": "پرامپت منفی (به‌صورت «اجتناب» افزوده می‌شود)",
+
+  "Aspect ratio / resolution": "نسبت تصویر / رزولوشن",
+ "Resolution / aspect": "رزولوشن / نسبت تصویر",
+
+  "Duration (s)": "مدت (ثانیه)",
+ "Reference image": "تصویر مرجع",
+ "Reference image (image-to-image)": "تصویر مرجع (تصویر به تصویر)",
+
+  "Reference image (image-to-video, optional)": "تصویر مرجع (تصویر به ویدئو، اختیاری)",
+ "Use as reference": "استفاده به‌عنوان مرجع",
+
+  "Video reference": "مرجع ویدئو",
+ "Text to speak": "متن برای خواندن",
+ "Speak": "خواندن",
+ Variations: "تنوع‌ها",
+
+  "Library is empty": "کتابخانه خالی است",
+ "Audio file": "فایل صوتی",
+ Transcription: "رونویسی",
+ Voice: "صدا",
+
+  "Images": "تصاویر",
+ "Media Studio": "استودیوی رسانه",
+ "No data": "داده‌ای نیست",
+
+
+  /* ---------------- tools & skills ---------------- */
+  "Add tool": "افزودن ابزار",
+ "Custom HTTP tool": "ابزار HTTP سفارشی",
+ "Custom HTTP tools": "ابزارهای HTTP سفارشی",
+
+  "Tool name (snake_case)": "نام ابزار (snake_case)",
+ "Body template": "قالب بدنه",
+ "URL": "نشانی",
+
+  "Method": "متد",
+ "POST": "POST",
+ "Connection": "اتصال",
+ "Dependencies (other skills)": "وابستگی‌ها (مهارت‌های دیگر)",
+
+  "No skills yet": "هنوز مهارتی نیست",
+ "New skill": "مهارت جدید",
+ "Recent tool calls": "فراخوانی‌های اخیر ابزار",
+
+  "No tool executions yet": "هنوز ابزاری اجرا نشده",
+
+  "No providers yet. Add one in Providers.": "هنوز ارائه‌دهنده‌ای نیست. یکی در «ارائه‌دهندگان» اضافه کنید.",
+
+  "No providers": "بدون ارائه‌دهنده",
+ "No model selected": "مدلی انتخاب نشده",
+
+
+  /* ---------------- usage ---------------- */
+  "Token usage": "مصرف توکن",
+ "Total cost": "هزینهٔ کل",
+ Today: "امروز",
+ Estimated: "تخمینی",
+ Actual: "واقعی",
+
+  "Token optimisation": "بهینه‌سازی توکن",
+ "Smart routing": "مسیریابی هوشمند",
+ "Daily budget": "بودجهٔ روزانه",
+
+  "Project budget": "بودجهٔ پروژه",
+ "Project token budget (total)": "بودجهٔ توکن پروژه (کل)",
+
+  "Budget (USD, blocks when exceeded)": "بودجه (دلار، در صورت عبور مسدود می‌شود)",
+ "By provider": "بر اساس ارائه‌دهنده",
+
+  "By model": "بر اساس مدل",
+ "By project": "بر اساس پروژه",
+ "By agent": "بر اساس ایجنت",
+ "By activity": "بر اساس فعالیت",
+
+  "No usage recorded yet": "هنوز مصرفی ثبت نشده",
+ "Max/run": "حداکثر در هر اجرا",
+ Cache: "کش",
+ "Cached": "کش‌شده",
+
+  "Input": "ورودی",
+ "Output": "خروجی",
+ "Cost": "هزینه",
+
+
+  /* ---------------- project & memory ---------------- */
+  "Project name": "نام پروژه",
+ "Project instructions (sent to every agent and chat in this project)":
+    "دستورالعمل‌های پروژه (به هر ایجنت و گفتگو در این پروژه ارسال می‌شود)",
+
+  "Project memory": "حافظهٔ پروژه",
+ "Project memory (one fact per line)": "حافظهٔ پروژه (هر واقعیت در یک خط)",
+
+  "Memory rules": "قواعد حافظه",
+ "Persistent local memory": "حافظهٔ محلی پایدار",
+
+  "LLM summaries": "خلاصه‌های مدل",
+ "LLM-refined summaries": "خلاصه‌های پالایش‌شده با مدل",
+
+  "Reuse identical results": "استفادهٔ دوباره از نتایج یکسان",
+ "Custom instructions": "دستورالعمل‌های سفارشی",
+
+  "Custom mode": "حالت سفارشی",
+ "System prompt for the Custom mode": "پرامپت سیستم برای حالت سفارشی",
+
+  "Task / instructions": "کار / دستورالعمل",
+ "Scope": "دامنه",
+ "Primary": "اصلی",
+ "Secondary": "ثانویه",
+
+
+  /* ---------------- command palette & recovery ---------------- */
+  "Command palette": "پالت فرمان‌ها",
+ "Search commands": "جستجوی فرمان",
+ "Search or jump to…": "جستجو یا پرش به…",
+
+  "Search views, chats, agents, actions…": "جستجوی نماها، گفتگوها، ایجنت‌ها و کارها…",
+ "Nothing matches": "چیزی پیدا نشد",
+
+  "to move": "برای حرکت",
+ "to run": "برای اجرا",
+ results: "نتیجه",
+ "Go to": "برو به",
+ Actions: "کارها",
+
+  "Switch to light theme": "تغییر به پوستهٔ روشن",
+ "Switch to dark theme": "تغییر به پوستهٔ تیره",
+
+  "Hide sidebar": "پنهان کردن نوار کنار",
+ "Show sidebar": "نمایش نوار کنار",
+
+  Retry: "تلاش دوباره",
+ "Check providers": "بررسی ارائه‌دهندگان",
+ "Error copied": "خطا کپی شد",
+
+  "Undo last delete": "بازگرداندن آخرین حذف",
+ "Nothing to undo": "چیزی برای بازگرداندن نیست",
+
+  "Could not reach the provider": "دسترسی به ارائه‌دهنده ممکن نشد",
+
+  "Check the key, the base URL and that the provider allows browser calls (CORS).":
+    "کلید، نشانی پایه و اینکه ارائه‌دهنده فراخوانی از مرورگر (CORS) را مجاز می‌داند بررسی کنید.",
+
+
+  /* ---------------- misc / long-standing ---------------- */
+  Custom: "سفارشی",
+ "Default": "پیش‌فرض",
+ "Advanced": "پیشرفته",
+ "General": "عمومی",
+ "About": "درباره",
+
+  "Retention": "نگهداری",
+ "Data retention": "نگهداری داده",
+ "Provider health": "سلامت ارائه‌دهنده",
+
+  "Last error": "آخرین خطا",
+ "Recent activity": "فعالیت اخیر",
+ "Activity": "فعالیت",
+
+  "Read-only by default. Writes need explicit approval.": "پیش‌فرض فقط خواندنی. نوشتن نیازمند تأیید صریح است.",
+
+  "You will be asked to acknowledge this before the provider can be used.":
+    "پیش از استفاده از این ارائه‌دهنده باید آن را تأیید کنید.",
+
+  "Browser": "مرورگر",
+ "Providers": "ارائه‌دهندگان",
+ "Search": "جستجو",
+
+  /* ---------------- additions ---------------- */
+  "A static web app cannot drive Chromium. Reading uses": "یک اپ وبِ استاتیک نمی‌تواند Chromium را اجرا کند. خواندن از",
+  "Acknowledge & enable": "تأیید و فعال‌سازی",
+  "Actual (provider-reported)": "واقعی (اعلام‌شده توسط سرویس‌دهنده)",
+  "Add OpenAI, Anthropic, Gemini, DeepSeek, Mistral, xAI, Qwen, OpenRouter, MiaRouter, Coarena or any compatible endpoint.": "OpenAI، Anthropic، Gemini، DeepSeek، Mistral، xAI، Qwen، OpenRouter، MiaRouter، Coarena یا هر نقطه‌ی پایانی سازگار را اضافه کنید.",
+  "Add agents from the left list, then drag from a node's right port to another node to connect them.": "از فهرست سمت راست ایجنت اضافه کنید، سپس از درگاه سمت چپ هر گره به گرهٔ دیگر بکشید تا به هم متصل شوند.",
+  "Agent graph canvas. Drag nodes, connect ports, Delete removes selection.": "بوم گراف ایجنت. گره‌ها را جابه‌جا کنید، درگاه‌ها را وصل کنید، کلید Delete انتخاب را حذف می‌کند.",
+  "Attach a repository to let agents search, read and review code with local, incremental indexing.": "یک مخزن متصل کنید تا ایجنت‌ها با نمایه‌سازی محلی و افزایشی، کد را جستجو، مطالعه و بازبینی کنند.",
+  "Attach to this project (all its agents)": "اتصال به این پروژه (همهٔ ایجنت‌های آن)",
+  "Automatic (in graph runs)": "خودکار (در اجرای گراف)",
+  "Browser automation (Chromium/CDP, screenshots, form filling):": "اتوماسیون مرورگر (Chromium/CDP، اسکرین‌شات، پر کردن فرم):",
+  "Capabilities (Unknown is never treated as supported)": "توانمندی‌ها (وضعیت «نامشخص» هرگز پشتیبانی‌شده تلقی نمی‌شود)",
+  "Choose the cheapest capable model per task when a message/agent has no fixed model": "برای هر کار، ارزان‌ترین مدل توانمند را انتخاب کن؛ هرگاه پیام یا ایجنت مدل ثابت ندارد",
+  "Create a skill, import a Markdown/JSON file, or pull one from a GitHub repository.": "یک مهارت بسازید، فایل Markdown/JSON وارد کنید یا از یک مخزن GitHub دریافت کنید.",
+  "Create branch + PR (asks approval)": "ساخت شاخه + PR (با تأیید شما)",
+  "Custom rules": "قواعد سفارشی",
+  "Daily spending limit (USD)": "سقف هزینهٔ روزانه (دلار)",
+  "Daily usage (14 days)": "مصرف روزانه (۱۴ روز)",
+  "Describe what this agent should remember (injected with project memory).": "بنویسید این ایجنت چه چیزهایی را به یاد بسپارد (همراه حافظهٔ پروژه تزریق می‌شود).",
+  "ESC": "ESC",
+  "Each agent has its own model, tools, memory, limits and permissions.": "هر ایجنت مدل، ابزارها، حافظه، محدودیت‌ها و دسترسی‌های خودش را دارد.",
+  "Enable vault (min 8 chars)": "فعال‌سازی گاوصندوق (حداقل ۸ نویسه)",
+  "Estimated (no usage reported)": "تخمینی (مصرفی گزارش نشده)",
+  "Every model call is logged locally with input, output, cached tokens and cost.": "هر فراخوانی مدل با ورودی، خروجی، توکن‌های کش‌شده و هزینه به‌صورت محلی ثبت می‌شود.",
+  "Every tool call (arguments, output, errors, duration) is logged here.": "هر فراخوانی ابزار (آرگومان‌ها، خروجی، خطاها، مدت زمان) اینجا ثبت می‌شود.",
+  "Everything you generate is saved locally.": "همه‌چیز به‌صورت محلی ذخیره می‌شود.",
+  "Fit": "جای‌گیری",
+  "Global (available everywhere)": "سراسری (در همه‌جا در دسترس)",
+  "Import skill file": "ورود فایل مهارت",
+  "Index more (600)": "نمایه‌سازی بیشتر (۶۰۰)",
+  "Injected into the agent's prompt (max ~1800 chars used). Skills are guidance only and never grant permissions.": "در پرامپت ایجنت تزریق می‌شود (حداکثر حدود ۱۸۰۰ نویسه استفاده می‌شود). مهارت‌ها فقط راهنما هستند و هرگز دسترسی نمی‌دهند.",
+  "No": "خیر",
+  "No providers yet": "هنوز سرویس‌دهنده‌ای نیست",
+  "No skills yet — create or import one in Skills & Tools.": "هنوز مهارتی نیست — در «مهارت‌ها و ابزارها» یکی بسازید یا وارد کنید.",
+  "Only efforts the model really supports, e.g. low,medium,high,xhigh,max": "فقط سطح‌های تلاشی که مدل واقعاً پشتیبانی می‌کند، مثلاً low,medium,high,xhigh,max",
+  "Only relevant chunks are sent to the model (retrieved from the local index), never the whole repository.": "فقط بخش‌های مرتبط به مدل فرستاده می‌شود (بازیابی از نمایهٔ محلی)، هرگز کل مخزن.",
+  "Open URL": "باز کردن نشانی",
+  "Opt-in. Lets agents read pages blocked by CORS — the URL is sent to Jina.": "اختیاری. به ایجنت‌ها اجازه می‌دهد صفحه‌هایی را که CORS مسدود کرده بخوانند — نشانی به Jina فرستاده می‌شود.",
+  "Propose patch (diff only)": "پیشنهاد وصله (فقط diff)",
+  "Read-only (blocks every tool that writes)": "فقط‌خواندنی (هر ابزاری که می‌نویسد مسدود می‌شود)",
+  "Reader": "خواننده",
+  "Reports are saved automatically after each run.": "گزارش‌ها پس از هر اجرا خودکار ذخیره می‌شوند.",
+  "Requests only — the agent must already have these tools enabled.": "فقط درخواست است — ایجنت باید از پیش این ابزارها را فعال داشته باشد.",
+  "Routes simple work one tier lower": "کارهای ساده را یک سطح پایین‌تر مسیریابی می‌کند",
+  "Save & resend": "ذخیره و ارسال دوباره",
+  "Scheduled (active session)": "زمان‌بندی‌شده (نشست فعال)",
+  "Search, browser & GitHub": "جستجو، مرورگر و GitHub",
+  "Select a file to view it (read-only).": "یک فایل انتخاب کنید تا نمایش داده شود (فقط‌خواندنی).",
+  "Spends a few tokens on a cheap model to improve condensed history (off = free local summaries)": "چند توکن روی یک مدل ارزان خرج می‌کند تا تاریخچهٔ فشرده بهتر شود (خاموش = خلاصه‌های محلی و رایگان)",
+  "Start from a template (Research, Coding, Reviewer, QA…) or build one from scratch.": "از یک قالب شروع کنید (پژوهش، کدنویسی، بازبین، تضمین کیفیت…) یا از صفر بسازید.",
+  "Switches layout direction (RTL/LTR) too": "جهت چیدمان (راست‌به‌چپ/چپ‌به‌راست) را هم عوض می‌کند",
+  "Symbol, concept or file name (local index)": "نماد، مفهوم یا نام فایل (نمایهٔ محلی)",
+  "Sync:": "همگام‌سازی:",
+  "Tabs / clicks / forms (CDP) — unavailable": "تب‌ها / کلیک‌ها / فرم‌ها (CDP) — در دسترس نیست",
+  "Tavily": "Tavily",
+  "Tavily key": "کلید Tavily",
+  "Use": "استفاده",
+  "Use a model ID not listed (e.g. gpt-6.3-astra)": "از شناسهٔ مدلی خارج از فهرست استفاده کنید (مثلاً gpt-6.3-astra)",
+  "Uses POST /images/generations (and /images/edits with a reference). Needs a provider that offers image models.": "از POST /images/generations (و با تصویر مرجع /images/edits) استفاده می‌کند. به سرویس‌دهنده‌ای نیاز دارد که مدل تصویر ارائه دهد.",
+  "Voice output": "خروجی صوتی",
+  "Wikipedia": "ویکی‌پدیا",
+  "Yes": "بله",
+  "always asks": "همیشه می‌پرسد",
+  "read-only": "فقط‌خواندنی",
+  "writes": "می‌نویسد",
+  "https only. Calls always need your approval and are subject to the target's CORS policy.": "فقط https. فراخوانی‌ها همیشه نیازمند تأیید شما هستند و تابع سیاست CORS مقصد‌اند.",
+  "owner/name or https://github.com/owner/name": "owner/name یا https://github.com/owner/name",
+  "e.g. Markdown with sections; JSON; bullet list": "مثلاً Markdown با بخش‌ها؛ JSON؛ فهرست گلوله‌ای",
+  "e.g. gpt-4o-mini-tts": "مثلاً gpt-4o-mini-tts",
+  "e.g. whisper-1": "مثلاً whisper-1",
+  "sk-…": "sk-…",
+  "src/index.ts": "src/index.ts",
+  "model-id": "شناسهٔ-مدل",
+  "reference": "مرجع",
+  "stream usage": "مصرف جریانی",
+  "dash ids": "شناسه‌های خط‌تیره‌ای",
+
+  /* ---------------- additions 2 ---------------- */
+  "actual": "واقعی",
+  "approval": "تأیید",
+  "args": "آرگومان‌ها",
+  "capabilities unknown": "توانمندی‌ها نامشخص",
+  "cost": "هزینه",
+  "estimated": "تخمینی",
+  "fetch": "واکشی",
+  "imported · untrusted": "واردشده · نامطمئن",
+  "in chat.": "در گفتگو.",
+  "input": "ورودی",
+  "json": "JSON",
+  "key loaded": "کلید بارگذاری شد",
+  "local-first": "محلی‌محور",
+  "no key": "بدون کلید",
+  "no key in memory": "کلیدی در حافظه نیست",
+  "none. Use export/import.": "هیچ‌کدام. از برون‌بری/درون‌بری استفاده کنید.",
+  "not readable": "خوانا نیست",
+  "or": "یا",
+  "output": "خروجی",
+  "policy not acknowledged": "سیاست تأیید نشده",
+  "reasoning": "استدلال",
+  "summary active": "خلاصه فعال",
+  "tools": "ابزارها",
+  "understanding": "درک",
+  "untrusted input": "ورودی نامطمئن",
+  "vision": "بینایی",
+
+  /* ---------------- toasts ---------------- */
+  "Keep at least one project": "حداقل یک پروژه باید باقی بماند",
+  "Restored": "بازیابی شد",
+  "Token budget warning": "هشدار بودجهٔ توکن",
+  "Conversation is short; nothing to summarise": "گفتگو کوتاه است؛ چیزی برای خلاصه‌سازی نیست",
+  "Summarised {n} earlier messages": "{n} پیام پیشین خلاصه شد",
+  "“{title}” deleted": "«{title}» حذف شد",
+  "Pull request #{n} created": "درخواست ادغام #{n} ساخته شد",
+  "Imported “{name}” as untrusted guidance — review it before assigning": "«{name}» به‌عنوان راهنمای نامطمئن وارد شد — پیش از واگذاری آن را بازبینی کنید",
+  "That connection already exists": "این اتصال از قبل وجود دارد",
+  "That would create a cycle. Use a Feedback edge for loops.": "این کار یک چرخه می‌سازد؛ برای حلقه‌ها از یال بازخورد استفاده کنید.",
+  "Describe the objective first": "ابتدا هدف را توصیف کنید",
+  "Repository indexed locally": "مخزن به‌صورت محلی نمایه شد",
+  "Saved": "ذخیره شد",
+  "Deleted": "حذف شد",
+  "Headers must be JSON": "هدرها باید JSON باشند",
+  "Model added": "مدل اضافه شد",
+  "Provider added": "سرویس‌دهنده اضافه شد",
+  "Vault enabled — keys are now saved encrypted": "گاوصندوق فعال شد — کلیدها اکنون رمزگذاری‌شده ذخیره می‌شوند",
+  "All keys deleted": "همهٔ کلیدها حذف شدند",
+  "Choose a model first": "ابتدا یک مدل انتخاب کنید",
+  "Choose an image": "یک تصویر انتخاب کنید",
+  "API key stored for this session": "کلید API برای این نشست ذخیره شد (گاوصندوق رمزگذاری‌شده)",
+  "API key stored for this session (encrypted vault)": "کلید API برای این نشست ذخیره شد (گاوصندوق رمزگذاری‌شده)",
+
+  /* ---------------- additions 3 ---------------- */
+  "ctx": "زمینه",
+  "ctx unknown": "زمینه نامشخص",
+  "Unknown": "نامشخص",
+  "context": "زمینه",
+  "{n} tasks": "{n} کار",
+
+  /* ---------------- additions 4 ---------------- */
+  "Switch language": "تغییر زبان",
+
+  /* ---------------- additions 5 ---------------- */
+  "Video generation runs as an asynchronous job (submit → poll → download) via the provider's": "تولید ویدیو به‌صورت یک کار ناهمگام (ثبت ← پیگیری ← دانلود) از طریق",
+  "API (OpenAI-style, e.g. Sora). Providers without that API are not supported — nothing is simulated.": "API ارائه‌دهنده انجام می‌شود (سبک OpenAI، مثلاً Sora). ارائه‌دهندگانی که این API را ندارند پشتیبانی نمی‌شوند — هیچ‌چیز شبیه‌سازی نمی‌شود.",
+  "No Nexus server exists: keys and data stay in this browser. Calls are made directly from your browser, so a provider must allow": "هیچ سرور Nexus وجود ندارد: کلیدها و داده‌ها در همین مرورگر می‌مانند. فراخوانی‌ها مستقیم از مرورگر شما انجام می‌شود، پس ارائه‌دهنده باید",
+  "for browser clients. If a connection fails with a network/CORS error, that provider does not support direct browser access.": "را برای کلاینت‌های مرورگری مجاز کند. اگر اتصال با خطای شبکه/CORS شکست بخورد، آن ارائه‌دهنده دسترسی مستقیم از مرورگر را پشتیبانی نمی‌کند.",
+  "I understand that requests and responses sent to this provider are retained by it, and I will not send private or confidential data.": "می‌دانم که درخواست‌ها و پاسخ‌های ارسالی به این ارائه‌دهنده نزد خودش نگهداری می‌شوند و داده‌های خصوصی یا محرمانه ارسال نخواهم کرد.",
+  "← Back to chat": "← بازگشت به گفتگو",
+  "Create agents first (Agents → Templates).": "ابتدا ایجنت بسازید (ایجنت‌ها ← قالب‌ها).",
+  "Run history appears here: per-agent status, model, tokens, tool calls and approvals. Failed runs can be resumed.": "تاریخچه اجرا اینجا نمایش داده می‌شود: وضعیت هر ایجنت، مدل، توکن‌ها، فراخوانی ابزارها و تأییدها. اجراهای ناموفق قابل ادامه هستند.",
+  "Templates are copied; edit everything afterwards.": "قالب‌ها کپی می‌شوند؛ بعد از آن همه‌چیز را ویرایش کنید.",
+  "Content produced by models, web pages or repositories can never approve actions by itself. Only you can.": "محتوایی که مدل‌ها، صفحه‌های وب یا مخزن‌ها تولید می‌کنند هرگز نمی‌تواند خودش کنشی را تأیید کند. فقط شما می‌توانید.",
+  "Index the repository first. Search is local (BM25 + symbol boost) — nothing is sent to a model.": "ابتدا مخزن را نمایه کنید. جستجو محلی است (BM25 + تقویت نماد) — هیچ‌چیز به مدل فرستاده نمی‌شود.",
+  "choose branch…": "انتخاب شاخه…",
+  "working…": "در حال کار…",
+  "Requests are blocked once the last 24 h exceed this amount. Per-provider budgets are in Providers.": "پس از عبور هزینهٔ ۲۴ ساعت گذشته از این مبلغ، درخواست‌ها مسدود می‌شوند. بودجهٔ هر ارائه‌دهنده در بخش ارائه‌دهندگان است.",
+  "Manage tools & skills →": "مدیریت ابزارها و مهارت‌ها ←",
+  "Use a fine-grained token limited to the repositories you need: “Contents: read” (add “write” + “Pull requests” only if you want to open PRs — each write still asks for approval).": "از یک توکن ریزدانه که به مخزن‌های موردنیاز محدود شده استفاده کنید: «Contents: read» (تنها اگر می‌خواهید PR بسازید، «write» و «Pull requests» را اضافه کنید — هر نوشتن باز هم تأیید می‌خواهد).",
+  "By default API keys exist only in memory and vanish on reload. You can persist them encrypted (PBKDF2 → AES-GCM) with a passphrase that is never stored. Local encryption cannot protect against malicious scripts running in this page — keep the site origin clean.": "به‌طور پیش‌فرض کلیدهای API فقط در حافظه‌اند و با بازخوانی پاک می‌شوند. می‌توانید آن‌ها را رمزگذاری‌شده (PBKDF2 ← AES-GCM) با عبارت عبوری که هرگز ذخیره نمی‌شود نگه دارید. رمزگذاری محلی در برابر اسکریپت‌های مخرب اجراشده در همین صفحه محافظت نمی‌کند — مبدأ سایت را پاکیزه نگه دارید.",
+  "Exports never contain API keys, GitHub or search tokens. There is no sync: move your workspace between devices with export/import.": "برون‌بری‌ها هرگز کلید API، توکن GitHub یا توکن جستجو را در بر نمی‌گیرند. همگام‌سازی وجود ندارد: فضای کار را با برون‌بری/درون‌بری بین دستگاه‌ها جابه‌جا کنید.",
+  "Token counts without provider usage data are estimates and are labelled as such.": "شمارش توکن بدون دادهٔ مصرف ارائه‌دهنده تخمینی است و همان‌طور برچسب می‌خورد.",
+  "Only Wikipedia is searched until you add a Tavily key in Settings → Search. Results from a single source cannot be cross-verified.": "تا زمانی که کلید Tavily را در تنظیمات ← جستجو اضافه نکنید، فقط ویکی‌پدیا جستجو می‌شود. نتایج یک منبع واحد را نمی‌توان به‌صورت متقابل راستی‌آزمایی کرد.",
+  "Keys live in memory for this session only. Enable the encrypted vault in Settings → Privacy to keep them across reloads.": "کلیدها فقط برای این نشست در حافظه می‌مانند. برای نگه‌داشتن آن‌ها پس از بازخوانی، گاوصندوق رمزگذاری‌شده را در تنظیمات ← حریم خصوصی فعال کنید.",
+  "No models. Press “Fetch models” or add an ID manually.": "هیچ مدلی نیست. «واکشی مدل‌ها» را بزنید یا یک شناسه به‌صورت دستی اضافه کنید.",
+  "Convert “.” to “-” in model ids": "تبدیل «.» به «-» در شناسهٔ مدل‌ها",
+  ", or use": ", یا از",
+
+  /* ---------------- additions 6 ---------------- */
+  ": happens in Chat — attach a file to a model that declares the capability (shown as badges in the model picker).": "‏: در گفتگو انجام می‌شود — فایلی را به مدلی پیوست کنید که این توانمندی را اعلام کرده است (در انتخاب‌گر مدل با نشان نمایش داده می‌شود).",
+  "and therefore only works for sites that allow CORS (or through the opt-in reader in Settings). For real automation, a future optional extension or a browser-automation provider API would be required.": "و بنابراین فقط برای سایت‌هایی کار می‌کند که CORS را مجاز می‌کنند (یا از طریق خوانندهٔ اختیاری در تنظیمات). برای اتوماسیون واقعی، یک افزونهٔ اختیاری یا API اتوماسیون مرورگر لازم است.",
+  "providers that do not allow browser requests cannot be called directly (no proxy is included on purpose).": "ارائه‌دهندگانی که درخواست‌های مرورگری را مجاز نمی‌کنند مستقیماً قابل فراخوانی نیستند (هیچ پراکسی‌ای عمداً گنجانده نشده است).",
+  "— a web page cannot control tabs. Page reading works via fetch (CORS-limited) or the optional reader.": "— یک صفحهٔ وب نمی‌تواند تب‌ها را کنترل کند. خواندن صفحه با fetch (محدود به CORS) یا خوانندهٔ اختیاری کار می‌کند.",
+  "Image, audio and video": "تصویر، صدا و ویدیو",
+  ": they are stored as text, HTML is stripped, they can only add prompt guidance, and installing one never grants tool access. Permissions stay under the Permission Manager.": "‏: به‌صورت متن ذخیره می‌شوند، HTML حذف می‌شود، فقط می‌توانند راهنمای پرامپت اضافه کنند و نصب یکی هرگز دسترسی ابزار نمی‌دهد. دسترسی‌ها زیر نظر مدیر دسترسی می‌مانند.",
+  "agents in this project · no artificial limit": "ایجنت در این پروژه · بدون سقف مصنوعی",
+  "read-only by default": "پیش‌فرض فقط‌خواندنی",
+  "Connect GitHub repositories (public, or private with your token)": "اتصال مخزن‌های GitHub (عمومی، یا خصوصی با توکن شما)",
+  "Search provider:": "ارائه‌دهندهٔ جستجو:",
+  "Wikipedia (limited)": "ویکی‌پدیا (محدود)",
+
+  /* ---------------- additions 7 ---------------- */
+  "Actual figures come from provider usage reports; estimates are labelled": "ارقام واقعی از گزارش‌های مصرف ارائه‌دهنده می‌آیند؛ تخمین‌ها برچسب می‌خورند",
+  "Bring your own API keys · requests go straight from your browser to the provider": "کلیدهای API خودتان را بیاورید · درخواست‌ها مستقیم از مرورگر شما به ارائه‌دهنده می‌روند",
+  "Everything is stored locally in this browser": "همه‌چیز به‌صورت محلی در همین مرورگر ذخیره می‌شود",
+  "Extend agents with reusable instructions and governed tools": "ایجنت‌ها را با دستورهای قابل استفادهٔ مجدد و ابزارهای تحت نظارت گسترش دهید",
+  "Image, video and audio through your connected providers": "تصویر، ویدیو و صدا از طریق ارائه‌دهندگان متصل شما",
 };
+
 const dicts: Record<Lang, Record<string, string>> = { en: {}, fa };
-export const translate = (lang: Lang, k: string) => dicts[lang][k] ?? k;
+/**
+ * The language the chrome is currently rendered in. Formatters and background
+ * helpers cannot read the store, so they resolve digits through this. It is
+ * updated on every `translate` call, which happens on each render of any
+ * localized component — cheap and always current.
+ */
+let activeLang: Lang = "en";
+export const activeLangOf = () => activeLang;
+export const setActiveLang = (lang: Lang) => { activeLang = lang; };
+
+export const translate = (lang: Lang, k: string) => {
+  activeLang = lang;
+  return dicts[lang][k] ?? k;
+};
+
+/** Persian-Arabic digits, so readouts match the language of the interface. */
+export const digits = (value: string, lang: Lang = activeLang) =>
+  lang === "fa" ? value.replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]) : value;
 export const dirOf = (lang: Lang) => (lang === "fa" ? "rtl" : "ltr");
+
+/**
+ * Template-aware translation: looks the English template up as a key, then
+ * substitutes `{name}` placeholders. Persian sentences may reorder the
+ * placeholders, which a simple split/join cannot express.
+ */
+export function tp(lang: Lang, template: string, values: Record<string, string | number>): string {
+  const out = translate(lang, template);
+  return out.replace(/\{(\w+)\}/g, (m, k) => (k in values ? String(values[k]) : m));
+}
+
+/** Locale used for dates and numbers; Persian renders its own digits. */
+export const localeOf = (lang: Lang) => (lang === "fa" ? "fa-IR" : "en-US");

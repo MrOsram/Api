@@ -155,3 +155,37 @@ input, textarea, select, button { font: inherit; color: inherit; }
 /* wide tables scroll instead of squeezing their columns into unreadable slivers */
 .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .table-scroll table { min-width: 720px; }
+
+/* ---- Persian typography ---------------------------------------------------
+   Vazirmatn has no uppercase forms, and the wide tracking that gives Latin
+   designation labels their look tears Persian letter joins apart. So in Persian
+   the labels and headings fall back to the text face with neutral tracking,
+   line height opens up for the taller ascenders, and anything that is genuinely
+   code keeps the mono face but isolates its direction so a Latin identifier
+   dropped into a Persian paragraph cannot reorder the words around it. */
+html[lang="fa"] .mlabel {
+  font-family: var(--font-fa);
+  letter-spacing: 0;
+  text-transform: none;
+  font-weight: 500;
+  font-size: 0.7rem;
+}
+html[lang="fa"] .cond { font-family: var(--font-fa); letter-spacing: 0; }
+html[lang="fa"] .prose-msg { line-height: 1.9; }
+html[lang="fa"] .prose-msg h1,
+html[lang="fa"] .prose-msg h2,
+html[lang="fa"] .prose-msg h3 { font-family: var(--font-fa); letter-spacing: 0; }
+html[lang="fa"] input,
+html[lang="fa"] textarea,
+html[lang="fa"] select,
+html[lang="fa"] button { letter-spacing: normal; }
+html[lang="fa"] .prose-msg code,
+html[lang="fa"] .prose-msg pre,
+html[lang="fa"] .mono { unicode-bidi: isolate; }
+/* Persian digits line up better with proportional faces */
+html[lang="fa"] .mlabel,
+html[lang="fa"] .mono { font-variant-numeric: normal; }
+
+/* numeric readouts stay tabular even in Persian so columns don't jitter */
+html[lang="fa"] .mlabel,
+html[lang="fa"] .mono { font-variant-numeric: tabular-nums; }

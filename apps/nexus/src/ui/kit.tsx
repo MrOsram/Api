@@ -1,11 +1,16 @@
 import { useEffect, useId, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { cn } from "../utils/cn";
 import { useStore } from "../state/store";
-import { translate } from "../core/i18n";
+import { localeOf, translate } from "../core/i18n";
 
 export function useT() {
   const lang = useStore((s) => s.settings.lang);
   return (k: string) => translate(lang, k);
+}
+
+/** BCP-47 locale for Persian/Latin digits in dates, times and numbers. */
+export function useLocale() {
+  return localeOf(useStore((s) => s.settings.lang));
 }
 
 const P: Record<string, string> = {
@@ -88,6 +93,7 @@ export function Badge({ children, tone = "neutral", className }: { children: Rea
 }
 
 export function Modal({ open, onClose, title, children, wide, footer }: { open: boolean; onClose: () => void; title: string; children: ReactNode; wide?: boolean; footer?: ReactNode }) {
+  const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -104,7 +110,7 @@ export function Modal({ open, onClose, title, children, wide, footer }: { open: 
         className={cn("fade-up flex max-h-[92dvh] w-full flex-col border border-line bg-panel shadow-2xl max-sm:rounded-t-2xl max-sm:pb-[env(safe-area-inset-bottom)] sm:rounded-2xl", wide ? "sm:max-w-3xl" : "sm:max-w-lg")}>
         <div className="flex items-center justify-between border-b border-line px-4 py-3 sm:px-5 sm:py-3.5">
           <h2 className="text-[15px] font-semibold">{title}</h2>
-          <IconBtn n="x" label="Close" onClick={onClose} className="max-sm:size-9" />
+          <IconBtn n="x" label={t("Close")} onClick={onClose} className="max-sm:size-9" />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">{children}</div>
         {footer && <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-line px-4 py-3 sm:px-5">{footer}</div>}

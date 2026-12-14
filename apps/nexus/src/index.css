@@ -75,3 +75,21 @@ html[data-reduced="1"] *, html[data-reduced="1"] *::before { animation: none !im
 /* horizontal scrollers on touch should not show a scrollbar */
 .scrollbar-none { scrollbar-width: none; }
 .scrollbar-none::-webkit-scrollbar { display: none; }
+
+/* ---- Persian typography ---------------------------------------------------
+   Vazirmatn is not Inter: it has no uppercase forms, and the wide tracking used
+   for Latin eyebrow labels breaks Persian letter joins. In Persian the labels
+   keep their weight but drop tracking and casing, body copy opens up for taller
+   ascenders, and Latin identifiers inside a Persian sentence are bidi-isolated
+   so a model id cannot reorder the words around it. */
+html[lang="fa"] { --font-sans: "Vazirmatn", "Inter", "Segoe UI", system-ui, Tahoma, sans-serif; }
+html[lang="fa"] .tracking-wide,
+html[lang="fa"] .tracking-wider,
+html[lang="fa"] .tracking-widest { letter-spacing: 0; }
+html[lang="fa"] .uppercase { text-transform: none; }
+html[lang="fa"] .prose-msg { line-height: 1.95; }
+html[lang="fa"] .prose-msg code,
+html[lang="fa"] .prose-msg pre,
+html[lang="fa"] .font-mono { unicode-bidi: isolate; }
+html[lang="fa"] .prose-msg table { font-size: 0.9em; }
+html[lang="fa"] h1, html[lang="fa"] h2, html[lang="fa"] h3 { letter-spacing: 0; }

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useT } from '../lib/useT';
 import { useWorkspace } from '../store';
 import { generateImage, streamChat, ProviderError } from '../lib/api';
 import { KeyVault } from '../lib/storage';
@@ -13,6 +14,7 @@ type Tab = 'github' | 'research' | 'media';
 interface GhFile { path: string; type: string; size?: number }
 
 function GitHubTab() {
+  const T = useT();
   const { s } = useWorkspace();
   const [token, setToken] = useState('');
   const [slug, setSlug] = useState('');
@@ -78,17 +80,17 @@ function GitHubTab() {
         </p>
       </div>
 
-      <Panel title="Repository" code="GIT-01"
-        right={<Chip tone="ok">READ-ONLY</Chip>}>
+      <Panel title={T("Repository")} code="GIT-01"
+        right={<Chip tone="ok">{T("READ-ONLY")}</Chip>}>
         <div className="flex flex-wrap items-end gap-2">
-          <Field label="OWNER/REPO[#BRANCH]" className="min-w-[240px] flex-1">
-            <Input className="mono" value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="facebook/react" />
+          <Field label={T("OWNER/REPO[#BRANCH]")} className="min-w-[240px] flex-1">
+            <Input className="mono" value={slug} onChange={(e) => setSlug(e.target.value)} placeholder={T("facebook/react")} />
           </Field>
-          <Field label="PERSONAL ACCESS TOKEN" className="min-w-[240px] flex-1">
-            <Input type="password" className="mono" value={token} onChange={(e) => setToken(e.target.value)} placeholder="ghp_… (session memory only)" autoComplete="off" />
+          <Field label={T("PERSONAL ACCESS TOKEN")} className="min-w-[240px] flex-1">
+            <Input type="password" className="mono" value={token} onChange={(e) => setToken(e.target.value)} placeholder={T("ghp_… (session memory only)")} autoComplete="off" />
           </Field>
-          <Btn variant="primary" onClick={() => void load()} disabled={status.busy}>{status.busy ? 'LOADING…' : 'LOAD REPOSITORY'}</Btn>
-          <Btn onClick={() => setPending('write')}>WRITE (GATED)</Btn>
+          <Btn variant="primary" onClick={() => void load()} disabled={status.busy}>{status.busy ? T('LOADING…') : T('LOAD REPOSITORY')}</Btn>
+          <Btn onClick={() => setPending('write')}>{T("WRITE (GATED)")}</Btn>
         </div>
         {status.msg && (
           <div className={cx('mt-2 border px-2.5 py-1.5 text-[0.78rem]', status.ok ? 'border-ok/50 bg-ok/8 text-ok' : 'border-signal/50 bg-signal/8 text-signal')}>
@@ -98,8 +100,8 @@ function GitHubTab() {
       </Panel>
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-        <Panel title="File tree" code="GIT-TR" right={<span className="mlabel">{files.length} FILES</span>} className="max-h-[440px]">
-          <Input className="mb-2" placeholder="Filter paths…" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <Panel title={T("File tree")} code="GIT-TR" right={<span className="mlabel">{files.length} FILES</span>} className="max-h-[440px]">
+          <Input className="mb-2" placeholder={T("Filter paths…")} value={filter} onChange={(e) => setFilter(e.target.value)} />
           <ul className="max-h-[330px] space-y-0.5 overflow-y-auto">
             {visible.map((f) => (
               <li key={f.path}>
@@ -108,8 +110,8 @@ function GitHubTab() {
                 </button>
               </li>
             ))}
-            {!files.length && <li className="py-6 text-center text-[0.78rem] text-inkf">Load a repository to see its tree. Public repos work without a token.</li>}
-            {filter && visible.length >= 400 && <li className="mlabel px-1 py-2">SHOWING FIRST 400 MATCHES — NARROW THE FILTER</li>}
+            {!files.length && <li className="py-6 text-center text-[0.78rem] text-inkf">{T("Load a repository to see its tree. Public repos work without a token.")}</li>}
+            {filter && visible.length >= 400 && <li className="mlabel px-1 py-2">{T("SHOWING FIRST 400 MATCHES — NARROW THE FILTER")}</li>}
           </ul>
         </Panel>
 
@@ -117,12 +119,12 @@ function GitHubTab() {
           {content ? (
             <pre className="max-h-[360px] overflow-auto border border-rule bg-panel2 p-3 text-[0.74rem] leading-relaxed">{content}</pre>
           ) : (
-            <div className="py-10 text-center text-[0.78rem] text-inkf">Select a file. Contents are read through the GitHub contents API and treated as untrusted data.</div>
+            <div className="py-10 text-center text-[0.78rem] text-inkf">{T("Select a file. Contents are read through the GitHub contents API and treated as untrusted data.")}</div>
           )}
         </Panel>
       </div>
 
-      <Panel title="Repository AI" code="GIT-AI">
+      <Panel title={T("Repository AI")} code="GIT-AI">
         <p className="mb-2 text-[0.78rem] leading-relaxed text-inks">
           Bind different agents to this repository: an architect for structure, a UI agent for the interface, a coding agent for the patch,
           a reviewer and a QA agent for sign-off. Every change is shown as a diff before anything is written — the write call itself stays
@@ -140,19 +142,20 @@ function GitHubTab() {
 }
 
 function ApprovalGate({ open, kind, onClose, onApprove }: { open: boolean; kind: string; onClose: () => void; onApprove: () => void }) {
+  const T = useT();
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4" onClick={onClose}>
       <div className="w-full max-w-md border border-rule2 bg-panel p-4" onClick={(e) => e.stopPropagation()} role="alertdialog" aria-modal="true">
-        <div className="mb-2 flex items-center gap-2 text-signal"><Icon d={ICONS.alert} size={16} /><span className="mono text-[0.72rem] uppercase tracking-[0.12em]">Approval required</span></div>
+        <div className="mb-2 flex items-center gap-2 text-signal"><Icon d={ICONS.alert} size={16} /><span className="mono text-[0.72rem] uppercase tracking-[0.12em]">{T("Approval required")}</span></div>
         <h3 className="cond mb-1.5 text-lg font-bold uppercase">Confirm {kind} operation</h3>
         <p className="mb-3 text-[0.82rem] leading-relaxed text-inks">
           This action would modify data outside the local workspace. Nothing runs until you approve it, and the agent that requested it
           cannot approve its own request.
         </p>
         <div className="flex justify-end gap-2">
-          <Btn onClick={onClose}>DENY</Btn>
-          <Btn variant="signal" onClick={onApprove}>APPROVE ONCE</Btn>
+          <Btn onClick={onClose}>{T("DENY")}</Btn>
+          <Btn variant="signal" onClick={onApprove}>{T("APPROVE ONCE")}</Btn>
         </div>
       </div>
     </div>
@@ -162,6 +165,7 @@ function ApprovalGate({ open, kind, onClose, onApprove }: { open: boolean; kind:
 /* -------------------------------- Research -------------------------------- */
 
 function ResearchTab() {
+  const T = useT();
   const { s } = useWorkspace();
   const [q, setQ] = useState('');
   const [mode, setMode] = useState<'quick' | 'web' | 'deep'>('quick');
@@ -200,12 +204,12 @@ function ResearchTab() {
   return (
     <div className="space-y-3">
       <div className="border border-rule bg-panel2 p-3 text-[0.78rem] leading-relaxed text-inks">
-        <span className="mlabel me-2 text-blue">HOW THIS WORKS</span>
+        <span className="mlabel me-2 text-blue">{T("HOW THIS WORKS")}</span>
         Deep research runs as a real model call with a research protocol. A plain web page cannot scrape arbitrary origins (CORS), so live
         search only happens when your model exposes a native web-search tool or you supply a search API key below. Nothing is simulated.
       </div>
 
-      <Panel title="Research request" code="RSH-01">
+      <Panel title={T("Research request")} code="RSH-01">
         <div className="mb-2 flex flex-wrap gap-1.5">
           {(['quick', 'web', 'deep'] as const).map((m) => (
             <button key={m} onClick={() => setMode(m)}
@@ -214,21 +218,21 @@ function ResearchTab() {
             </button>
           ))}
         </div>
-        <TextArea rows={3} value={q} onChange={(e) => setQ(e.target.value)} placeholder="What are you researching?" />
+        <TextArea rows={3} value={q} onChange={(e) => setQ(e.target.value)} placeholder={T("What are you researching?")} />
         <div className="mt-2 flex items-center gap-2">
           <Btn variant="signal" onClick={() => void run()} disabled={busy || !q.trim()}>{busy ? 'RESEARCHING…' : 'RUN RESEARCH'}</Btn>
-          {out && <Btn onClick={() => setOut('')}>CLEAR</Btn>}
+          {out && <Btn onClick={() => setOut('')}>{T("CLEAR")}</Btn>}
           <span className="mlabel">{mode.toUpperCase()} PROTOCOL · SINGLE MODEL · NO DUPLICATE FAN-OUT</span>
         </div>
         {err && <div className="mt-2 border border-signal/50 bg-signal/8 p-2.5 text-[0.78rem] text-signal">{err}</div>}
       </Panel>
 
       {out && (
-        <Panel title="Report" code="RSH-RPT" right={<Btn onClick={() => void navigator.clipboard?.writeText(out)}>COPY</Btn>}>
+        <Panel title={T("Report")} code="RSH-RPT" right={<Btn onClick={() => void navigator.clipboard?.writeText(out)}>{T("COPY")}</Btn>}>
           <div className="prose-msg" dangerouslySetInnerHTML={{ __html: mdToHtml(out) }} />
         </Panel>
       )}
-      {!out && !busy && <Empty title="No research yet" body="Ask a question. The report will show which claims are documented and which are inferred, with sources only where they are certain." />}
+      {!out && !busy && <Empty title={T("No research yet")} body="Ask a question. The report will show which claims are documented and which are inferred, with sources only where they are certain." />}
     </div>
   );
 }
@@ -236,6 +240,7 @@ function ResearchTab() {
 /* --------------------------------- Media ---------------------------------- */
 
 function MediaTab() {
+  const T = useT();
   const { s, pushUsage, set } = useWorkspace();
   const candidates = s.providers.filter((p) => p.endpoints.images && p.keys.length);
   const [pid, setPid] = useState(candidates[0]?.id || '');
@@ -269,55 +274,55 @@ function MediaTab() {
   if (!candidates.length) {
     return (
       <Empty
-        title="No image-capable provider connected"
+        title={T("No image-capable provider connected")}
         body="Image generation only appears when a connected provider exposes an image endpoint. Add an API key under Providers (OpenAI or OpenRouter ship with one), or add a custom provider with an image path — this button will not pretend to work."
-        action={<Btn variant="primary" onClick={() => set((p) => ({ ...p, ui: { ...p.ui, view: 'providers' } }))}>OPEN PROVIDERS</Btn>}
+        action={<Btn variant="primary" onClick={() => set((p) => ({ ...p, ui: { ...p.ui, view: 'providers' } }))}>{T("OPEN PROVIDERS")}</Btn>}
       />
     );
   }
 
   return (
     <div className="space-y-3">
-      <Panel title="Image generation" code="MED-IMG">
+      <Panel title={T("Image generation")} code="MED-IMG">
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <Field label="PROVIDER">
+          <Field label={T("PROVIDER")}>
             <Select value={pid} onChange={(e) => { setPid(e.target.value); setModel(''); }}>
               {candidates.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </Select>
           </Field>
-          <Field label="MODEL">
+          <Field label={T("MODEL")}>
             <Select value={model} onChange={(e) => setModel(e.target.value)}>
-              <option value="">provider default</option>
+              <option value="">{T("provider default")}</option>
               {models.map((m) => <option key={m.id} value={m.id}>{m.id}</option>)}
             </Select>
           </Field>
-          <Field label="SIZE">
+          <Field label={T("SIZE")}>
             <Select value={size} onChange={(e) => setSize(e.target.value)}>
               {['1024x1024', '1024x1792', '1792x1024', '1536x1024', '1024x1536'].map((x) => <option key={x} value={x}>{x}</option>)}
             </Select>
           </Field>
-          <Field label="COUNT" hint={String(n)}>
+          <Field label={T("COUNT")} hint={String(n)}>
             <input type="range" min={1} max={4} value={n} onChange={(e) => setN(Number(e.target.value))} className="mt-2 w-full accent-[var(--color-blue)]" />
           </Field>
-          <Field label="PROMPT" className="md:col-span-2"><TextArea rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Describe the image: subject, light, lens, palette, medium" /></Field>
-          <Field label="NEGATIVE PROMPT" className="md:col-span-2"><Input value={negative} onChange={(e) => setNegative(e.target.value)} placeholder="what to avoid" /></Field>
+          <Field label={T("PROMPT")} className="md:col-span-2"><TextArea rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={T("Describe the image: subject, light, lens, palette, medium")} /></Field>
+          <Field label={T("NEGATIVE PROMPT")} className="md:col-span-2"><Input value={negative} onChange={(e) => setNegative(e.target.value)} placeholder={T("what to avoid")} /></Field>
         </div>
         <div className="mt-3 flex items-center gap-2">
           <Btn variant="signal" onClick={() => void go()} disabled={busy || !prompt.trim()}>{busy ? 'GENERATING…' : 'GENERATE'}</Btn>
-          <span className="mlabel">JOBS POLL UNTIL THE PROVIDER CONFIRMS · CANCEL ANY TIME</span>
+          <span className="mlabel">{T("JOBS POLL UNTIL THE PROVIDER CONFIRMS · CANCEL ANY TIME")}</span>
         </div>
         {err && <div className="mt-2 border border-signal/50 bg-signal/8 p-2.5 text-[0.78rem] text-signal">{err}</div>}
       </Panel>
 
       {imgs.length > 0 && (
-        <Panel title="Results" code="MED-OUT" right={<span className="mlabel">{imgs.length} IMAGES</span>}>
+        <Panel title={T("Results")} code="MED-OUT" right={<span className="mlabel">{imgs.length} IMAGES</span>}>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             {imgs.map((src, i) => (
               <figure key={i} className="border border-rule bg-panel2">
                 <img src={src} alt={`Generated ${i + 1}`} className="aspect-square w-full object-cover" />
                 <figcaption className="flex items-center justify-between px-2 py-1">
                   <span className="mlabel">IMG-{String(i + 1).padStart(2, '0')}</span>
-                  <a href={src} download={`astra-${Date.now()}-${i}.png`} className="mlabel text-blue hover:underline">DOWNLOAD</a>
+                  <a href={src} download={`astra-${Date.now()}-${i}.png`} className="mlabel text-blue hover:underline">{T("DOWNLOAD")}</a>
                 </figcaption>
               </figure>
             ))}
@@ -325,7 +330,7 @@ function MediaTab() {
         </Panel>
       )}
 
-      <Panel title="Video generation" code="MED-VID">
+      <Panel title={T("Video generation")} code="MED-VID">
         <div className="flex items-center gap-3">
           <Chip tone={provider?.endpoints.videos ? 'blue' : 'signal'}>{provider?.endpoints.videos ? 'ENDPOINT CONFIGURED' : 'UNAVAILABLE'}</Chip>
           <p className="text-[0.78rem] text-inks">
@@ -340,13 +345,14 @@ function MediaTab() {
 }
 
 export default function ConnectView() {
+  const T = useT();
   const [tab, setTab] = useState<Tab>('github');
   const { s } = useWorkspace();
   return (
     <div className="flex h-full min-w-0 flex-col bg-panel">
       <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-rule px-4 py-2">
         <div>
-          <div className="mlabel">EXTERNAL SYSTEMS</div>
+          <div className="mlabel">{T("EXTERNAL SYSTEMS")}</div>
           <h1 className="cond text-[1.02rem] font-bold uppercase tracking-[0.04em]">{tr(s.settings.lang, 'view.connect')}</h1>
         </div>
         <span className="flex-1" />

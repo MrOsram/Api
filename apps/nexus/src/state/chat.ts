@@ -1,5 +1,5 @@
 import type { Agent, Attachment, Conversation, MediaRef, Message, ModeId, ToolEvent, Usage } from "../core/types";
-import { getState, patchSettings, setState, toast, uid, update } from "./store";
+import { getState, patchSettings, setState, toast, toastT, uid, update } from "./store";
 import { createConversation, startRun, updateConversation, updateProject } from "./actions";
 import { allTools, toolInstructions } from "../core/tools";
 import { converse, callModel, pickModel, runAgent, usableModels, resolveModel, type ConverseResult } from "../core/runtime";
@@ -196,7 +196,7 @@ export async function summarizeConversation(convId: string) {
   const c = getState().conversations[convId];
   const ctx = buildContext({ messages: toCtx(c.messages, false), budget: 500, priorSummary: c.summary });
   updateConversation(convId, { summary: { text: ctx.summaryText, upTo: ctx.summarizedUpTo } });
-  toast(ctx.droppedCount ? `Summarised ${ctx.droppedCount} earlier messages` : "Conversation is short; nothing to summarise", "ok");
+  if (ctx.droppedCount) toastT("Summarised {n} earlier messages", { n: ctx.droppedCount }, "ok"); else toast("Conversation is short; nothing to summarise", "ok");
 }
 async function refineSummary(convId: string) {
   const c = getState().conversations[convId];

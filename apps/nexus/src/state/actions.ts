@@ -1,5 +1,5 @@
 import type { Agent, Conversation, Graph, ModelCaps, ModelInfo, Project, ProviderConn, RepoRef, Run, Skill } from "../core/types";
-import { getState, patchSettings, remove, setSecret, setState, toast, uid, update } from "./store";
+import { getState, patchSettings, remove, setSecret, setState, toast, toastT, uid, update } from "./store";
 import { clearAll } from "../core/storage";
 import { newConn, mergeLive, modelKey, seedModels, inferKind, knownRef } from "../core/providers/catalog";
 import { ApiError, describeError, listModels, validateEndpoint } from "../core/providers/adapters";
@@ -43,7 +43,7 @@ export function deleteConversation(id: string) {
   remove("conversations", id);
   if (wasActive) patchSettings({ activeConversationId: undefined });
   if (snapshot) {
-    toast(`“${snapshot.title}” deleted`, "info");
+    toastT("“{title}” deleted", { title: snapshot.title }, "info");
     lastUndo = () => {
       setState((s) => ({ conversations: { ...s.conversations, [id]: snapshot } }));
       if (wasActive) patchSettings({ activeConversationId: id });

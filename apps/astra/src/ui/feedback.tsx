@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useT } from '../lib/useT';
 import { cx, Icon, ICONS } from './primitives';
+import { activeLangOf, tp } from '../lib/i18n';
 
 /* ---------------------------------------------------------------------------
    Toasts + an undo slot.
@@ -30,7 +32,9 @@ const emit = () => { for (const l of listeners) l(); };
 
 /** Fire a toast. `undo` is offered as a button and also bound to Ctrl/⌘+Z. */
 export function notify(text: string, tone: ToastTone = 'info', undo?: () => void, ms = 5200) {
-  const entry: Entry = { id: ++seq, text, tone, undo, ms };
+  // callers pass English source copy; the toast resolves it in the active
+  // language so Persian users never see a stray English line in the corner
+  const entry: Entry = { id: ++seq, text: tp(activeLangOf(), text, {}), tone, undo, ms };
   entries = [...entries.slice(-2), entry];
   emit();
   window.setTimeout(() => dismiss(entry.id), ms);
@@ -67,6 +71,7 @@ export function useUndoShortcut() {
 }
 
 export function Toasts() {
+  const T = useT();
   const [items, setItems] = useState<Entry[]>(entries);
   useEffect(() => {
     const l = () => setItems(entries);
@@ -93,10 +98,10 @@ export function Toasts() {
           {t.undo && (
             <button onClick={() => { t.undo!(); dismiss(t.id); }}
               className="mono shrink-0 border border-current/40 px-1.5 py-0.5 text-[0.62rem] uppercase tracking-[0.1em] hover:bg-white/15">
-              undo
+              {T("undo")}
             </button>
           )}
-          <button onClick={() => dismiss(t.id)} aria-label="Dismiss"
+          <button onClick={() => dismiss(t.id)} aria-label={T("Dismiss")}
             className="shrink-0 opacity-70 hover:opacity-100"><Icon d={ICONS.close} size={12} /></button>
         </div>
       ))}
@@ -120,6 +125,7 @@ export interface PaletteAction {
 }
 
 export function CommandPalette({ open, onClose, actions }: { open: boolean; onClose: () => void; actions: PaletteAction[] }) {
+  const T = useT();
   const [q, setQ] = useState('');
   const [i, setI] = useState(0);
   const box = useRef<HTMLDivElement>(null);
@@ -166,15 +172,15 @@ export function CommandPalette({ open, onClose, actions }: { open: boolean; onCl
   let lastGroup = '';
   return (
     <div className="fixed inset-0 z-[70] flex items-start justify-center bg-ink/45 p-3 pt-[max(3rem,10vh)] backdrop-blur-[2px] sm:p-6 sm:pt-[12vh]"
-      onClick={onClose} role="dialog" aria-modal="true" aria-label="Command palette">
+      onClick={onClose} role="dialog" aria-modal="true" aria-label={T("Command palette")}>
       <div ref={box} onKeyDown={onKey} onClick={(e) => e.stopPropagation()}
         className="rise w-full max-w-xl border border-rule2 bg-panel shadow-[0_30px_70px_-30px_rgba(0,0,0,.6)]">
         <div className="flex items-center gap-2 border-b border-rule px-3">
           <Icon d={ICONS.search} size={15} className="text-inkf" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Jump to a view, session, agent or action…"
-            aria-label="Search commands"
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={T("Jump to a view, session, agent or action…")}
+            aria-label={T("Search commands")}
             className="h-11 w-full bg-transparent text-[0.9rem] placeholder:text-inkf focus:outline-none" />
-          <kbd className="mono hidden shrink-0 border border-rule px-1.5 py-0.5 text-[0.6rem] text-inkf sm:block">ESC</kbd>
+          <kbd className="mono hidden shrink-0 border border-rule px-1.5 py-0.5 text-[0.6rem] text-inkf sm:block">{T("ESC")}</kbd>
         </div>
         <ul className="max-h-[min(60vh,26rem)] overflow-y-auto py-1" role="listbox">
           {!list.length && <li className="px-4 py-8 text-center text-[0.82rem] text-inkf">Nothing matches “{q}”.</li>}
@@ -196,7 +202,7 @@ export function CommandPalette({ open, onClose, actions }: { open: boolean; onCl
           })}
         </ul>
         <footer className="flex items-center justify-between border-t border-rule px-3 py-1.5">
-          <span className="mlabel">↑↓ MOVE · ↵ RUN</span>
+          <span className="mlabel">{T("↑↓ MOVE · ↵ RUN")}</span>
           <span className="mlabel">{list.length} RESULT{list.length === 1 ? '' : 'S'}</span>
         </footer>
       </div>

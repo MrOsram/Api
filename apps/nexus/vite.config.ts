@@ -18,7 +18,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), viteSingleFile()],
   // `test` is only understood by the vitest config type; plain vite ignores it.
   test: {
-    exclude: ["**/node_modules/**", "**/dist/**", ...(staged ? [] : ["src/__tests__/phone.astra.test.tsx"])],
+    exclude: ["**/node_modules/**", "**/dist/**", ...(staged ? [] : ["src/__tests__/phone.astra.test.tsx", "src/__tests__/i18n.astra.test.tsx"])],
   } as never,
   resolve: {
     alias: {
