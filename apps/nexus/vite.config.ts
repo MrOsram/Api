@@ -15,7 +15,7 @@ export default defineConfig({
   server: { allowedHosts: [".e2b.app"] },
   // `test` is only understood by the vitest config type; plain vite ignores it.
   test: {
-    exclude: ["**/node_modules/**", "**/dist/**"],
+    exclude: ["**/node_modules/**", "**/dist/**", "backend/**"],
   } as never,
   resolve: {
     alias: {

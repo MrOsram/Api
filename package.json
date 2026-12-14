@@ -7,6 +7,8 @@
   "scripts": {
     "build": "node scripts/build-site.mjs",
     "test": "npm --prefix apps/nexus run test",
-    "dev:nexus": "npm --prefix apps/nexus run dev"
+    "dev:nexus": "npm --prefix apps/nexus run dev",
+    "start:backend": "node apps/nexus/backend/server.mjs",
+    "test:backend": "node --test apps/nexus/backend/server.test.mjs"
   }
 }
