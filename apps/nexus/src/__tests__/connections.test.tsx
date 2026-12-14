@@ -437,6 +437,26 @@ describe("workspace lifecycle", () => {
     expect(getState().secrets["provider:github:" + pid]).toBeUndefined();
     expect(connectionOf("github", pid)).toBeUndefined();
   });
+
+  it("waits for repository and project attachment writes before reporting success", async () => {
+    await ensureBooted();
+    const pid = getState().settings.activeProjectId;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.endsWith("/repos/octocat/demo")) return new Response(JSON.stringify({ full_name: "octocat/demo", default_branch: "main", private: false }), { status: 200 });
+      if (url.includes("/repos/octocat/demo/git/trees/main?recursive=1")) return new Response(JSON.stringify({ tree: [{ path: "README.md", type: "blob", size: 12 }], truncated: false }), { status: 200 });
+      return new Response("{}", { status: 200 });
+    });
+    const { addRepo } = await import("../state/actions");
+    let repoId = "";
+    await act(async () => { repoId = await addRepo("octocat/demo", pid); });
+
+    expect(getState().repos[repoId]?.name).toBe("demo");
+    expect(getState().projects[pid]?.repoId).toBe(repoId);
+    await act(async () => { await boot(); });
+    expect(getState().repos[repoId]?.owner).toBe("octocat");
+    expect(getState().projects[pid]?.repoId).toBe(repoId);
+  });
 });
 
 describe("seed data", () => {
