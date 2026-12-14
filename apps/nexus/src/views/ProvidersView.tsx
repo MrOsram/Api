@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { ModelCaps, ModelInfo, ProviderConn } from "../core/types";
-import { patchSettings, setSecret, toast, useStore } from "../state/store";
+import { flushSecrets, patchSettings, setSecret, toast, useStore } from "../state/store";
 import { addCustomModel, addProvider, removeProvider, testModel, testProvider, updateModel, updateProvider } from "../state/actions";
 import { PRESETS, presetById } from "../core/providers/catalog";
 import { describeError, validateEndpoint } from "../core/providers/adapters";
@@ -57,7 +57,7 @@ function ModelEditor({ m, onClose }: { m: ModelInfo; onClose: () => void }) {
 
 function ProviderCard({ p }: { p: ProviderConn }) {
   const t = useT();
-  const models = useStore((s) => s.models), secret = useStore((s) => s.secrets["provider:" + p.id]), usage = useStore((s) => s.usage), persist = useStore((s) => s.settings.persistSecrets);
+  const models = useStore((s) => s.models), secret = useStore((s) => s.secrets["provider:" + p.id]), usage = useStore((s) => s.usage), persist = useStore((s) => s.settings.persistSecrets && s.vault.exists && !s.vault.locked);
   const [open, setOpen] = useState(false), [key, setKey] = useState(""), [busy, setBusy] = useState(""), [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [edit, setEdit] = useState<ModelInfo | null>(null), [policy, setPolicy] = useState(false), [q, setQ] = useState(""), [newId, setNewId] = useState(""), [tm, setTm] = useState("");
   const [hdr, setHdr] = useState(JSON.stringify(p.headers, null, 1));
@@ -90,7 +90,7 @@ function ProviderCard({ p }: { p: ProviderConn }) {
         <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
           <div><Input type="password" autoComplete="off" spellCheck={false} dir="ltr" value={key} placeholder={secret ? `${t("Saved:")} ${maskKey(secret)} ${t("— paste to replace")}` : t("Paste API key here")} onChange={(e) => setKey(e.target.value)} aria-label={t("API key")} /></div>
         <div className="flex gap-2">
-          <Btn v="primary" disabled={!key.trim()} onClick={() => { setSecret("provider:" + p.id, key.trim()); setKey(""); toast("API key stored for this session" + (persist ? " (encrypted vault)" : ""), "ok"); }}>{t("Save key")}</Btn>
+          <Btn v="primary" disabled={!key.trim()} onClick={async () => { setSecret("provider:" + p.id, key.trim()); setKey(""); if (persist) { try { await flushSecrets(); toast("API key saved in encrypted vault", "ok"); } catch (e) { toast(`Could not save encrypted API key: ${(e as Error).message}`, "error"); } } else toast("API key stored for this session", "ok"); }}>{t("Save key")}</Btn>
           {secret && <Btn v="ghost" onClick={() => setSecret("provider:" + p.id, undefined)}>{t("Remove")}</Btn>}
           </div>
         </div>

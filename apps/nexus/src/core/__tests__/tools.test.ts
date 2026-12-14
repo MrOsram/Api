@@ -317,7 +317,7 @@ describe("skill runner (level 4 really executes)", () => {
     const referenceTool = tools.find((tool) => tool.name === "read_skill_reference_1")!;
     const executeTool = tools.find((tool) => tool.name === "execute_skill_1")!;
     expect(await referenceTool.run({ name: "references/deep.md" }, ctx)).toContain("reference body");
-    const agent = { ...blankAgent(), id: "auto-1", projectId: "p", name: "Auto specialist", tools: ["list_agents", "scan_injection"], permissions: { readOnly: false, approvalRequired: false, restricted: [] } };
+    const agent = { ...blankAgent(), id: "auto-1", projectId: "p", createdAt: Date.now(), name: "Auto specialist", tools: ["list_agents", "scan_injection"], permissions: { readOnly: false, approvalRequired: false, restricted: [] } };
     const result = await executeTool.run({ values: "{}" }, { ...ctx, agent });
     expect(result).toContain("Skill “repo-triage” completed");
     expect(result).toContain("list (list_agents): done");
@@ -332,7 +332,7 @@ describe("skill runner (level 4 really executes)", () => {
   });
   it("accepts the selective step list through the generated runtime tool", async () => {
     const executeTool = skillExecutionTools([skill() as never]).find((tool) => tool.name === "execute_skill_1")!;
-    const agent = { ...blankAgent(), id: "auto-4", projectId: "p", name: "Auto specialist", tools: ["list_agents", "scan_injection"], permissions: { readOnly: false, approvalRequired: false, restricted: [] } };
+    const agent = { ...blankAgent(), id: "auto-4", projectId: "p", createdAt: Date.now(), name: "Auto specialist", tools: ["list_agents", "scan_injection"], permissions: { readOnly: false, approvalRequired: false, restricted: [] } };
     const result = await executeTool.run({ steps: '["scan"]', values: "{}" }, { ...ctx, agent });
     expect(result).toContain("list (list_agents): skipped");
     expect(result).toContain("Not selected for this run.");
@@ -340,12 +340,12 @@ describe("skill runner (level 4 really executes)", () => {
   });
   it("rejects unknown skill step names before executing any step", async () => {
     const executeTool = skillExecutionTools([skill() as never]).find((tool) => tool.name === "execute_skill_1")!;
-    const agent = { ...blankAgent(), id: "auto-3", projectId: "p", name: "Auto specialist", tools: ["list_agents", "scan_injection"], permissions: { readOnly: false, approvalRequired: false, restricted: [] } };
+    const agent = { ...blankAgent(), id: "auto-3", projectId: "p", createdAt: Date.now(), name: "Auto specialist", tools: ["list_agents", "scan_injection"], permissions: { readOnly: false, approvalRequired: false, restricted: [] } };
     await expect(executeTool.run({ steps: '["missing"]' }, { ...ctx, agent })).rejects.toThrow(/Unknown skill step/);
   });
   it("charges skill steps against the generated agent's shared tool budget", async () => {
     const executeTool = skillExecutionTools([skill() as never], undefined, { remaining: 1, perTool: new Map() }).find((tool) => tool.name === "execute_skill_1")!;
-    const agent = { ...blankAgent(), id: "auto-2", projectId: "p", name: "Auto specialist", tools: ["list_agents", "scan_injection"], permissions: { readOnly: false, approvalRequired: false, restricted: [] } };
+    const agent = { ...blankAgent(), id: "auto-2", projectId: "p", createdAt: Date.now(), name: "Auto specialist", tools: ["list_agents", "scan_injection"], permissions: { readOnly: false, approvalRequired: false, restricted: [] } };
     const result = await executeTool.run({ values: "{}" }, { ...ctx, agent });
     expect(result).toContain("list (list_agents): done");
     expect(result).toContain("scan (scan_injection): skipped");

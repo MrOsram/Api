@@ -292,7 +292,15 @@ const fa: Record<string, string> = {
   "Access to {repo} is checked automatically.": "دسترسی به {repo} به‌صورت خودکار بررسی می‌شود.",
 
     "Keep secrets after reload": "نگه‌داشتن کلیدها پس از بازبارگذاری",
-  "On: encrypted with your passphrase and stored in IndexedDB. Off: memory only — closing the tab deletes every key.": "روشن: با گذرواژهٔ شما رمزنگاری و در IndexedDB ذخیره می‌شود. خاموش: فقط حافظه — بستن برگه همهٔ کلیدها را پاک می‌کند.",
+  "On: encrypted with your passphrase and stored in browser storage. Off: memory only — closing the tab deletes every key.": "روشن: با عبارت عبور شما رمزگذاری و در حافظهٔ مرورگر ذخیره می‌شود. خاموش: فقط در حافظهٔ موقت است و با بستن زبانه همهٔ کلیدها حذف می‌شوند.",
+  "Browser storage": "حافظهٔ مرورگر",
+  "IndexedDB": "IndexedDB",
+  "localStorage fallback": "ذخیره‌ساز جایگزین مرورگر",
+  "memory only (browser storage unavailable)": "فقط حافظهٔ موقت؛ ذخیره‌سازی مرورگر در دسترس نیست",
+  "checking…": "در حال بررسی…",
+  "This browser blocks persistent storage. Workspace data and encrypted keys will be lost when the page closes.": "این مرورگر ذخیره‌سازی پایدار را مسدود کرده است. داده‌های فضای کار و کلیدهای رمزگذاری‌شده با بستن صفحه از بین می‌روند.",
+  "Could not save locally": "ذخیرهٔ محلی ممکن نشد",
+  "Retry save": "تلاش دوباره برای ذخیره",
 
     "5,000 requests/hour instead of 60, and private repositories become readable.": "۵٬۰۰۰ درخواست در ساعت به‌جای ۶۰، و مخزن‌های خصوصی خواندنی می‌شوند.",
   "Access is verified at once — a repository the account cannot see is reported, not assumed.": "دسترسی همان لحظه بررسی می‌شود — مخزنی که حساب نمی‌بیند گزارش می‌شود، نه فرض.",
@@ -1076,6 +1084,9 @@ const fa: Record<string, string> = {
   "Describe the objective first": "ابتدا هدف را توصیف کنید",
   "Repository indexed locally": "مخزن به‌صورت محلی نمایه شد",
   "Saved": "ذخیره شد",
+  "Saved to encrypted vault": "در گاوصندوق رمزگذاری‌شده ذخیره شد",
+  "Saved for this session": "برای همین نشست ذخیره شد",
+  "API key saved in encrypted vault": "کلید API در گاوصندوق رمزگذاری‌شده ذخیره شد",
   "Deleted": "حذف شد",
   "Headers must be JSON": "هدرها باید JSON باشند",
   "Model added": "مدل اضافه شد",
@@ -1084,7 +1095,7 @@ const fa: Record<string, string> = {
   "All keys deleted": "همهٔ کلیدها حذف شدند",
   "Choose a model first": "ابتدا یک مدل انتخاب کنید",
   "Choose an image": "یک تصویر انتخاب کنید",
-  "API key stored for this session": "کلید API برای این نشست ذخیره شد (گاوصندوق رمزگذاری‌شده)",
+  "API key stored for this session": "کلید API فقط برای همین نشست ذخیره شد",
   "API key stored for this session (encrypted vault)": "کلید API برای این نشست ذخیره شد (گاوصندوق رمزگذاری‌شده)",
 
   /* ---------------- additions 3 ---------------- */
