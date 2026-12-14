@@ -129,7 +129,7 @@ function ProviderCard({ p }: { p: ProviderConn }) {
       )}
       <div className="space-y-2 border-t border-line pt-3">
         <div className="flex flex-wrap items-center gap-2"><div className="text-sm font-medium">{t("Models")} <span className="text-muted">({all.length})</span></div><Input placeholder={t("Filter…")} value={q} onChange={(e) => setQ(e.target.value)} className="h-8 max-w-48 text-xs" aria-label={t("Filter models")} />
-          <form className="ms-auto flex gap-1.5" onSubmit={(e) => { e.preventDefault(); if (newId.trim()) { addCustomModel(p.id, newId); setNewId(""); toast("Model added", "ok"); } }}><Input dir="ltr" placeholder={t("Add model id (e.g. gpt-6.3-astra)")} value={newId} onChange={(e) => setNewId(e.target.value)} className="h-8 w-56 text-xs" /><Btn s="sm" type="submit" icon="plus">{t("Add")}</Btn></form></div>
+          <form className="ms-auto flex min-w-0 max-w-full flex-wrap gap-1.5" onSubmit={(e) => { e.preventDefault(); if (newId.trim()) { addCustomModel(p.id, newId); setNewId(""); toast("Model added", "ok"); } }}><Input dir="ltr" placeholder={t("Add model id (e.g. gpt-6.3-astra)")} value={newId} onChange={(e) => setNewId(e.target.value)} className="h-8 min-w-0 flex-1 text-xs sm:w-56 sm:flex-none" /><Btn s="sm" type="submit" icon="plus">{t("Add")}</Btn></form></div>
         <div className="max-h-72 divide-y divide-line overflow-y-auto rounded-lg border border-line">
           {list.length === 0 && <div className="p-4 text-center text-xs text-muted">{t("No models. Press “Fetch models” or add an ID manually.")}</div>}
           {list.slice(0, 200).map((m) => (

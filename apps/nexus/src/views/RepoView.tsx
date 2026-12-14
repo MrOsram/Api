@@ -113,7 +113,7 @@ export function RepoView() {
             )}
             {tab === "search" && (
               <div className="space-y-3">
-                <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void indexFor(repo.id).search(q, 12).then(setHits); }}><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Symbol, concept or file name (local index)")} aria-label={t("Search code")} /><Btn type="submit" v="primary" icon="search">{t("Search")}</Btn></form>
+                <form className="flex min-w-0 flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); void indexFor(repo.id).search(q, 12).then(setHits); }}><Input className="min-w-0 flex-1" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("Symbol, concept or file name (local index)")} aria-label={t("Search code")} /><Btn type="submit" v="primary" icon="search">{t("Search")}</Btn></form>
                 {hits.length === 0 && <p className="text-xs text-muted">{t("Index the repository first. Search is local (BM25 + symbol boost) — nothing is sent to a model.")}</p>}
                 {hits.map((h, i) => <div key={i}><div className="mb-1 flex items-center gap-2 text-xs"><code>{h.path}:{h.start}-{h.end}</code><Badge>score {h.score}</Badge><Btn s="sm" v="ghost" onClick={() => void openFile(h.path).then(() => setTab("files"))}>{t("Open")}</Btn></div><CodeBlock code={h.text} lang={h.path.split(".").pop() ?? ""} /></div>)}
               </div>

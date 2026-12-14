@@ -137,8 +137,8 @@ export function AgentsView() {
   const cur = agents[sel] && agents[sel].projectId === pid ? agents[sel] : undefined;
   return (
     <Page title={t("Agents")} sub={`${list.length} ${t("agents in this project · no artificial limit")}`} actions={<><Btn icon="layers" onClick={() => setTpl(true)}>{t("Templates")}</Btn><Btn v="primary" icon="plus" onClick={() => setSel(createAgent(pid))}>{t("Create agent")}</Btn></>}>
-      <div className="flex h-full min-h-[28rem] flex-col md:flex-row">
-        <div className={cn("flex w-full shrink-0 flex-col border-line md:w-80 md:border-e", cur && "hidden md:flex")}>
+      <div className="flex h-full min-h-0 flex-col lg:flex-row">
+        <div className={cn("flex w-full min-w-0 shrink-0 flex-col border-line lg:w-80 lg:border-e", cur && "hidden lg:flex")}>
           <div className="space-y-2 p-3"><Input placeholder={t("Search")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t("Search agents")} />
             <Select value={cat} onChange={(e) => setCat(e.target.value)} aria-label={t("Category")}><option value="">{t("All categories")}</option>{cats.map((c) => <option key={c}>{c}</option>)}</Select></div>
           {list.length === 0 ? <Empty icon="bot" title={t("No agents yet")} hint={t("Start from a template (Research, Coding, Reviewer, QA…) or build one from scratch.")} action={<Btn v="primary" onClick={() => setTpl(true)}>{t("Browse templates")}</Btn>} /> : (
@@ -151,7 +151,7 @@ export function AgentsView() {
           )}
         </div>
         <div className="min-w-0 flex-1 overflow-y-auto">
-          {cur ? <><div className="px-4 pt-3 md:hidden"><Btn s="sm" v="ghost" onClick={() => setSel("")}>← {t("Agents")}</Btn></div><Editor key={cur.id} a={cur} /></> : <Empty icon="bot" title={t("Select or create an agent")} hint={t("Each agent has its own model, tools, memory, limits and permissions.")} />}
+          {cur ? <><div className="px-4 pt-3 lg:hidden"><Btn s="sm" v="ghost" onClick={() => setSel("")}>← {t("Agents")}</Btn></div><Editor key={cur.id} a={cur} /></> : <Empty icon="bot" title={t("Select or create an agent")} hint={t("Each agent has its own model, tools, memory, limits and permissions.")} />}
         </div>
       </div>
       <Modal open={tpl} onClose={() => setTpl(false)} wide title={t("Agent templates")}>

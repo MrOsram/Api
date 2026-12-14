@@ -41,6 +41,7 @@ describe("Aroman responsive layout", () => {
         window.dispatchEvent(new Event("resize"));
       });
       expect(document.documentElement.dir).toBe(width === 375 ? "rtl" : "ltr");
+      if (width === 768) expect(el.querySelector('button[aria-label="Open menu"]'), "tablet navigation stays in the drawer until the desktop layout fits").toBeTruthy();
       for (const view of ["chat", "agents", "graph", "skills", "repo", "research", "media", "providers", "usage", "commander", "settings"]) {
         await act(async () => { patchSettings({ view }); });
         await tick();
