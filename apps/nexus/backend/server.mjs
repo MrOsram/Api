@@ -105,27 +105,48 @@ async function executeTask(task, agents, projectId, providerKeys) {
   // Build system prompt for the agent
   const systemPrompt = `You are ${agent.name}, a ${agent.role || 'helpful assistant'}.\n\n${agent.description || ''}\n\n${task.objective || ''}\n\n${task.instructions || ''}\n\n${task.constraints ? 'Constraints: ' + task.constraints : ''}\n\nOutput format: ${task.outputFormat || 'Provide a clear, concise response.'}`;
   
-  // Call the model
-  const result = await serverCallModel(
-    providerId,
-    apiKey,
-    agent.model || 'gpt-4o',
-    [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: task.objective || task.description || 'Execute this task.' },
-    ],
-    4096
-  );
+  // Call the model with retry logic
+  const maxRetries = task.retries ?? 2;
+  let lastError = null;
   
-  return {
-    taskId: task.id,
-    agentId: task.agentId,
-    result: result.text,
-    summary: result.text.slice(0, 500),
-    decision: 'approved',
-    usage: result.usage,
-    completedAt: new Date().toISOString(),
-  };
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const result = await serverCallModel(
+        providerId,
+        apiKey,
+        agent.model || 'gpt-4o',
+        [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: task.objective || task.description || 'Execute this task.' },
+        ],
+        4096
+      );
+      
+      return {
+        taskId: task.id,
+        agentId: task.agentId,
+        result: result.text,
+        summary: result.text.slice(0, 500),
+        decision: 'approved',
+        usage: result.usage,
+        completedAt: new Date().toISOString(),
+        attempts: attempt + 1,
+      };
+    } catch (err) {
+      lastError = err;
+      // Don't retry on auth errors or client errors
+      if (err.message.includes('401') || err.message.includes('403') || err.message.includes('Invalid token')) {
+        throw err; // Don't retry auth errors
+      }
+      if (attempt < maxRetries) {
+        // Wait before retry (exponential backoff)
+        await new Promise(resolve => setTimeout(resolve, 1000 * Math.pow(2, attempt)));
+      }
+    }
+  }
+  
+  // All retries exhausted
+  throw lastError || new Error('Task execution failed after all retries');
 }
 
 async function executeRun(runningRun) {
@@ -147,60 +168,210 @@ async function executeRun(runningRun) {
       throw new Error('No provider API keys configured on server. Use POST /v1/server/config to set miarouterApiKey or coarenaApiKey, or set environment variables.');
     }
     
-    const agent = runningRun.agents?.default || {
-      id: 'agent-1',
-      name: 'Server Agent',
-      role: 'autonomous agent',
-      description: 'Executes tasks on the server',
-      model: 'gpt-4o',
-      providerId: 'miarouter',
-      tools: [],
+    // Build agent lookup from run data
+    const agents = runningRun.agents || {};
+    if (!agents['agent-1'] && runningRun.agents?.['agent-1']) {
+      agents['agent-1'] = runningRun.agents['agent-1'];
+    }
+    
+    // Ensure at least one default agent
+    if (!Object.keys(agents).length) {
+      agents['agent-1'] = {
+        id: 'agent-1',
+        name: runningRun.agentName || 'Server Agent',
+        role: runningRun.agentRole || 'autonomous agent',
+        description: runningRun.agentDescription || 'Executes tasks on the server',
+        model: runningRun.agentModel || 'gpt-4o',
+        providerId: runningRun.agentProviderId || 'miarouter',
+        tools: [],
+      };
+    }
+    
+    // Get all tasks
+    const allTasks = Object.values(runningRun.tasks).filter(t => t.status === 'queued');
+    if (allTasks.length === 0) {
+      runningRun.status = 'completed';
+      runningRun.completedAt = new Date().toISOString();
+      runningRun.result = { ok: true, summary: 'No tasks to execute.' };
+      await persistRuns();
+      return;
+    }
+    
+    // Build dependency graph
+    const taskMap = new Map();
+    allTasks.forEach(t => taskMap.set(t.id, t));
+    
+    // Calculate dependencies for each task
+    const getDependencies = (taskId) => {
+      const task = taskMap.get(taskId);
+      if (!task || !task.dependsOn) return [];
+      return task.dependsOn.filter(dep => taskMap.has(dep));
     };
     
-    const tasks = Object.values(runningRun.tasks).filter(t => t.status === 'queued');
-    const results = [];
+    const getDependents = (taskId) => {
+      return allTasks.filter(t => t.dependsOn && t.dependsOn.includes(taskId));
+    };
     
-    for (const task of tasks) {
-      runningRun.tasks[task.id] = { ...runningRun.tasks[task.id], status: 'running' };
-      runningRun.events.push({ ts: Date.now(), type: 'task_start', text: `Starting task: ${task.id}`, taskId: task.id });
+    // Execute tasks with dependency management
+    const completedTasks = new Map();
+    const failedTasks = new Map();
+    const inProgress = new Set();
+    
+    const executeTaskWithDeps = async (taskId) => {
+      if (inProgress.has(taskId)) return;
+      if (completedTasks.has(taskId) || failedTasks.has(taskId)) return;
+      
+      const deps = getDependencies(taskId);
+      // Wait for all dependencies to complete
+      for (const depId of deps) {
+        if (completedTasks.has(depId)) continue;
+        if (failedTasks.has(depId)) {
+          // Skip this task if a dependency failed
+          runningRun.tasks[taskId] = { 
+            ...runningRun.tasks[taskId], 
+            status: 'skipped', 
+            skippedReason: `Dependency ${depId} failed` 
+          };
+          runningRun.events.push({ ts: Date.now(), type: 'task_skipped', text: `Task skipped: ${taskId} (dependency ${depId} failed)`, taskId: taskId });
+          failedTasks.set(taskId, 'skipped');
+          await persistRuns();
+          return;
+        }
+        await new Promise(resolve => {
+          const check = () => {
+            if (completedTasks.has(depId) || failedTasks.has(depId)) resolve();
+            else setTimeout(check, 100);
+          };
+          check();
+        });
+      }
+      
+      if (failedTasks.has(taskId)) return;
+      if (completedTasks.has(taskId)) return;
+      
+      inProgress.add(taskId);
+      runningRun.tasks[taskId] = { ...runningRun.tasks[taskId], status: 'running' };
+      runningRun.events.push({ ts: Date.now(), type: 'task_start', text: `Starting task: ${taskId}`, taskId: taskId });
       await persistRuns();
       
       try {
-        const result = await executeTask(task, { [task.agentId]: agent }, runningRun.projectId, providerKeys);
-        runningRun.tasks[task.id] = { 
-          ...runningRun.tasks[task.id], 
+        const task = taskMap.get(taskId);
+        const agent = agents[task.agentId] || agents['agent-1'];
+        
+        const result = await executeTask(task, agents, runningRun.projectId, providerKeys);
+        runningRun.tasks[taskId] = { 
+          ...runningRun.tasks[taskId], 
           status: 'completed', 
           result: result 
         };
-        runningRun.events.push({ ts: Date.now(), type: 'task_complete', text: `Task completed: ${task.id}`, taskId: task.id });
-        results.push(result);
+        completedTasks.set(taskId, result);
+        runningRun.events.push({ ts: Date.now(), type: 'task_complete', text: `Task completed: ${taskId}`, taskId: taskId });
       } catch (err) {
-        runningRun.tasks[task.id] = { 
-          ...runningRun.tasks[task.id], 
+        runningRun.tasks[taskId] = { 
+          ...runningRun.tasks[taskId], 
           status: 'failed', 
           error: err.message 
         };
-        runningRun.events.push({ ts: Date.now(), type: 'task_failed', text: `Task failed: ${task.id} - ${err.message}`, taskId: task.id });
+        failedTasks.set(taskId, err.message);
+        runningRun.events.push({ ts: Date.now(), type: 'task_failed', text: `Task failed: ${taskId} - ${err.message}`, taskId: taskId });
       }
       
+      inProgress.delete(taskId);
       await persistRuns();
+      
+      // Trigger execution of dependent tasks
+      const dependents = getDependents(taskId);
+      for (const dep of dependents) {
+        if (!completedTasks.has(dep.id) && !failedTasks.has(dep.id) && !inProgress.has(dep.id)) {
+          await executeTaskWithDeps(dep.id);
+        }
+      }
+    };
+    
+    // Start execution of tasks with no dependencies
+    const tasksWithNoDeps = allTasks.filter(t => !getDependencies(t.id).length);
+    const promises = tasksWithNoDeps.map(t => executeTaskWithDeps(t.id));
+    await Promise.allSettled(promises);
+    
+    // Wait for all in-progress tasks to complete
+    while (inProgress.size > 0) {
+      await new Promise(resolve => setTimeout(resolve, 100));
     }
     
     // Generate final result
-    const finalText = results.map(r => r.summary).join('\n\n');
-    runningRun.status = tasks.length > 0 && results.length === tasks.length ? 'completed' : 'partial';
+    const completedResults = Array.from(completedTasks.values());
+    const failedCount = failedTasks.size;
+    const completedCount = completedTasks.size;
+    const totalCount = allTasks.length;
+    
+    let finalText = '';
+    if (completedResults.length > 0) {
+      finalText = completedResults.map(r => r.summary).join('\n\n');
+    } else if (failedCount > 0) {
+      finalText = `Execution completed with ${failedCount} failure(s).`;
+    } else {
+      finalText = 'No results generated.';
+    }
+    
+    runningRun.status = failedCount === 0 && completedCount > 0 ? 'completed' : 
+                        completedCount > 0 ? 'partial' : 'failed';
     runningRun.completedAt = new Date().toISOString();
     runningRun.result = {
-      ok: results.length > 0,
+      ok: completedCount > 0,
       summary: finalText,
-      taskResults: results,
+      taskResults: completedResults,
+      stats: {
+        total: totalCount,
+        completed: completedCount,
+        failed: failedCount,
+        skipped: allTasks.length - completedCount - failedCount,
+      },
     };
+    
+    runningRun.events.push({ ts: Date.now(), type: 'run_complete', text: `Run completed: ${completedCount}/${totalCount} tasks succeeded`, taskId: undefined });
+    
+    // Send webhook notification if configured
+    if (runningRun.webhookUrl) {
+      try {
+        const webhookPayload = {
+          runId: runningRun.id,
+          status: runningRun.status,
+          result: runningRun.result,
+          completedAt: runningRun.completedAt,
+        };
+        await fetch(runningRun.webhookUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(webhookPayload),
+        }).catch(() => {
+          runningRun.events.push({ ts: Date.now(), type: 'webhook_failed', text: 'Failed to send webhook notification' });
+        });
+      } catch (err) {
+        runningRun.events.push({ ts: Date.now(), type: 'webhook_error', text: err.message });
+      }
+    }
     
   } catch (err) {
     runningRun.status = 'failed';
     runningRun.error = err.message;
     runningRun.completedAt = new Date().toISOString();
     runningRun.events.push({ ts: Date.now(), type: 'run_failed', text: err.message });
+    
+    // Send webhook notification for failures too
+    if (runningRun.webhookUrl) {
+      try {
+        await fetch(runningRun.webhookUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            runId: runningRun.id,
+            status: 'failed',
+            error: err.message,
+            completedAt: runningRun.completedAt,
+          }),
+        }).catch(() => {});
+      } catch (e) { /* ignore webhook errors */ }
+    }
   }
   
   try { await persistRuns(); } catch (err) { console.error('Unable to persist completed run:', err); }
@@ -543,19 +714,67 @@ const server = http.createServer(async (req, res) => {
         return reply(400, { error: 'Expected projectId and objective.' });
       }
       
-      // Build tasks from the objective (simple single-task run for now)
-      // In a full implementation, this would accept a full graph
-      const tasks = [{
-        id: 'task-1',
-        agentId: 'agent-1',
-        objective: input.objective,
-        description: input.description || '',
-        instructions: input.instructions || '',
-        constraints: input.constraints || '',
-        outputFormat: input.outputFormat || 'Provide a clear, concise response.',
-        status: 'queued',
-        attempts: 0,
-      }];
+      // Accept either simple objective or full task graph
+      let tasks;
+      let edges = [];
+      let agents = {};
+      
+      if (input.tasks && Array.isArray(input.tasks) && input.tasks.length > 0) {
+        // Full task graph provided
+        tasks = input.tasks.map((t, i) => ({
+          id: t.id || `task-${i + 1}`,
+          agentId: t.agentId || 'agent-1',
+          objective: t.objective || input.objective,
+          description: t.description || '',
+          instructions: t.instructions || '',
+          constraints: t.constraints || input.constraints || '',
+          outputFormat: t.outputFormat || input.outputFormat || 'Provide a clear, concise response.',
+          dependsOn: t.dependsOn || [],
+          status: 'queued',
+          attempts: 0,
+        }));
+        edges = input.edges || [];
+      } else {
+        // Simple single-task run
+        tasks = [{
+          id: 'task-1',
+          agentId: 'agent-1',
+          objective: input.objective,
+          description: input.description || '',
+          instructions: input.instructions || '',
+          constraints: input.constraints || '',
+          outputFormat: input.outputFormat || 'Provide a clear, concise response.',
+          dependsOn: [],
+          status: 'queued',
+          attempts: 0,
+        }];
+      }
+      
+      // Build agents map
+      if (input.agents && typeof input.agents === 'object') {
+        agents = { ...input.agents };
+      }
+      if (input.agent) {
+        agents['agent-1'] = input.agent;
+      }
+      // Ensure default agent exists
+      if (!agents['agent-1']) {
+        agents['agent-1'] = {
+          id: 'agent-1',
+          name: input.agentName || 'Server Agent',
+          role: input.agentRole || 'autonomous agent',
+          description: input.agentDescription || 'Executes tasks on the server',
+          model: input.agentModel || 'gpt-4o',
+          providerId: input.agentProviderId || 'miarouter',
+          tools: [],
+        };
+      }
+      // Ensure all referenced agents exist
+      tasks.forEach(t => {
+        if (!agents[t.agentId]) {
+          agents[t.agentId] = agents['agent-1'];
+        }
+      });
       
       const run = {
         id: randomUUID(),
@@ -566,17 +785,10 @@ const server = http.createServer(async (req, res) => {
         instructions: input.instructions || '',
         constraints: input.constraints || '',
         outputFormat: input.outputFormat || 'Provide a clear, concise response.',
-        tasks: { 'task-1': tasks[0] },
-        edges: [],
-        agents: { 'agent-1': input.agent || {
-          id: 'agent-1',
-          name: input.agentName || 'Server Agent',
-          role: input.agentRole || 'autonomous agent',
-          description: input.agentDescription || 'Executes tasks on the server',
-          model: input.agentModel || 'gpt-4o',
-          providerId: input.agentProviderId || 'miarouter',
-          tools: [],
-        }},
+        webhookUrl: input.webhookUrl || '',
+        tasks: Object.fromEntries(tasks.map(t => [t.id, t])),
+        edges: edges,
+        agents: agents,
         status: 'queued',
         createdAt: new Date().toISOString(),
         startedAt: undefined,
@@ -604,12 +816,28 @@ const server = http.createServer(async (req, res) => {
         id: run.id,
         projectId: run.projectId,
         objective: run.objective,
+        description: run.description,
+        instructions: run.instructions,
+        constraints: run.constraints,
+        outputFormat: run.outputFormat,
+        webhookUrl: run.webhookUrl || undefined,
         status: run.status,
         createdAt: run.createdAt,
         startedAt: run.startedAt,
         completedAt: run.completedAt,
         result: run.result,
         error: run.error,
+        events: run.events,
+        tasks: Object.fromEntries(
+          Object.entries(run.tasks).map(([id, t]) => [id, {
+            id: t.id,
+            agentId: t.agentId,
+            objective: t.objective,
+            status: t.status,
+            result: t.result,
+            error: t.error,
+          }])
+        ),
       });
     }
     if (url.pathname === '/v1/runs' && req.method === 'GET') {
