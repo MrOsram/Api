@@ -58,12 +58,22 @@ const sleep = (ms: number, signal?: AbortSignal) =>
     signal?.addEventListener("abort", () => { clearTimeout(t); rej(new ApiError("aborted", "Aborted")); }, { once: true });
   });
 
+/**
+ * Some gateways report client request-validation failures as HTTP 500 (e.g. a
+ * Chinese gateway answering `请求参数有误: 开启 JSON 输出时, 消息里必须出现 json
+ * 这个词` when response_format is json_object but the prompt never says "json").
+ * Those are request-shape problems, not provider health problems: classifying
+ * them as `server` would retry and fail over for nothing.
+ */
+const REQUEST_VALIDATION_MESSAGE = /请求参数|参数有误|请在提示词里|开启\s*JSON\s*输出|不支持|无效的?(?:参数|字段)|must (?:contain|include) the word\b|(?:response_format|json_object|reasoning_effort|stream_options).{0,60}(?:must|require|invalid|not supported|unsupported)|(?:unrecognized|unknown|invalid) (?:request )?(?:argument|parameter|field)|not supported.{0,40}(?:parameter|argument|field)/i;
+const JSON_WORD_REQUIRED = /必须.{0,8}出现.{0,8}json|(?:must|should) (?:contain|include) the word\s*["']?json|请?在提示词里写上\s*json|开启\s*JSON\s*输出/i;
+
 function classify(status: number, msg: string): ErrorKind {
   if (status === 401 || status === 403) return "auth";
   if (status === 402 || /insufficient|quota|credit|billing/i.test(msg) && status !== 400) return "quota";
   if (status === 429) return "rate_limit";
   if (status === 404) return "not_found";
-  if (status >= 500) return "server";
+  if (status >= 500) return REQUEST_VALIDATION_MESSAGE.test(msg) ? "bad_request" : "server";
   if (status === 408) return "timeout";
   return "bad_request";
 }
@@ -186,15 +196,38 @@ function mergeRoles(msgs: ChatMsg[]): ChatMsg[] {
 }
 const ANTH_BUDGET: Record<Effort, number> = { none: 0, low: 2048, medium: 6000, high: 12000, xhigh: 24000, max: 32000 };
 
+/**
+ * JSON output (`response_format: json_object`) is only accepted by some
+ * providers when the prompt contains the literal word "json" — several gateways
+ * check for lowercase `json`, so a prompt that only says "JSON" is refused with
+ * a request error. When the prompt never mentions it, add one explicit sentence
+ * to the system prompt (or the last user message when there is none).
+ */
+function withJsonMention(req: ChatRequest): Pick<ChatRequest, "system" | "messages"> {
+  const mentions = (text: string | undefined) => !!text && /(^|[^A-Za-z0-9_])json([^A-Za-z0-9_]|$)/.test(text);
+  if (mentions(req.system) || req.messages.some((m) => mentions(m.content))) return { system: req.system, messages: req.messages };
+  const note = "Respond with a single valid json object and nothing else.";
+  if (req.system) return { system: `${req.system}\n\n${note}`, messages: req.messages };
+  if (!req.messages.length) return { system: note, messages: req.messages };
+  const messages = [...req.messages];
+  const last = messages.length - 1;
+  messages[last] = { ...messages[last], content: `${messages[last].content}\n\n${note}` };
+  return { system: req.system, messages };
+}
+
 function build(req: ChatRequest, proto: Protocol, effort: Effort | undefined) {
   const { conn, model } = req;
   const stream = !!req.onDelta;
-  const msgs = mergeRoles(req.messages);
+  // Only protocols that actually send a JSON output flag need the mention.
+  const jsonMode = !!req.json && model.caps.structured !== false && proto !== "anthropic-messages";
+  const src = jsonMode ? withJsonMention(req) : req;
+  const system = src.system;
+  const msgs = mergeRoles(src.messages);
   const id = wireId(conn, model.id);
   const maxOut = req.maxOutput ? Math.min(req.maxOutput, model.maxOutput ?? Infinity) : undefined;
   if (proto === "openai-chat") {
     const messages: unknown[] = [];
-    if (req.system) messages.push({ role: "system", content: req.system });
+    if (system) messages.push({ role: "system", content: system });
     for (const m of msgs) messages.push({ role: m.role, content: m.images?.length ? [{ type: "text", text: m.content }, ...m.images.map((u) => ({ type: "image_url", image_url: { url: u } }))] : m.content });
     const body: Record<string, unknown> = { model: id, messages, stream };
     if (stream && conn.streamUsage) body.stream_options = { include_usage: true };
@@ -210,7 +243,7 @@ function build(req: ChatRequest, proto: Protocol, effort: Effort | undefined) {
       content: m.role === "assistant" ? [{ type: "output_text", text: m.content }] : [{ type: "input_text", text: m.content }, ...(m.images ?? []).map((u) => ({ type: "input_image", image_url: u }))],
     }));
     const body: Record<string, unknown> = { model: id, input, stream, store: false };
-    if (req.system) body.instructions = req.system;
+    if (system) body.instructions = system;
     if (maxOut) body.max_output_tokens = maxOut;
     if (effort && effort !== "none") body.reasoning = { effort };
     else if (req.temperature !== undefined && !model.efforts) body.temperature = req.temperature;
@@ -226,7 +259,7 @@ function build(req: ChatRequest, proto: Protocol, effort: Effort | undefined) {
   }));
   let maxTokens = maxOut ?? Math.min(model.maxOutput ?? 4096, 4096);
   const body: Record<string, unknown> = { model: id, messages, stream };
-  if (req.system) body.system = req.cacheSystem ? [{ type: "text", text: req.system, cache_control: { type: "ephemeral" } }] : req.system;
+  if (system) body.system = req.cacheSystem ? [{ type: "text", text: system, cache_control: { type: "ephemeral" } }] : system;
   if (effort && effort !== "none") {
     let budget = ANTH_BUDGET[effort];
     maxTokens = Math.max(maxTokens, budget + 2048);
@@ -300,11 +333,36 @@ async function run(req: ChatRequest, proto: Protocol): Promise<ChatResult> {
   return { text, usage, finish, modelReported: reported, protocolUsed: proto, effort };
 }
 
+/**
+ * Optional request flags (JSON output, reasoning effort) are stripped and the
+ * call retried once when a provider refuses them as a request-shape error: a
+ * gateway supporting fewer parameters should still answer, just less strictly.
+ */
+function withoutOptionalFlags(req: ChatRequest, message: string): ChatRequest | null {
+  const dropJson = !!req.json;
+  const dropReasoning = !!req.reasoning;
+  const dropStreamUsage = req.conn.streamUsage && /stream_options|include_usage/i.test(message);
+  if (!dropJson && !dropReasoning && !dropStreamUsage) return null;
+  return { ...req, json: false, reasoning: undefined, conn: dropStreamUsage ? { ...req.conn, streamUsage: false } : req.conn };
+}
+
 /** Unified entry point. Falls back from Responses to Chat only when the endpoint itself is missing (nothing was billed). */
 export async function chat(req: ChatRequest): Promise<ChatResult> {
   const proto = req.model.protocol ?? req.conn.protocol;
   try { return await run(req, proto); } catch (e) {
     if (proto === "openai-responses" && e instanceof ApiError && [404, 405, 501].includes(e.status ?? 0)) return run(req, "openai-chat");
+    if (!(e instanceof ApiError)) throw e;
+    // A gateway may still refuse JSON mode on a prompt rule we cannot predict.
+    // The answer parsers accept fenced/embedded JSON, so retry once as plain
+    // text instead of failing the whole request over an output flag.
+    if (req.json && JSON_WORD_REQUIRED.test(e.message)) return run({ ...req, json: false }, proto);
+    // Gateways that reject an optional flag (reasoning_effort, response_format,
+    // stream_options…) answer with a request-shape error; retry once without
+    // the optional flags rather than leaving a working model unusable.
+    if (e.kind === "bad_request" || REQUEST_VALIDATION_MESSAGE.test(e.message)) {
+      const relaxed = withoutOptionalFlags(req, e.message);
+      if (relaxed) return run(relaxed, proto);
+    }
     throw e;
   }
 }

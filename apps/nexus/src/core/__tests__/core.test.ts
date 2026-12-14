@@ -288,6 +288,86 @@ describe("adapters with mocked network (not a real provider)", () => {
     expect(body.model).toBe("gpt-6-3-astra");
   });
 
+  it("adds the literal word json to the prompt when JSON output is requested without it", async () => {
+    let body: any;
+    vi.stubGlobal("fetch", vi.fn(async (_u: string, init: RequestInit) => {
+      body = JSON.parse(init.body as string);
+      return new Response(JSON.stringify({ model: "m", choices: [{ message: { content: "{}" }, finish_reason: "stop" }], usage: { prompt_tokens: 3, completion_tokens: 1 } }), { status: 200 });
+    }));
+    const conn = newConn("miarouter", "mia", { retries: 0 });
+    const model = seedModels("miarouter", "mia").find((m) => m.id === "gpt-6.3-astra")!;
+    // prompt only says uppercase JSON: the gateway's lowercase-word rule would refuse it
+    await chat({ conn, apiKey: "k", model, system: "Reply with JSON only.", messages: [{ role: "user", content: "plan it" }], json: true });
+    expect(body.response_format).toEqual({ type: "json_object" });
+    expect(String(body.messages[0].content)).toContain("json");
+
+    // a prompt that already mentions json is left untouched
+    await chat({ conn, apiKey: "k", model, system: "Reply with a json object.", messages: [{ role: "user", content: "plan it" }], json: true });
+    expect(body.messages[0].content).toBe("Reply with a json object.");
+
+    // without a system prompt, the note goes on the last user message
+    await chat({ conn, apiKey: "k", model, messages: [{ role: "user", content: "make a plan" }], json: true });
+    expect(body.messages).toHaveLength(1);
+    expect(String(body.messages[0].content)).toContain("json");
+
+    // no mention is added when JSON mode is not requested
+    await chat({ conn, apiKey: "k", model, system: "Plain answer.", messages: [{ role: "user", content: "hi" }] });
+    expect(body.messages[0].content).toBe("Plain answer.");
+    expect(body.response_format).toBeUndefined();
+  });
+
+  it("treats a gateway request-validation 500 as bad_request and retries once without JSON mode", async () => {
+    const bodies: any[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_u: string, init: RequestInit) => {
+      const b = JSON.parse(init.body as string);
+      bodies.push(b);
+      if (b.response_format) {
+        return new Response(JSON.stringify({ error: { message: "请求参数有误:开启 JSON 输出时,消息里必须 出现 json 这个词,请在提示词里写上json,或关闭 JSON 输出" } }), { status: 500 });
+      }
+      return new Response(JSON.stringify({ model: "m", choices: [{ message: { content: '{"subtasks":[]}' }, finish_reason: "stop" }], usage: { prompt_tokens: 3, completion_tokens: 1 } }), { status: 200 });
+    }));
+    const conn = newConn("miarouter", "mia", { retries: 0 });
+    const model = seedModels("miarouter", "mia").find((m) => m.id === "gpt-6.3-astra")!;
+    // 1) a bare gateway refusal is classified as a request error, not provider downtime
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { message: "请求参数有误:开启 JSON 输出时,消息里必须 出现 json 这个词,请在提示词里写上json,或关闭 JSON 输出" } }), { status: 500 })));
+    const refused = await chat({ conn, apiKey: "k", model, messages: [{ role: "user", content: "x" }] }).catch((e) => e);
+    expect(refused).toBeInstanceOf(ApiError);
+    expect(refused.kind).toBe("bad_request");
+    expect(refused.status).toBe(500);
+    expect(describeError(refused).kind).toBe("bad_request");
+
+    // 2) when JSON mode was the cause, the call is retried once as plain text
+    vi.stubGlobal("fetch", vi.fn(async (_u: string, init: RequestInit) => {
+      const b = JSON.parse(init.body as string);
+      bodies.push(b);
+      if (b.response_format) return new Response(JSON.stringify({ error: { message: "请求参数有误:开启 JSON 输出时,消息里必须 出现 json 这个词,请在提示词里写上json,或关闭 JSON 输出" } }), { status: 500 });
+      return new Response(JSON.stringify({ model: "m", choices: [{ message: { content: '{"subtasks":[]}' }, finish_reason: "stop" }], usage: { prompt_tokens: 3, completion_tokens: 1 } }), { status: 200 });
+    }));
+    const r = await chat({ conn, apiKey: "k", model, messages: [{ role: "user", content: "make a plan" }], json: true });
+    expect(r.text).toBe('{"subtasks":[]}');
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0].response_format).toEqual({ type: "json_object" });
+    expect(bodies[1].response_format).toBeUndefined();
+  });
+
+  it("retries once without optional flags when a gateway rejects reasoning_effort or an unknown parameter", async () => {
+    const bodies: any[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_u: string, init: RequestInit) => {
+      const b = JSON.parse(init.body as string);
+      bodies.push(b);
+      if ("reasoning_effort" in b) return new Response(JSON.stringify({ error: { message: "请求参数有误: 不支持 reasoning_effort 参数" } }), { status: 400 });
+      return new Response(JSON.stringify({ model: "m", choices: [{ message: { content: "ok" }, finish_reason: "stop" }], usage: { prompt_tokens: 3, completion_tokens: 1 } }), { status: 200 });
+    }));
+    const conn = newConn("miarouter", "mia", { retries: 0 });
+    const model = seedModels("miarouter", "mia").find((m) => m.id === "gpt-6.3-astra")!;
+    const r = await chat({ conn, apiKey: "k", model, messages: [{ role: "user", content: "hi" }], reasoning: "high" });
+    expect(r.text).toBe("ok");
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0].reasoning_effort).toBe("high");
+    expect(bodies[1].reasoning_effort).toBeUndefined();
+    expect(r.effort).toBeUndefined();
+  });
+
   it("retries 429 with backoff but never retries timeouts", async () => {
     vi.useFakeTimers();
     let n = 0;
