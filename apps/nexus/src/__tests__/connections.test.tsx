@@ -352,6 +352,18 @@ describe("per-project token resolution in the engine", () => {
 });
 
 describe("workspace lifecycle", () => {
+  it("does not claim a GitHub token was connected when a configured vault cannot save it", async () => {
+    await ensureBooted();
+    const { enableVault, lockVault } = await import("../state/store");
+    const pid = getState().settings.activeProjectId;
+    await enableVault("correct horse battery");
+    lockVault();
+    mockGithubUser({ login: "octocat" });
+    await expect(connectGithub(pid, "github_pat_11ABCDEFG0123456789", "read")).rejects.toThrow(/vault is not unlocked/i);
+    expect(githubToken(pid)).toBeUndefined();
+    expect(connectionOf("github", pid)).toBeUndefined();
+  });
+
   it("survives a reload with its secrets when the vault is enabled (the pre-existing path)", async () => {
     await ensureBooted();
     const { enableVault, lockVault, unlockVault } = await import("../state/store");
@@ -359,7 +371,6 @@ describe("workspace lifecycle", () => {
     await enableVault("correct horse battery");
     mockGithubUser({ login: "octocat" });
     await act(async () => { await connectGithub(pid, "github_pat_11ABCDEFG0123456789", "read"); });
-    await act(async () => { await new Promise((r) => setTimeout(r, 1200)); }); // let the debounced vault write land
     lockVault();
     expect(getState().secrets["provider:github:" + pid]).toBeUndefined();
     await act(async () => { await unlockVault("correct horse battery"); });

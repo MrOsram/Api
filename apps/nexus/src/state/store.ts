@@ -98,7 +98,10 @@ export function setState(p: Partial<State> | ((s: State) => Partial<State>)) {
   if (state.ready) {
     track(prev, state);
     if (prev.settings !== state.settings) { clearTimeout(settingsTimer); settingsTimer = setTimeout(() => setDoc("meta/settings", state.settings), 300); }
-    if (prev.secrets !== state.secrets && state.settings.persistSecrets && vaultPass && !state.vault.locked) { clearTimeout(vaultTimer); vaultTimer = setTimeout(saveVault, 400); }
+    if (prev.secrets !== state.secrets && state.settings.persistSecrets && vaultPass && !state.vault.locked) {
+      clearTimeout(vaultTimer);
+      vaultTimer = setTimeout(() => { void saveVault().catch(() => toast("Could not save encrypted tokens. Check browser storage and try again.", "error")); }, 400);
+    }
   }
   listeners.forEach((l) => l());
 }
@@ -197,7 +200,21 @@ export async function connectGithub(projectId: string, token: string, accessOrOp
     access_ = "read";
     warn = "This classic token has no scope that allows writing (needs “repo”), so it was saved as read-only. Create a new token on the grant page, or paste one that includes “repo”.";
   }
-  setSecret(secretName("github", projectId), token.trim());
+  const secretKey = secretName("github", projectId);
+  const previousSecret = state.secrets[secretKey];
+  const persistNow = state.settings.persistSecrets && state.vault.exists;
+  if (persistNow && (!vaultPass || state.vault.locked)) {
+    throw new Error("The encrypted vault is not unlocked. Unlock it before connecting GitHub so the verified token can be saved.");
+  }
+  setSecret(secretKey, token.trim());
+  if (persistNow) {
+    clearTimeout(vaultTimer);
+    try { await saveVault(); }
+    catch (e) {
+      setSecret(secretKey, previousSecret);
+      throw new Error(`GitHub verified the token, but the encrypted vault could not save it: ${(e as Error).message}`);
+    }
+  }
   const now = Date.now();
   const rec: Connection = {
     id, service: "github", projectId,
