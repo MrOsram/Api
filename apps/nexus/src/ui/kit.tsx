@@ -177,7 +177,7 @@ export const Page = ({ title, sub, actions, children }: { title: string; sub?: s
     <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
   </div>
 );
-export const Card = ({ className, children }: { className?: string; children: ReactNode }) => <div className={cn("rounded-xl border border-line bg-panel p-4 shadow-sm shadow-black/5", className)}>{children}</div>;
+export const Card = ({ className, children }: { className?: string; children: ReactNode }) => <div data-spider-surface="" className={cn("rounded-xl border border-line bg-panel p-4 shadow-sm shadow-black/5", className)}>{children}</div>;
 export const Spinner = ({ className }: { className?: string }) => <span className={cn("inline-block size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent", className)} />;
 export function Dots() { return <span className="inline-flex gap-1 align-middle"><i className="dot size-1.5 rounded-full bg-accent" /><i className="dot size-1.5 rounded-full bg-accent" /><i className="dot size-1.5 rounded-full bg-accent" /></span>; }
 
