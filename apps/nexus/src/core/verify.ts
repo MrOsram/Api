@@ -29,9 +29,10 @@ export function verify(o: { text: string; toolEvents: ToolEvent[]; plan: TaskAna
   const ran = o.toolEvents.filter((e) => e.status === "done");
   const failed = o.toolEvents.filter((e) => e.status === "error");
   const denied = o.toolEvents.filter((e) => e.status === "denied");
+  const hasText = !!o.text.trim();
   const wantsEvidence = o.plan.classes.some((c) => ["web", "research", "repository", "browser"].includes(c));
 
-  if (!o.text.trim()) checks.push(fail("answer", "the run produced no text"));
+  if (!hasText) checks.push(fail("answer", "the run produced no text"));
   else checks.push(pass("answer", `${o.text.trim().split(/\s+/).length} words`));
 
   if (failed.length) checks.push(fail("tool execution", `${failed.length} call(s) failed: ${failed.map((f) => `${f.tool} (${f.error})`).join("; ").slice(0, 240)}`));
@@ -41,7 +42,9 @@ export function verify(o: { text: string; toolEvents: ToolEvent[]; plan: TaskAna
   if (denied.length) checks.push({ name: "permissions", status: "warn", detail: `${denied.length} call(s) were denied by policy — the answer may be incomplete` });
 
   // cited evidence: if the task needed the outside world, the answer should reference it
-  if (wantsEvidence) {
+  // (an empty answer is already reported by the "answer" check — a missing answer is not an evidence problem)
+  if (!hasText) checks.push(skip("evidence", "no answer to cite evidence"));
+  else if (wantsEvidence) {
     const cited = /https?:\/\/\S+|\[\d+\]|[\w.-]+\.(?:ts|tsx|js|py|md|json)\b/.test(o.text);
     checks.push(cited ? pass("evidence", "the answer references a source or file") : fail("evidence", "the task needed external evidence but the answer cites none"));
   } else checks.push(skip("evidence", "not an evidence-based task"));
