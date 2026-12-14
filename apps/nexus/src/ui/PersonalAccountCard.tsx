@@ -44,6 +44,7 @@ export function PersonalAccountCard() {
   const t = useT();
   const [base, setBase] = useState(() => { try { return localStorage.getItem(URL_KEY) || ""; } catch { return ""; } });
   const [token, setToken] = useState(() => { try { return sessionStorage.getItem(TOKEN_KEY) || ""; } catch { return ""; } });
+  const [expanded, setExpanded] = useState(() => { try { return !!sessionStorage.getItem(TOKEN_KEY); } catch { return false; } });
   const [account, setAccount] = useState<Account | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -212,9 +213,12 @@ export function PersonalAccountCard() {
   return (
     <Card className="space-y-3">
       <div>
-        <h2 className="font-semibold">{t("Personal account & workspace")}</h2>
-        <p className="mt-1 text-xs text-muted">{t("Workspace data syncs automatically after you sign in and choose an initial copy. API keys stay local unless you explicitly use the encrypted account vault.")}</p>
+        <h2 className="font-semibold">{t("Cloud sync (optional)")}</h2>
+        <p className="mt-1 text-xs text-muted">{t("No account is needed to use the site. Your workspace is saved in this browser; create an account only if you want cloud sync across devices.")}</p>
       </div>
+      {!account && !expanded ? (
+        <Btn v="ghost" onClick={() => setExpanded(true)}>{t("Set up optional cloud sync")}</Btn>
+      ) : <>
       <Field label={t("Backend URL")} hint={t("Enter the backend root URL only; do not add /health or /v1 paths.")}><Input dir="ltr" value={base} placeholder="https://api.example.com" onChange={(event) => rememberBase(event.target.value)} /></Field>
       {account ? (
         <div className="space-y-3">
@@ -243,6 +247,7 @@ export function PersonalAccountCard() {
           </div>
         </div>
       )}
+      </>}
       {message && <p role="status" className="break-words rounded-lg border border-line bg-bg/50 p-2 text-xs text-muted">{message}</p>}
     </Card>
   );

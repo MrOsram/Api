@@ -19,6 +19,24 @@ afterEach(async () => {
 });
 
 describe("Cloudflare same-origin setup", () => {
+  it("makes local use the default and keeps account creation optional", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("Not found", { status: 404 })));
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+
+    await act(async () => {
+      root!.render(createElement(PersonalAccountCard));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(host.textContent).toContain("No account is needed to use the site.");
+    expect(host.textContent).toContain("Set up optional cloud sync");
+    expect(host.querySelector('input[type="email"]')).toBeNull();
+    expect(host.textContent).not.toContain("Create personal account");
+  });
+
   it("explains a stale backend URL and keeps the session token on a 404", async () => {
     const backend = "https://wrong.example/not-the-api";
     const token = "personal-session-token";
@@ -58,6 +76,9 @@ describe("Cloudflare same-origin setup", () => {
       root!.render(createElement(PersonalAccountCard));
       await Promise.resolve();
       await Promise.resolve();
+    });
+    await act(async () => {
+      [...host!.querySelectorAll("button")].find((button) => button.textContent?.includes("Set up optional cloud sync"))?.click();
     });
 
     const backendInput = host.querySelector<HTMLInputElement>('input[dir="ltr"]');
