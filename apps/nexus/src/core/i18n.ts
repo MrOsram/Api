@@ -72,6 +72,7 @@ const fa: Record<string, string> = {
  failed: "ناموفق",
  "Spider paused while an agent needs approval": "عنکبوت تا زمان تأیید ایجنت مکث کرده است",
  "Spider tracking active agent work": "عنکبوت فعالیت ایجنت را دنبال می‌کند",
+ "Spider tracking agent planning": "عنکبوت برنامه‌ریزی ایجنت را دنبال می‌کند",
  "Spider alert: agent verification needs attention": "هشدار عنکبوت: بررسی ایجنت نیازمند توجه است",
  "Aroman activity spider": "عنکبوت فعالیت آرومان",
 
@@ -107,6 +108,7 @@ const fa: Record<string, string> = {
   "No match": "بدون نتیجه",
  "Ctrl K": "Ctrl K",
  "Ctrl Z": "Ctrl Z",
+
 
 
   
