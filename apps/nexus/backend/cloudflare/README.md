@@ -2,7 +2,40 @@
 
 This configuration serves the built Aroman frontend and its API from the same Worker URL. The Worker handles `/health` and `/v1/*`; all other page requests are served from the built static site. D1 stores separate user accounts/workspaces and encrypted provider-key records, and Cloudflare Queues run background jobs. The optional FFmpeg/Whisper media tools are not part of Workers and need a separate host.
 
-The configured Worker name is `aroman`, intended for the supplied URL `https://aroman.altiora-ir.workers.dev`. If that URL belongs to another Cloudflare account or uses a different Workers subdomain, update the Worker name and `CORS_ORIGINS` as appropriate before deploying. Deploying this config updates/replaces the Worker named `aroman` in the currently authenticated Cloudflare account.
+The configured Worker name is `aroman`, intended for the supplied URL `https://aroman.altiora-ir.workers.dev`. If that URL belongs to another Cloudflare account or uses a different Workers subdomain, update the Worker name and `CORS_ORIGINS` as appropriate before deploying. Deploying this config updates/replaces the Worker named `aroman` in the target account.
+
+## No-terminal setup (recommended)
+
+After the one-time dashboard setup below, every push to `main` automatically tests, builds, applies pending D1 migrations, and deploys the site and API. The deployment is implemented by `.github/workflows/deploy-cloudflare-worker.yml`; you do not run commands on your computer.
+
+### A. Create the Cloudflare resources in the dashboard
+
+1. In Cloudflare, create a D1 database named `aroman-backend-db`. Copy its database ID.
+2. Create two Queues named `aroman-jobs` and `aroman-jobs-dlq`.
+3. Open **Workers & Pages → aroman → Settings → Variables and Secrets**. Add these as **Secret** values: `AROMAN_BACKEND_TOKEN` and `PROVIDER_ENCRYPTION_KEY`. Use a password manager to generate each as 64 random hexadecimal characters (`0-9`, `a-f`). Keep a secure backup of the encryption key; losing it makes encrypted keys unrecoverable. Never add these values to GitHub source code or frontend variables.
+
+If the Worker is not present in the dashboard yet, first deploy it once through the existing Cloudflare flow or create the Worker named `aroman`, then add the secrets. The user already has a Worker at the intended URL, so it should be available there.
+
+### B. Give GitHub permission to deploy
+
+1. In Cloudflare, open **My Profile → API Tokens → Create Token → Custom token**. Give it these account permissions: **Workers Scripts: Edit**, **D1: Edit**, **Queues: Edit**, and **Account Settings: Read**. Create the token and copy it once.
+2. In GitHub, open this repository's **Settings → Secrets and variables → Actions**.
+3. Add a repository **secret** named `CLOUDFLARE_API_TOKEN` and paste the token.
+4. Add repository **variables** named `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_D1_DATABASE_ID`. Find the account ID in Cloudflare's account overview and use the D1 database ID copied in step A.
+
+The token stays in GitHub Actions Secrets; never put it in a source file or the website.
+
+### C. Start automatic deployment
+
+Merge this workflow and configuration to `main` (or use **Actions → Deploy Aroman to Cloudflare Worker → Run workflow**). In GitHub, open **Actions** and watch **Deploy Aroman to Cloudflare Worker**. When it finishes successfully, it will update `https://aroman.altiora-ir.workers.dev` to serve both the frontend and API.
+
+Open the site and go to **Settings → Personal account & workspace**. Set **Backend URL** to exactly `https://aroman.altiora-ir.workers.dev`, create an account, then test saving and loading the workspace. The matching CORS origin is already set in the project configuration.
+
+If the Action fails, open that run in GitHub **Actions** and read the first red step. The most common causes are a missing GitHub variable/secret, a wrong D1 ID, or a missing queue. No terminal is needed to correct those values; edit them in GitHub or Cloudflare dashboard and re-run the workflow.
+
+## Optional terminal setup
+
+The commands below are an alternative for people who prefer deploying manually. They are not needed when the GitHub Actions setup above is complete.
 
 ## One-time setup
 
