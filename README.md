@@ -1,6 +1,7 @@
 # Aroman
 
-A full-stack multi-agent AI workspace: a fast React frontend backed by a private API for accounts, synced workspaces, encrypted provider-key storage, and background jobs.
+A full-stack multi-agent AI workspace: a React frontend paired with an account,
+workspace-sync, encrypted provider-key, and jobs API.
 
 ```
 /                Aroman — dark, dense, chat-first console with instruments
@@ -10,29 +11,19 @@ Astra Workbench used to ship beside Aroman as a second app. Its distinguishing
 features were ported into Aroman (see [What Astra added](#what-astra-added--and-where-it-lives-now))
 and the app was removed, so there is one workspace to maintain instead of two.
 
-Static demo: **https://mrosram.github.io/Api/** (the recommended production stack is the frontend + backend deployment below).
+The production path is a **single full-stack deployment**. For a managed edge
+stack, deploy the frontend and backend together on Cloudflare Workers; see
+[`apps/nexus/backend/cloudflare/README.md`](apps/nexus/backend/cloudflare/README.md)
+for Worker, D1, Queues, secrets, and deploy steps. For a self-hosted Docker
+installation, the repository also provides Caddy + Nginx + Node in one
+same-origin deployment; see [`apps/nexus/backend/README.md`](apps/nexus/backend/README.md).
+The app syncs workspace collections and settings after sign-in; provider keys
+can be explicitly encrypted into the account vault. The React UI and orchestration
+run in the browser, while account services and background jobs run in the API.
+FFmpeg/Whisper media tools require a separate host.
 
-## Production deployment
-
-The recommended deployment is the **full-stack site**: one public HTTPS origin,
-with Caddy routing the React frontend and the Node API together. This gives the
-site a same-origin backend for account sign-in, workspace sync, encrypted key
-storage endpoints, and background jobs. Deployment files live in
-[`apps/nexus/backend/`](apps/nexus/backend/); see its README for production setup,
-secrets, storage, and backup requirements.
-
-```sh
-cp apps/nexus/backend/.env.example apps/nexus/backend/.env
-# Set SITE_DOMAIN, SITE_ORIGIN and a unique AROMAN_BACKEND_TOKEN in .env.
-docker compose --env-file apps/nexus/backend/.env \
-  -f apps/nexus/backend/docker-compose.production.yml up --build -d
-```
-
-The single-file static build and GitHub Pages workflow remain available for
-demos. They do not include a backend; production should use the full-stack
-deployment above. Provider requests currently call provider endpoints directly
-from the frontend and require provider CORS permission; the API gateway does not
-pretend to proxy them yet.
+GitHub Pages remains available as a **static demo** and does not provide the
+full-stack account and workspace services.
 
 The site has **no landing/banner page**: the root URL opens the workspace
 directly (EN / FA switch lives in the sidebar).
@@ -234,7 +225,7 @@ was ported rather than dropped:
 
 | Astra feature | Now in Aroman |
 |---|---|
-| Instrument strip: live tokens in/out/cached, cost, context pressure, provider health, keys in RAM, failed calls, clock | `ui/InstrumentStrip.tsx`, a footer under every view (`CTX` reads the active conversation, `PROVIDERS LIVE` counts enabled providers with a key in memory) |
+| Instrument strip: live tokens in/out/cached, cost, context pressure, provider health, keys in RAM, local persistence and cloud sync | `ui/InstrumentStrip.tsx`, a footer under every view; the cloud indicator opens account sync settings and shows conflict/offline states |
 | `LOCAL → SAVED` write indicator | `saving`/`savedAt` in the store, fed by the real IndexedDB flush; click the chip to flush now |
 | Per-message execution trace (route → model → tool → error) with timestamps | `Message.trace`, written by `state/chat.ts` and rendered by the *Execution trace* disclosure on every assistant reply — persisted, so it survives a reload |
 | **Honest tool registry**: every tool declares `native` / `provider` / `network-limited` / `unavailable` | `toolRegistry()` + `UNAVAILABLE_TOOLS` in `core/tools.ts`, shown at the top of **Skills & Tools → Tools** with the reason each impossible tool is impossible |
@@ -247,8 +238,8 @@ graph editor with its own undo history.
 
 ## Failure paths
 
-The frontend and API each own their failure states, so a rendering, storage, or
-network issue cannot silently blank the workspace:
+The frontend and API each own their failure states, so rendering, storage, or
+network issues cannot silently blank the workspace:
 
 * **A render error can't blank the page.** The workspace is wrapped in an
   error boundary with a localized fallback (`Something broke in this view`), the

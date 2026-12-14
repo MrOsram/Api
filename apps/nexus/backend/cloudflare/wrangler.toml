@@ -1,0 +1,33 @@
+name = "aroman"
+main = "worker.mjs"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+[assets]
+# Built from the repository root with `npm run build`.
+directory = "../../../../site"
+binding = "ASSETS"
+run_worker_first = true
+not_found_handling = "single-page-application"
+
+[vars]
+# Replace/add exact frontend origin(s), comma-separated; use scheme + host, no path.
+# This is the workers.dev URL supplied by the owner.
+CORS_ORIGINS = "https://aroman.altiora-ir.workers.dev"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "aroman-backend-db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[[queues.producers]]
+binding = "JOBS_QUEUE"
+queue = "aroman-jobs"
+
+[[queues.consumers]]
+queue = "aroman-jobs"
+max_batch_size = 5
+max_batch_timeout = 5
+max_retries = 2
+dead_letter_queue = "aroman-jobs-dlq"

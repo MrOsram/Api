@@ -82,7 +82,7 @@ function PermissionPanel({ connection, onGrant }: { connection?: Connection; onG
                 <div className="flex flex-wrap items-center gap-1.5 text-sm">{i.label}{i.write && <span className="rounded border border-line px-1 font-mono text-[9.5px] uppercase tracking-wide text-muted">{t("write")}</span>}</div>
                 <p className="text-[11.5px] leading-snug text-muted">{i.hint}</p>
               </div>
-              {!granted && <button type="button" className="shrink-0 text-[11px] text-accent hover:underline" onClick={() => onGrant(i.write ? "write" : "read")}>{t("Grant")}</button>}
+              {!granted && <button type="button" className="min-h-9 min-w-10 shrink-0 rounded-md px-2 py-1 text-[11px] text-accent hover:bg-panel2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50" onClick={() => onGrant(i.write ? "write" : "read")}>{t("Grant")}</button>}
             </li>
           );
         })}

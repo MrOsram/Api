@@ -17,14 +17,17 @@ export function SettingsView() {
   const [pass, setPass] = useState(""), [pass2, setPass2] = useState(""), [tav, setTav] = useState("");
   const file = useRef<HTMLInputElement>(null);
   return (
-    <Page title={t("Settings")} sub={t("Everything is stored locally in this browser")}>
+    <Page title={t("Settings")} sub={t("Workspace data syncs across devices when signed in; browser files and tools remain local to keep them private.")}>
       <div className="mx-auto max-w-3xl space-y-5 p-4 sm:p-7">
         <PersonalAccountCard />
         <Card>
           <h2 className="mb-1 font-semibold">{t("Appearance")}</h2>
           <Row label={t("Theme")}><Select value={st.theme} onChange={(e) => patchSettings({ theme: e.target.value as "dark" | "light" })} className="w-36"><option value="dark">{t("Dark")}</option><option value="light">{t("Light")}</option></Select></Row>
           <Row label={t("Language")} hint={t("Switches layout direction (RTL/LTR) too")}><Select value={st.lang} onChange={(e) => patchSettings({ lang: e.target.value as "en" | "fa" })} className="w-36"><option value="en">{t("English")}</option><option value="fa">فارسی</option></Select></Row>
-          <Row label={t("Accent")}><div className="flex gap-1.5">{ACCENTS.map((c) => <button key={c} aria-label={c} onClick={() => patchSettings({ accent: c })} className={cn("size-6 rounded-full border-2", st.accent === c ? "border-fg" : "border-transparent")} style={{ background: c }} />)}<input aria-label={t("Custom accent")} type="color" value={st.accent} onChange={(e) => patchSettings({ accent: e.target.value })} className="size-6 cursor-pointer rounded bg-transparent" /></div></Row>
+          <Row label={t("Accent")}><div className="flex max-w-full flex-wrap gap-1">
+            {ACCENTS.map((c) => <button key={c} type="button" aria-label={c} aria-pressed={st.accent.toLowerCase() === c} onClick={() => patchSettings({ accent: c })} className="grid size-8 shrink-0 place-items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"><span className={cn("size-6 rounded-full border-2", st.accent.toLowerCase() === c ? "border-fg" : "border-transparent")} style={{ background: c }} /></button>)}
+            <input aria-label={t("Custom accent")} type="color" value={st.accent} onChange={(e) => patchSettings({ accent: e.target.value })} className="size-8 shrink-0 cursor-pointer rounded bg-transparent" />
+          </div></Row>
           <Row label={t("Density")}><Select value={st.density} onChange={(e) => patchSettings({ density: e.target.value as "compact" | "comfortable" })} className="w-36"><option value="comfortable">{t("Comfortable")}</option><option value="compact">{t("Compact")}</option></Select></Row>
           <Row label={`${t("Font size")}: ${st.fontSize}px`}><input type="range" min={13} max={19} value={st.fontSize} onChange={(e) => patchSettings({ fontSize: Number(e.target.value) })} aria-label={t("Font size")} className="w-36 accent-[var(--accent)]" /></Row>
           <Row label={t("Reduce motion")}><Toggle on={st.reducedMotion} label={t("Reduce motion")} onChange={(v) => patchSettings({ reducedMotion: v })} /></Row>
@@ -83,7 +86,7 @@ export function SettingsView() {
 
         <Card className="space-y-3">
           <h2 className="font-semibold">{t("Data")}</h2>
-          <p className="text-xs text-muted">{t("Exports never contain API keys, GitHub or search tokens. There is no sync: move your workspace between devices with export/import.")}</p>
+          <p className="text-xs text-muted">{t("Exports never contain API keys, GitHub or search tokens. Sign in above to sync workspace collections and settings across devices; provider keys sync only when you explicitly use the encrypted account vault.")}</p>
           <div className="flex flex-wrap gap-2">
             <Btn icon="download" onClick={() => download(`aroman-workspace-${new Date().toISOString().slice(0, 10)}.json`, exportData())}>{t("Export workspace")}</Btn>
             <Btn icon="download" onClick={() => download(`aroman-project-${project?.name}.json`, exportData(pid))}>{t("Export this project")}</Btn>
@@ -94,11 +97,11 @@ export function SettingsView() {
         </Card>
 
         <Card className="space-y-2 text-sm">
-          <h2 className="font-semibold">{t("Honest limits of a frontend-only app")}</h2>
+          <h2 className="font-semibold">{t("Honest limits of the browser runtime")}</h2>
           <ul className="list-disc space-y-1 ps-5 text-xs text-muted">
             <li><b>{t("CORS:")}</b>{t("Provider calls currently go directly to provider endpoints and require CORS. The backend gateway handles accounts and workspace services; server-side provider proxying is a separate deployment capability.")}</li>
             <li><b>{t("Browser automation (Chromium/CDP, screenshots, form filling):")}</b> <Badge tone="warn">{t("Unavailable")}</Badge>{t("— a web page cannot control tabs. Page reading works via fetch (CORS-limited) or the optional reader.")}</li>
-            <li><b>{t("Sync:")}</b> {t("none. Use export/import.")}</li>
+            <li><b>{t("Sync:")}</b> {t("Workspace data syncs across devices when signed in; browser files and tools remain local to keep them private.")}</li>
             <li>{t("Token counts without provider usage data are estimates and are labelled as such.")}</li>
           </ul>
         </Card>

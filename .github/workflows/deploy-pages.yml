@@ -28,7 +28,8 @@ jobs:
       - name: Install
         run: npm ci --prefix apps/nexus --no-audit --no-fund
       - name: Typecheck
-        run: npx --prefix apps/nexus tsc -p apps/nexus/tsconfig.json --noEmit
+        working-directory: apps/nexus
+        run: npx tsc -p tsconfig.json --noEmit
       - name: Persian coverage
         run: npm run i18n:check --prefix apps/nexus
       - name: Unit, phone-layout and mocked end-to-end tests
