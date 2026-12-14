@@ -539,6 +539,10 @@ const fa: Record<string, string> = {
   "Default model": "مدل پیش‌فرض",
  "Fallback model (used only if capable)": "مدل جایگزین (فقط در صورت توانمندی)",
 
+  "Automatic provider fallback": "جایگزینی خودکار ارائه‌دهنده",
+ "When the chosen model fails (gateway 5xx, quota, auth), retry on another configured provider's chat model instead of stopping with an error": "وقتی مدل انتخاب‌شده خطا می‌دهد (خطای 5xx درگاه، سهمیه یا احراز هویت)، به‌جای توقف با خطا روی مدل گفتگوی ارائه‌دهندهٔ پیکربندی‌شدهٔ دیگری دوباره تلاش می‌شود",
+ "Auto fallback": "جایگزینی خودکار",
+
   "Provider default": "پیش‌فرض ارائه‌دهنده",
  "Chat endpoint": "نقطهٔ پایانی گفتگو",
  "Responses endpoint": "نقطهٔ پایانی Responses",

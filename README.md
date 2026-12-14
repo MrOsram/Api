@@ -257,13 +257,18 @@ network issues cannot silently blank the workspace:
   529 responses before any text arrives are retried with bounded exponential
   backoff (honouring `Retry-After`), then the call fails over to the provider's
   **Fallback model** when one is configured and usable — plain chat, research and
-  the automatic planner included, not only agents. A final error keeps the
-  provider's own message and its support **request id** (header, JSON field or
-  `(request id: …)` in the body), and provider failures mark that provider's
-  status so the *FAILED* cell in the instrument strip reflects reality. The Node
-  and Cloudflare job runners surface the same provider text and request id
-  instead of a bare `Provider returned HTTP <status>.`, and no longer retry
-  permanent 4xx answers (except 408/409/429).
+  the automatic planner included, not only agents. When no Fallback model is set,
+  **automatic provider fallback** (on by default, switchable in Settings → Token
+  optimisation) tries up to two usable chat models from *other* configured
+  providers — a gateway fault affects every model behind that provider, so it
+  never retries a second model on the same one; providers marked failed are
+  deprioritised. A final error keeps the provider's own message and its support
+  **request id** (header, JSON field or `(request id: …)` in the body) and says
+  what to do next, and provider failures mark that provider's status so the
+  *FAILED* cell in the instrument strip reflects reality. The Node and Cloudflare
+  job runners surface the same provider text and request id instead of a bare
+  `Provider returned HTTP <status>.`, and no longer retry permanent 4xx answers
+  (except 408/409/429).
 * **Seeded data is localized at render.** The default project is stored as
   `Personal` and translated on the way out, so a user who renames it keeps exactly
   what they typed.
