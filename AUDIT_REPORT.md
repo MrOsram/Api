@@ -142,3 +142,23 @@ PR [#75](https://github.com/MrOsram/Api/pull/75) با merge commit `21e8532ee2f7
 این نتیجه فقط موفقیت workflow و پذیرش دستور deploy را اثبات می‌کند؛ Chromium smoke test روی URL زنده، مشاهدهٔ نسخهٔ نهایی از browser، تست provider واقعی و اثبات حذف هر artifact قدیمی را انجام‌شده فرض نمی‌کنیم. GitHub Actions یک warning غیرمسدودکننده دربارهٔ انتقال actionهای `checkout@v4` و `setup-node@v4` از Node.js 20 به Node.js 24 نیز ثبت کرد.
 
 PR #75 تغییر کد را merge کرد؛ تغییر گزارش حاضر فقط برای ثبت دقیق نتیجهٔ پس از deploy است.
+
+---
+
+## اصلاح رابط چت موبایل و تست ارسال واقعی در UI (۱۴ دسامبر ۲۰۲۶)
+
+بر اساس اسکرین‌شات و بازبینی DOM/CSS:
+
+- **نوار بنفش دور متن:** علت مستقیم، selector سراسری `:focus-visible` بود که outline دوپیکسلی با offset را روی textarea چت نیز اعمال می‌کرد؛ در کنار حالت `:focus-within` جعبهٔ Composer، ظاهر دو-حلقه‌ای و بیش‌ازحد برجسته می‌ساخت. برای textarea داخل Composer outline حذف شد و نشانگر focus خود container به border/shadow ظریف‌تری تبدیل شد؛ نشانگر focus عمومی برای سایر اجزای صفحه دست‌نخورده ماند.
+- **کادر/کنترل‌های فشرده:** پهنای اختصاص‌یافته به دو select موبایل تنظیم شد و متن حالت پیش‌فرض Reasoning از «Reasoning: default» به «Reasoning» کوتاه شد تا در عرض موبایل قطع نشود؛ `aria-label` آن همچنان Reasoning است و گزینه‌های effort برای انتخاب باقی‌اند.
+- **ارسال Chat:** تست UI جدید در `app.e2e.test.tsx` متن را در textarea واقعی می‌نویسد، دکمهٔ Send را کلیک می‌کند و پیام کاربر و پاسخ mock‌شده را از transcript بررسی می‌کند. این مسیر UI را در برابر provider mock تأیید می‌کند؛ اتصال provider واقعی و API key کاربر از screenshot قابل بازتولید/تأیید نبود.
+- تست responsive یک regression check برای outline Composer نیز دارد.
+
+### تست‌های این اصلاح
+
+- `npx tsc -p tsconfig.json --noEmit`: موفق.
+- `npm test -- --run`: **۲۳ فایل و ۲۴۷ تست موفق**؛ شامل تست جدید ارسال از UI.
+- `npm run build`: موفق؛ دو هشدار Rollup دربارهٔ annotationهای PURE در dependency Zod همچنان وجود دارند.
+- `npm run i18n:check --prefix apps/nexus`: پوشش فارسی کامل (۹۷۲ کلید استفاده‌شده از ۱۲۱۲ کلید دیکشنری).
+- `git diff --check`: موفق.
+- Chromium در محیط موجود نیست؛ رفتار focus/چیدمان پس از اصلاح با screenshot تازهٔ Chromium بررسی نشده است.
