@@ -562,6 +562,7 @@ const fa: Record<string, string> = {
 
   "No agents in this project.": "در این پروژه ایجنتی نیست.",
  "Conversation title": "عنوان گفتگو",
+ "Jump to latest message": "رفتن به تازه‌ترین پیام",
  "Conversation memory": "حافظهٔ گفتگو",
 
   "No memory": "بدون حافظه",

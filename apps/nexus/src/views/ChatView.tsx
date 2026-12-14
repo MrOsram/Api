@@ -151,13 +151,13 @@ function MessageView({ m, conv, last }: { m: Message; conv: Conversation; last: 
         )}
         {m.notice && m.notice !== "system" && <div className="mt-1.5 text-[11px] text-muted">{m.notice}</div>}
         {!user && !m.streaming && (m.usage || m.content) && (
-          <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px] text-muted opacity-0 transition group-hover:opacity-100 focus-within:opacity-100 max-sm:opacity-100">
+          <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px] text-muted">
             <IconBtn n={copied ? "check" : "copy"} label={t("Copy")} className="size-7" onClick={() => { void navigator.clipboard?.writeText(m.content); setCopied(true); setTimeout(() => setCopied(false), 1200); }} />
             {last && <IconBtn n="refresh" label={t("Regenerate")} className="size-7" onClick={() => void sendMessage(conv.id, { text: "", regenerate: true })} />}
             {m.usage && <span title={m.usage.estimated ? "Estimated by Aroman (provider reported no usage)" : "Reported by the provider"}>{fmtNum(m.usage.input)} in{m.usage.cached ? ` (${fmtNum(m.usage.cached)} cached)` : ""} · {fmtNum(m.usage.output)} out{m.usage.estimated ? " ~est" : ""} · {fmtUsd(m.cost ?? 0)}</span>}
           </div>
         )}
-        {user && !edit && <div className="mt-1 flex justify-end opacity-0 transition group-hover:opacity-100 focus-within:opacity-100 max-sm:opacity-100"><IconBtn n="edit" label={t("Edit")} className="size-7" onClick={() => { setDraft(m.content); setEdit(true); }} /></div>}
+        {user && !edit && <div className="mt-1 flex justify-end"><IconBtn n="edit" label={t("Edit")} className="size-7" onClick={() => { setDraft(m.content); setEdit(true); }} /></div>}
       </div>
     </div>
   );
@@ -176,11 +176,25 @@ export function ChatView() {
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [limit, setLimit] = useState(60);
+  const [showLatest, setShowLatest] = useState(false);
   const count = conv?.messages.length ?? 0;
   const lastContent = conv?.messages[count - 1]?.content.length;
 
-  useEffect(() => { setLimit(60); stick.current = true; }, [convId]);
-  useEffect(() => { const el = scroller.current; if (el && stick.current) el.scrollTop = el.scrollHeight; }, [count, lastContent, convId]);
+  useEffect(() => { setLimit(60); setShowLatest(false); stick.current = true; }, [convId]);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    if (stick.current) {
+      el.scrollTop = el.scrollHeight;
+      setShowLatest(false);
+    } else setShowLatest(true);
+  }, [count, lastContent, convId]);
+  const scrollToLatest = () => {
+    const el = scroller.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "instant" });
+    stick.current = true;
+    setShowLatest(false);
+  };
   const shown = useMemo(() => conv?.messages.slice(-limit) ?? [], [conv?.messages, limit]);
 
   if (!conv) {
@@ -226,10 +240,13 @@ export function ChatView() {
         <input aria-label={t("Conversation title")} value={conv.title} onChange={(e) => updateConversation(conv.id, { title: e.target.value })} className="-mx-2 min-w-0 flex-1 truncate rounded-lg bg-transparent px-2 py-1 text-sm font-medium outline-none transition hover:bg-panel2/70 focus:bg-panel2" />
         {conv.summary && <Badge tone="info" className="shrink-0" >{t("summary active")}</Badge>}
       </div>
-      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto py-3" onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120; }}>
+      <div className="relative min-h-0 flex-1">
+      <div ref={scroller} className="h-full overflow-y-auto py-3" onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120; if (stick.current) setShowLatest(false); }}>
         {conv.messages.length === 0 && <div className="grid h-full place-items-center px-6 text-center text-sm text-muted"><div><Icon n="chat" className="mx-auto mb-2 size-8 opacity-40" />{t("Start the conversation below.")}<br />{t("Try")} <code className="text-accent">/research</code>, <code className="text-accent">/plan</code> {t("or")} <code className="text-accent">@agent</code>.</div></div>}
         {conv.messages.length > limit && <div className="mb-2 text-center"><Btn s="sm" v="ghost" onClick={() => setLimit(limit + 60)}>{tp("Show {count} earlier messages", { count: digits(String(Math.min(60, conv.messages.length - limit)), activeLangOf()) })}</Btn></div>}
         {shown.map((m, i) => <MessageView key={m.id} m={m} conv={conv} last={i === shown.length - 1 && m.role === "assistant"} />)}
+      </div>
+      {showLatest && <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center"><Btn s="sm" v="soft" icon="down" className="pointer-events-auto shadow-lg" onClick={scrollToLatest}>{t("Jump to latest message")}</Btn></div>}
       </div>
       <Composer conv={conv} />
     </div>
