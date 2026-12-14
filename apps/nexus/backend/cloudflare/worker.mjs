@@ -136,6 +136,13 @@ async function authenticate(request, env) {
   const row = await env.DB.prepare("SELECT a.id,a.email FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=? AND s.expires_at>? LIMIT 1").bind(hash, Date.now()).first();
   return row ? { id: row.id, email: row.email, token: value } : null;
 }
+async function authenticateAnonymous(request, env) {
+  const value = bearer(request);
+  if (!value || value.length > 256) return null;
+  const hash = await sha256(value);
+  const row = await env.DB.prepare("SELECT token_hash FROM anonymous_workspaces WHERE token_hash=? LIMIT 1").bind(hash).first();
+  return row ? { token: value, tokenHash: hash } : null;
+}
 async function requireAccount(request, env) {
   const account = await authenticate(request, env);
   if (!account) throw new HttpError(401, "Sign in to your personal workspace.");
@@ -202,6 +209,29 @@ function validateProviderUrl(value, dev = false, env = {}) {
   const allowedHosts = configuredHosts.length ? new Set(configuredHosts) : DEFAULT_PROVIDER_HOSTS;
   if (!localHttp && !allowedHosts.has(hostname)) throw new HttpError(400, "Provider hostname is not approved for this Cloudflare deployment. Ask its operator to add the exact hostname to PROVIDER_HOST_ALLOWLIST.");
   return url;
+}
+
+async function anonymousWorkspaceRoutes(request, env, url, anonymous) {
+  const p = url.pathname;
+  if (p === "/v1/workspace" && request.method === "GET") {
+    const row = await env.DB.prepare("SELECT workspace_json,version,updated_at FROM anonymous_workspaces WHERE token_hash=?").bind(anonymous.tokenHash).first();
+    const workspace = row?.workspace_json ? await decryptJson(row.workspace_json, env) : null;
+    return json({ workspace, version: Number(row?.version || 0), updatedAt: row?.updated_at || null });
+  }
+  if (p === "/v1/workspace" && request.method === "PUT") {
+    const input = await readJson(request, 6 * 1024 * 1024);
+    requireInput(input.workspace && typeof input.workspace === "object" && !Array.isArray(input.workspace), "Workspace must be a JSON object.");
+    const serialized = JSON.stringify(input.workspace);
+    requireInput(encoder.encode(serialized).byteLength <= 5 * 1024 * 1024, "Workspace exceeds the 5 MB limit.");
+    const current = await env.DB.prepare("SELECT version FROM anonymous_workspaces WHERE token_hash=?").bind(anonymous.tokenHash).first();
+    const expectedVersion = input.version === undefined ? Number(current?.version || 0) : Number(input.version);
+    requireInput(Number.isInteger(expectedVersion) && expectedVersion >= 0, "Workspace version must be a non-negative integer.");
+    const nextVersion = expectedVersion + 1, updatedAt = nowIso();
+    const saved = await env.DB.prepare("UPDATE anonymous_workspaces SET workspace_json=?,version=?,updated_at=? WHERE token_hash=? AND version=?").bind(await encryptJson(input.workspace, env), nextVersion, updatedAt, anonymous.tokenHash, expectedVersion).run();
+    if (!saved.meta?.changes) throw new HttpError(409, "Workspace changed in another session; fetch the latest copy before saving.");
+    return json({ workspace: input.workspace, version: nextVersion, updatedAt });
+  }
+  throw new HttpError(404, "Not found.");
 }
 
 async function accountRoutes(request, env, url, account) {
@@ -390,7 +420,20 @@ export default {
       const url = new URL(request.url);
       if (url.pathname === "/health" && request.method === "GET") return json({ ok: true, service: "aroman-cloudflare-backend" }, 200, headers);
       if ((url.pathname === "/v1/auth/register" || url.pathname === "/v1/auth/login") && request.method === "POST") return withHeaders(await registerOrLogin(request, env, url.pathname.endsWith("/register")), headers);
-      if (url.pathname.startsWith("/v1/account/") || url.pathname === "/v1/auth/session" || url.pathname === "/v1/workspace") {
+      if (url.pathname === "/v1/anonymous/workspace" && request.method === "POST") {
+        await rateLimit(request, env);
+        const anonymousToken = token(), tokenHash = await sha256(anonymousToken);
+        await env.DB.prepare("INSERT INTO anonymous_workspaces (token_hash,workspace_json,version,created_at,updated_at) VALUES (?,NULL,0,?,NULL)").bind(tokenHash, Date.now()).run();
+        return withHeaders(json({ token: anonymousToken }, 201), headers);
+      }
+      if (url.pathname === "/v1/workspace") {
+        const account = await authenticate(request, env);
+        if (account) return withHeaders(await accountRoutes(request, env, url, account), headers);
+        const anonymous = await authenticateAnonymous(request, env);
+        if (!anonymous) throw new HttpError(401, "Workspace session is invalid. Start a new anonymous workspace or sign in.");
+        return withHeaders(await anonymousWorkspaceRoutes(request, env, url, anonymous), headers);
+      }
+      if (url.pathname.startsWith("/v1/account/") || url.pathname === "/v1/auth/session") {
         const account = await requireAccount(request, env);
         return withHeaders(await accountRoutes(request, env, url, account), headers);
       }

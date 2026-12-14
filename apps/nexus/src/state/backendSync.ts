@@ -117,7 +117,7 @@ export function beginWorkspaceSync(base: string, token: string, version: number)
         clearPending();
         status("conflict", error instanceof Error ? error.message : String(error));
       } else if (statusCode === 401) {
-        status("error", "Your account session expired. Sign in again to continue syncing.");
+        status("error", "Your backend workspace session is no longer valid. Reconnect the backend to continue syncing.");
         stop();
       } else {
         status("error", error instanceof Error ? error.message : String(error));
@@ -156,7 +156,7 @@ export function beginWorkspaceSync(base: string, token: string, version: number)
       status("synced");
     } catch (error) {
       if ((error as { status?: number }).status === 401) {
-        status("error", "Your account session expired. Sign in again to continue syncing.");
+        status("error", "Your backend workspace session is no longer valid. Reconnect the backend to continue syncing.");
         stop();
       } else status("offline", error instanceof Error ? error.message : String(error));
     } finally { polling = false; }
