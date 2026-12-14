@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Conversation, Message } from "../core/types";
 import { patchSettings, toast, useStore } from "../state/store";
-import { createConversation, updateConversation, updateProject } from "../state/actions";
+import { createConversation, setProjectRepository, updateConversation } from "../state/actions";
 import { editAndResend, sendMessage } from "../state/chat";
 import { Markdown } from "../ui/Markdown";
 import { Composer } from "../ui/Composer";
@@ -245,7 +245,7 @@ export function ChatView() {
           <Icon n="git" className="size-4 shrink-0 text-muted" />
           <Select aria-label={t("Repository")} title={t("Choose the repository for this project")}
             value={project?.repoId ?? ""}
-            onChange={(e) => updateProject(projectId, { repoId: e.target.value || undefined })}
+            onChange={(e) => void setProjectRepository(projectId, e.target.value || undefined).catch((error) => toast((error as Error).message, "error"))}
             className="h-8 max-w-[min(42vw,14rem)] truncate rounded-lg bg-panel2 px-2 text-xs">
             <option value="">{t("No repository")}</option>
             {projectRepos.map((repo) => <option key={repo.id} value={repo.id}>{repo.owner}/{repo.name}</option>)}

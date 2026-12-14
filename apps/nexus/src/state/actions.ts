@@ -173,6 +173,18 @@ export function saveSkill(s: Omit<Skill, "id" | "createdAt"> & { id?: string }):
 }
 
 // ---------- repositories ----------
+async function persistRepositoryChange(): Promise<void> {
+  await flushNow();
+  const { storageDurable, storageError } = getState();
+  if (!storageDurable) throw new Error("This browser has no persistent storage; repository changes cannot survive a refresh.");
+  if (storageError) throw new Error(`Repository changes could not be saved locally: ${storageError}`);
+}
+
+export async function setProjectRepository(projectId: string, repoId?: string): Promise<void> {
+  updateProject(projectId, { repoId });
+  await persistRepositoryChange();
+}
+
 export async function addRepo(input: string, projectId: string): Promise<string> {
   const p = parseRepo(input);
   if (!p) throw new ApiError("invalid_config", "Use owner/name or a GitHub URL.");
@@ -183,12 +195,15 @@ export async function addRepo(input: string, projectId: string): Promise<string>
   const repo: RepoRef = { id, owner: p.owner, name: p.name, branch: info.default_branch, defaultBranch: info.default_branch, addedAt: Date.now(), projectId, tree, truncated };
   update("repos", id, repo);
   updateProject(projectId, { repoId: id });
+  await persistRepositoryChange();
   return id;
 }
 export async function loadBranch(repoId: string, branch: string) {
   const r = getState().repos[repoId];
+  if (!r) throw new Error("Repository not found in this workspace.");
   const { tree, truncated } = await getTree(r.owner, r.name, branch, githubToken(r.projectId));
   update("repos", repoId, { ...r, branch, tree, truncated, indexedAt: undefined });
+  await persistRepositoryChange();
 }
 
 // ---------- runs ----------
