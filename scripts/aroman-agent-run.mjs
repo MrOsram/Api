@@ -36,6 +36,7 @@ const requestBody = {
   reasoning_effort: "max",
   max_completion_tokens: 32000,
   response_format: { type: "json_object" },
+  stream: true,
   messages: [
     { role: "system", content: system },
     { role: "user", content: `${task}\n\nOutput format: json. Return one valid json object with a single html string containing the complete document.` },
@@ -46,7 +47,7 @@ const callModel = (tokenField) => fetch("https://miarouter.online/v1/chat/comple
   headers: {
     authorization: `Bearer ${apiKey}`,
     "content-type": "application/json",
-    accept: "application/json",
+    accept: "text/event-stream, application/json",
   },
   body: JSON.stringify({ ...requestBody, [tokenField]: 32000 }),
   signal: AbortSignal.timeout(120000),
@@ -82,9 +83,38 @@ if (!response.ok) {
 
 let payload;
 try {
-  payload = await response.json();
-} catch {
-  report("MiaRouter returned a non-JSON response; body and key were not logged.");
+  if ((response.headers.get("content-type") || "").includes("text/event-stream")) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "", content = "", finishReason = "", usage;
+    const consume = (line) => {
+      if (!line.startsWith("data:")) return;
+      const data = line.slice(5).trim();
+      if (!data || data === "[DONE]") return;
+      const event = JSON.parse(data);
+      if (event.error) throw new Error("provider stream error");
+      const choice = event.choices?.[0];
+      const delta = choice?.delta?.content ?? choice?.message?.content;
+      if (typeof delta === "string") content += delta;
+      else if (Array.isArray(delta)) content += delta.map((part) => part?.text || "").join("");
+      if (choice?.finish_reason) finishReason = choice.finish_reason;
+      if (event.usage) usage = event.usage;
+    };
+    while (true) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() || "";
+      for (const line of lines) consume(line);
+      if (done) break;
+    }
+    if (buffer) consume(buffer);
+    payload = { choices: [{ message: { content }, finish_reason: finishReason }], usage };
+  } else {
+    payload = await response.json();
+  }
+} catch (error) {
+  report(`Could not parse MiaRouter's completion stream (${error?.name || "invalid response"}); body and key were not logged.`);
   process.exit(1);
 }
 
