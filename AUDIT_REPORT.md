@@ -162,3 +162,5 @@ PR #75 تغییر کد را merge کرد؛ تغییر گزارش حاضر فقط
 - `npm run i18n:check --prefix apps/nexus`: پوشش فارسی کامل (۹۷۲ کلید استفاده‌شده از ۱۲۱۲ کلید دیکشنری).
 - `git diff --check`: موفق.
 - Chromium در محیط موجود نیست؛ رفتار focus/چیدمان پس از اصلاح با screenshot تازهٔ Chromium بررسی نشده است.
+
+اصلاحات UI در PR [#78](https://github.com/MrOsram/Api/pull/78) در ۱۴ دسامبر ۲۰۲۶ ادغام شدند (merge commit `2d892ee8dd9cc9db26721681d190477ab81e0112`). اجرای [GitHub Actions #49302881517](https://github.com/MrOsram/Api/actions/runs/49302881517) موفق بود و typecheck، suiteها، build، مرحلهٔ D1 migration و deploy Worker/frontend را گذراند. این تأیید workflow است، نه تست تعاملی زنده در مرورگر؛ پس نمایش واقعی روی گوشی و پیکربندی کلید/provider کاربر از این محیط تأیید نشده است.
