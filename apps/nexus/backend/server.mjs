@@ -2,6 +2,7 @@ import http from 'node:http';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { handleMcp } from './video-tools.mjs';
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -97,7 +98,8 @@ const server = http.createServer(async (req, res) => {
   const reply = (status, payload) => send(res, status, payload, req.headers.origin);
   if (req.method === 'OPTIONS') return reply(204, {});
   if (req.url === '/health' && req.method === 'GET') return reply( 200, { ok: true, service: 'aroman-job-backend' });
-  if (!safeEqual((req.headers.authorization || '').replace(/^Bearer\s+/i, ''), TOKEN)) return reply( 401, { error: 'Unauthorized' });
+  if (!safeEqual((req.headers.authorization || '').replace(/^Bearer\s+/i, ''), TOKEN)) return reply(401, { error: 'Unauthorized' });
+  if (req.url === '/mcp' && req.method === 'POST') return handleMcp(req, res, send, body);
   try {
     const url = new URL(req.url, 'http://backend');
     if (url.pathname === '/v1/jobs' && req.method === 'POST') {

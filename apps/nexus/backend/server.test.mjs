@@ -22,8 +22,17 @@ test('job backend health, auth, input validation, queue submission and status', 
   assert.equal(ready, true, 'server should become ready');
   assert.deepEqual(await (await fetch(`${base}/health`)).json(), { ok: true, service: 'aroman-job-backend' });
   assert.equal((await fetch(`${base}/v1/jobs`)).status, 401);
+  const mcpDenied = await fetch(`${base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+  assert.equal(mcpDenied.status, 401);
   const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
   assert.equal((await fetch(`${base}/v1/jobs`, { method: 'POST', headers, body: '{}' })).status, 400);
+  const listedTools = await fetch(`${base}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) });
+  const mcp = await listedTools.json();
+  assert.ok(mcp.result.tools.some(tool => tool.name === 'video_transcribe'));
+  assert.ok(mcp.result.tools.some(tool => tool.name === 'video_trim'));
+  const blockedDownload = await fetch(`${base}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'video_download', arguments: { url: 'https://127.0.0.1/internal' } } }) });
+  const blocked = await blockedDownload.json();
+  assert.equal(blocked.result.isError, true, 'private and local download targets must be blocked');
   const accepted = await fetch(`${base}/v1/jobs`, { method: 'POST', headers, body: JSON.stringify({ provider: 'coarena', apiKey: 'secret-key', model: 'claude.fable.5', messages: [{ role: 'user', content: 'hello' }] }) });
   assert.equal(accepted.status, 202);
   const { id } = await accepted.json(); assert.ok(id);
