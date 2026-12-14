@@ -206,6 +206,12 @@ describe("verification", () => {
     const v = verify({ text: "According to https://a.test/doc, the version is 20.", toolEvents: [{ id: "1", tool: "fetch_url", args: {}, status: "done", result: "version 20 at https://a.test/doc" }], plan: { ...plan, classes: ["web"] } });
     expect(v.ok).toBe(true);
   });
+  it("skips the evidence check when the run produced no text — an empty answer is not an evidence problem", () => {
+    const v = verify({ text: "", toolEvents: [{ id: "1", tool: "web_search", args: {}, status: "done", result: "x" }], plan: { ...plan, classes: ["web"] } });
+    expect(v.checks.find((c) => c.name === "answer")!.status).toBe("fail");
+    expect(v.checks.find((c) => c.name === "evidence")!.status).toBe("skipped");
+    expect(v.unverified).toBe(true);
+  });
 });
 
 describe("metrics", () => {

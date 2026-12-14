@@ -253,6 +253,12 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
         content, streaming: false, usage, cost: planned.cost + results.reduce((total, result) => total + result.cost, 0),
         agentId: finalAgent?.id, runId: run.id, notice: automaticTeamNotice(team.length, s.settings.lang, false),
       });
+      // Name the tasks that failed, so the trace says what went wrong instead of guessing.
+      for (const task of Object.values(run.tasks)) {
+        if (task.status !== "failed" && task.status !== "cancelled") continue;
+        const agent = team.find((a) => a.id === task.agentId);
+        traceMsg(convId, asstId, { type: "error", text: `${agent?.name ?? task.agentId} failed`, detail: task.error ?? "unknown error" });
+      }
       traceMsg(convId, asstId, { type: run.status === "completed" ? "info" : "error", text: `automatic team run ${run.status}`, detail: run.id });
       return;
     }
