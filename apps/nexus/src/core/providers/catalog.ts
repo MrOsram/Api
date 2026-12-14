@@ -91,8 +91,10 @@ export const PRESETS: ProviderPreset[] = [
   },
   {
     id: "miarouter", name: "MiaRouter", baseUrl: "https://miarouter.online/v1", protocol: "openai-chat", auth: "bearer", docs: "https://miarouter.online/keys",
-    note: "OpenAI-compatible gateway. Use “Fetch models” to list what your key can reach (GET /v1/models).",
+    note: "OpenAI-compatible gateway. Use “Fetch models” to list what your key can reach (GET /v1/models). GPT-6.3 Astra uses Chat Completions here; gateway feature availability may differ from OpenAI's native Responses API.",
     seed: [
+      s("gpt-6.3-astra", "GPT-6.3 Astra", { protocol: "openai-chat", contextWindow: 1_050_000, maxOutput: 128_000, tier: 4, efforts: E_EFF,
+        caps: { streaming: true, tools: true, structured: true, imageInput: true, reasoning: true }, note: "MiaRouter OpenAI-compatible Chat Completions route; gateway may differ in feature support. Native Responses-only audio/video features are not assumed." }),
       s("gpt-6.2-astra", "GPT-6.2 Astra", { tier: 4, caps: { streaming: true } }),
       s("gpt-6-astra", "GPT-6 Astra", { tier: 4, caps: { streaming: true } }),
       s("claude-opus-5-5", "Claude Opus 5.5", { tier: 4, caps: { streaming: true } }),
