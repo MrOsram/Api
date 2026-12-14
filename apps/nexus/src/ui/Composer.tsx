@@ -2,8 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Attachment, Conversation, Effort, ModeId } from "../core/types";
 import { getState, uid, useStore } from "../state/store";
 import { updateConversation } from "../state/actions";
-import { executeNaturalCommand } from "../core/naturalControl";
-import { toast } from "../state/store";
+
 import { isBusy, sendMessage, stopGeneration } from "../state/chat";
 import { MODES } from "../core/modes";
 import { Badge, Icon, IconBtn, Select, useT } from "./kit";
@@ -30,19 +29,6 @@ export async function readFile(f: File): Promise<Attachment> {
 export function Composer({ conv }: { conv: Conversation }) {
   const t = useT();
   const [text, setText] = useState(""), [atts, setAtts] = useState<Attachment[]>([]), [drag, setDrag] = useState(false), [err, setErr] = useState("");
-  const [voiceState, setVoiceState] = useState<"idle" | "listening" | "unsupported">("idle");
-  const recognition = useRef<any>(null);
-  const toggleVoice = () => {
-    if (voiceState === "listening") { recognition.current?.stop(); setVoiceState("idle"); return; }
-    const w = window as any;
-    const Speech = w.SpeechRecognition || w.webkitSpeechRecognition;
-    if (!Speech) { setVoiceState("unsupported"); setErr("Speech recognition is unavailable in this browser. You can still type your message."); return; }
-    const r = new Speech(); recognition.current = r; r.lang = navigator.language || "en-US"; r.interimResults = true; r.continuous = false;
-    r.onresult = (e: any) => { const spoken = Array.from(e.results).map((x: any) => x[0]?.transcript ?? "").join(""); setText((old) => `${old}${old && spoken ? " " : ""}${spoken}`); };
-    r.onerror = () => { setVoiceState("idle"); setErr("Voice input failed. Please try again or type your message."); };
-    r.onend = () => setVoiceState("idle");
-    try { r.start(); setVoiceState("listening"); setErr(""); } catch { setVoiceState("idle"); setErr("Could not start voice input. Please type your message."); }
-  };
   const ta = useRef<HTMLTextAreaElement>(null);
   const busy = useStore((s) => !!s.busy[conv.id]);
   const agents = useStore((s) => s.agents), models = useStore((s) => s.models);
@@ -58,10 +44,6 @@ export function Composer({ conv }: { conv: Conversation }) {
     if ((!text.trim() && !atts.length) || busy) return;
     const tx = text, at = atts;
     setText(""); setAtts([]);
-    if (!at.length) {
-      const result = executeNaturalCommand(conv.projectId, tx);
-      if (result.handled) { toast(result.message ?? "Command completed", "ok"); return; }
-    }
     void sendMessage(conv.id, { text: tx, attachments: at });
   };
   const slashMenu = /^\/\w*$/.test(text) ? SLASH.filter((s) => s[0].startsWith(text.toLowerCase())) : [];
@@ -103,7 +85,6 @@ export function Composer({ conv }: { conv: Conversation }) {
             className="block max-h-64 w-full resize-none bg-transparent px-4 pb-2 pt-3.5 text-[15px] leading-relaxed outline-none placeholder:text-muted/70"
           />
           <div className="flex flex-wrap items-center gap-1.5 px-2.5 pb-2.5">
-            <button type="button" aria-label={voiceState === "listening" ? "Stop voice input" : "Start voice input"} aria-pressed={voiceState === "listening"} onClick={toggleVoice} className={cn("grid size-8 place-items-center rounded-lg transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50", voiceState === "listening" ? "animate-pulse bg-red-500 text-white" : "text-muted hover:bg-panel2 hover:text-fg")} title={voiceState === "listening" ? "Listening — click to stop" : "Voice input"}>🎙</button>
             <label className="grid size-8 cursor-pointer place-items-center rounded-lg text-muted transition hover:bg-panel2 hover:text-fg" title={t("Attach files or images")}>
               <Icon n="clip" /><input type="file" multiple className="sr-only" aria-label={t("Attach files")} onChange={(e) => { if (e.target.files) void add(e.target.files); e.target.value = ""; }} />
             </label>
