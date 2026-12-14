@@ -22,7 +22,6 @@ import { UsageView } from "./views/UsageView";
 import { SettingsView } from "./views/SettingsView";
 import { createConversation, undoLast } from "./state/actions";
 import { CommandPalette, usePaletteHotkey, onPaletteRequest } from "./ui/CommandPalette";
-import { cn } from "./utils/cn";
 import { ErrorBoundary } from "./ui/ErrorBoundary";
 import { InstrumentStrip } from "./ui/InstrumentStrip";
 import { ActivitySpider } from "./ui/ActivitySpider";
@@ -143,6 +142,7 @@ function Workspace() {
   if (bootError) return <BootFailure message={bootError} onRetry={() => { window.location.reload(); }} />;
   if (!ready) return <div className="grid h-full place-items-center text-muted"><Icon n="spark" className="size-8 animate-pulse text-accent" /></div>;
   const desktop = vw >= 768;
+  const viewTitle = t(({ chat: "Chat", agents: "Agents", graph: "Agent Graph", skills: "Skills library", tools: "Tools", catalog: "Tool catalog", routing: "Routing", eval: "Evaluation", repo: "Repository", connections: "Connections", research: "Research", media: "Media", usage: "Usage", commander: "COMMANDER", providers: "Providers", settings: "Settings" } as Record<string, string>)[st.view] ?? "Chat");
   const showRight = st.view === "chat" && st.rightOpen && wide;
 
   return (
@@ -155,27 +155,27 @@ function Workspace() {
         <div className="fixed inset-0 z-40 md:hidden"><button type="button" aria-label={t("Close")} className="absolute inset-0 cursor-default bg-black/50 backdrop-blur-[2px]" onClick={() => setDrawer(null)} /><aside data-mobile-drawer tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("Main")} className="fade-up absolute inset-y-0 start-0 w-[84vw] max-w-xs border-e border-line shadow-2xl"><Sidebar onNavigate={() => setDrawer(null)} /></aside></div>
       )}
       <main id="main" className="relative flex min-w-0 flex-1 flex-col">
-        <div className="flex h-11 shrink-0 items-center gap-1 border-b border-line px-2 pt-[env(safe-area-inset-top)] md:hidden" style={{ height: "calc(2.75rem + env(safe-area-inset-top))" }}>
+        <header className="flex h-12 shrink-0 items-center gap-1.5 border-b border-line/80 bg-panel/75 px-2 pt-[env(safe-area-inset-top)] backdrop-blur-xl md:hidden" style={{ height: "calc(3rem + env(safe-area-inset-top))" }}>
           <IconBtn n="menu" label={t("Open menu")} onClick={() => setDrawer("left")} />
-          <span className="flex flex-1 items-center justify-center gap-1.5 truncate text-sm font-semibold tracking-tight">
-            <span aria-hidden className="grid size-5 place-items-center rounded-md bg-gradient-to-br from-accent to-sky-500 text-white shadow-sm shadow-accent/30"><Icon n="spark" className="size-3" /></span>
-            Aroman
-          </span>
+          <div data-testid="app-header-title" className="min-w-0 flex-1 truncate px-1 text-center text-sm font-semibold tracking-tight">{viewTitle}</div>
           <IconBtn n="search" label={t("Search (Ctrl+K)")} onClick={() => setPalette(true)} />
-          <IconBtn n="layers" label={t("Context panel")} onClick={() => setDrawer("right")} className={cn(st.view !== "chat" && "invisible")} />
-        </div>
-        <div className="hidden h-11 shrink-0 items-center gap-2 border-b border-line px-3 md:flex">
+          {st.view === "chat" && <IconBtn n="layers" label={t("Context panel")} onClick={() => setDrawer("right")} />}
+        </header>
+        <header className="hidden h-12 shrink-0 items-center gap-2 border-b border-line/80 bg-panel/75 px-3 backdrop-blur-xl md:flex">
           <IconBtn n="panelL" label={t("Toggle sidebar (Ctrl+B)")} active={st.leftOpen} onClick={() => patchSettings({ leftOpen: !st.leftOpen })} />
-          <div className="flex min-w-0 flex-1 justify-center">
-            <button onClick={() => setPalette(true)}
-              className="group flex h-7 w-full max-w-sm items-center gap-2 rounded-lg border border-line bg-panel2 px-2.5 text-xs text-muted transition hover:border-accent/40 hover:text-fg hover:shadow-sm hover:shadow-black/10">
-              <Icon n="search" className="size-3.5" />
-              <span className="flex-1 truncate text-start">{t("Search or jump to…")}</span>
-              <kbd className="rounded border border-line bg-bg px-1 py-0.5 text-[10px] font-medium text-muted">Ctrl K</kbd>
-            </button>
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <h2 data-testid="app-header-title" className="min-w-0 truncate text-sm font-semibold tracking-tight">{viewTitle}</h2>
+            <div className="ms-auto flex min-w-0 flex-1 justify-end">
+              <button onClick={() => setPalette(true)}
+                className="group flex h-8 w-full max-w-md items-center gap-2 rounded-lg border border-line bg-bg/70 px-2.5 text-xs text-muted shadow-sm shadow-black/5 transition hover:border-accent/40 hover:bg-panel2 hover:text-fg focus-visible:ring-2 focus-visible:ring-accent/40">
+                <Icon n="search" className="size-3.5" />
+                <span className="flex-1 truncate text-start">{t("Search or jump to…")}</span>
+                <kbd className="rounded border border-line bg-panel px-1.5 py-0.5 text-[10px] font-medium text-muted">Ctrl K</kbd>
+              </button>
+            </div>
           </div>
-          <IconBtn n="panelR" label={t("Toggle context panel")} active={st.rightOpen} onClick={() => patchSettings({ rightOpen: !st.rightOpen })} className={cn(st.view !== "chat" && "invisible")} />
-        </div>
+          {st.view === "chat" && <IconBtn n="panelR" label={t("Toggle context panel")} active={st.rightOpen} onClick={() => patchSettings({ rightOpen: !st.rightOpen })} />}
+        </header>
         <div className="min-h-0 flex-1"><View id={st.view} /></div>
         <InstrumentStrip />
       </main>

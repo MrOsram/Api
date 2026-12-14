@@ -49,6 +49,7 @@ describe("Aroman @ 375 × 812", () => {
     for (let i = 0; i < 80 && !getState().ready; i++) await tick();
     await act(async () => { patchSettings({ view: "chat" }); });
     await tick();
+    expect(el.querySelector('[data-testid="app-header-title"]')?.textContent).toBe("Chat");
 
     const menu = el.querySelector<HTMLButtonElement>('button[aria-label="Open menu"]');
     expect(menu).toBeTruthy();
