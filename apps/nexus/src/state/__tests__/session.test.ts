@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAccountSessionToken, readAccountSessionToken, writeAccountSessionToken } from "../session";
 
 beforeEach(() => {
+  vi.unstubAllGlobals();
   localStorage.clear();
   sessionStorage.clear();
   vi.restoreAllMocks();
@@ -30,8 +31,11 @@ describe("durable account session storage", () => {
   });
 
   it("falls back to the current tab when persistent storage is blocked", () => {
-    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
-      throw new DOMException("Storage is blocked", "QuotaExceededError");
+    vi.stubGlobal("localStorage", {
+      getItem: () => null,
+      setItem: () => { throw new DOMException("Storage is blocked", "QuotaExceededError"); },
+      removeItem: () => {},
+      clear: () => {},
     });
 
     writeAccountSessionToken("tab-session");
