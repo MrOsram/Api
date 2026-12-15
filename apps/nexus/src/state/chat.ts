@@ -254,7 +254,7 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
         const queuedMessage = s.settings.lang === "fa"
           ? "تیم ایجنت‌ها در سرور صف‌بندی شد و پس از بستن صفحه هم به کار ادامه می‌دهد."
           : "The agent team is queued on the server and will continue after this page closes.";
-        registerBackgroundRun({ remoteRunId: run.serverRunId, localRunId: run.id });
+        registerBackgroundRun({ remoteRunId: run.serverRunId, localRunId: run.id, conversationId: convId, messageId: asstId });
         patchMsg(convId, asstId, {
           content: queuedMessage, streaming: false, agentId: finalAgent?.id, runId: run.id, executionMode: "server",
           serverRunId: run.serverRunId, serverRunStatus: run.status === "queued" ? "queued" : "running",
