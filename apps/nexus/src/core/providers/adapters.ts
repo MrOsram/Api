@@ -489,7 +489,13 @@ async function relayListModels(conn: ProviderConn, apiKey: string, signal?: Abor
       signal: signal ?? (AbortSignal.timeout ? AbortSignal.timeout(20_000) : undefined),
     });
     if (!res.ok) throw await toApiError(res);
-    return mapModels(await res.json(), conn);
+    // Same standard as the chat path: a 2xx body is not guaranteed to be a
+    // model list. An HTML interstitial must not surface as a bare SyntaxError,
+    // and a gateway error object must not be read as "this provider has no
+    // models" — an empty merge would wipe every seeded model from the registry.
+    const j = await readJsonBody(res);
+    if (j?.error) throw new ApiError("server", typeof j.error === "string" ? j.error : j.error.message ?? "Provider error");
+    return mapModels(j, conn);
   } catch (e) {
     if (e instanceof ApiError) throw e;
     if (signal?.aborted || (e as Error)?.name === "AbortError") return null;
@@ -557,7 +563,12 @@ export async function listModels(conn: ProviderConn, apiKey: string, signal?: Ab
   if (conn.auth !== "none" && !apiKey.trim()) throw new ApiError("auth", `No API key loaded for “${conn.name}”. Add it in Providers (or unlock the vault).`);
   try {
     const res = await withRetry(() => fetchChecked(url, { headers: authHeaders(conn, apiKey) }, { timeoutMs: 20_000, signal }), 1, signal);
-    return mapModels(await res.json(), conn);
+    // Same standard as the chat path (see relayListModels): a 2xx body is not
+    // guaranteed to be a model list, and an error object swallowed as success
+    // would report "Connected · 0 models" and then erase the registry.
+    const j = await readJsonBody(res);
+    if (j?.error) throw new ApiError("server", typeof j.error === "string" ? j.error : j.error.message ?? "Provider error");
+    return mapModels(j, conn);
   } catch (e) {
     if (!(e instanceof ApiError && e.kind === "network") || signal?.aborted) throw e;
     const proxied = await relayListModels(conn, apiKey, signal);

@@ -171,6 +171,11 @@ export function knownRef(id: string): Partial<ModelInfo> | undefined {
 
 /** Merge a live /models result into the registry without losing seed capabilities. */
 export function mergeLive(providerId: string, existing: ModelInfo[], live: (Partial<ModelInfo> & { id: string })[]): ModelInfo[] {
+  // An empty listing carries no information — a gateway answering 200 with an
+  // empty array, a key that can reach nothing, a partial outage. Merging it
+  // would erase every seed model the preset documents and leave the user's
+  // default model dangling, so the registry keeps what it had.
+  if (!live.length) return existing;
   const byNorm = new Map(existing.map((m) => [normId(m.id), m]));
   const out = new Map(existing.filter((m) => m.source === "custom").map((m) => [m.key, m]));
   for (const l of live) {

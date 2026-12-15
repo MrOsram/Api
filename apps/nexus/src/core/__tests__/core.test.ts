@@ -196,6 +196,14 @@ describe("provider catalog & adapters", () => {
     expect(merged.find((m) => m.id === "brand-new-model")!.tier).toBe(1);
     expect(merged.find((m) => m.id === "text-embedding-x")!.kind).toBe("embedding");
   });
+  it("keeps the registry when a gateway answers with an empty model list", () => {
+    // An empty listing is no information, not "the provider has no models":
+    // merging it would erase every seed and leave the default model dangling.
+    const seed = seedModels("openai", "o");
+    const merged = mergeLive("o", seed, []);
+    expect(merged.map((m) => m.id).sort()).toEqual(seed.map((m) => m.id).sort());
+    expect(merged.length).toBeGreaterThan(0);
+  });
 });
 
 function sse(lines: string[]) {
@@ -637,6 +645,28 @@ describe("unexpected provider bodies", () => {
     expect(err).toBeInstanceOf(ApiError);
     expect(err.kind).toBe("server");
     expect(err.message).toContain("gateway busy");
+  });
+
+  it("applies the same honesty to the models endpoint: a non-JSON 200 is not a bare SyntaxError", async () => {
+    const html = "<!DOCTYPE html><html><body>Please sign in</body></html>";
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(html, { status: 200, headers: { "content-type": "text/html" } })));
+    const err = await listModels(miaConn(), "k").catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.kind).toBe("server");
+    expect(err.status).toBe(200);
+    expect(err.message).toContain("non-JSON");
+    expect(err.message).toContain("text/html");
+    expect(err.message).not.toContain("Please sign in");
+  });
+
+  it("does not read a JSON error object on the models endpoint as an empty model list", async () => {
+    // An empty list feeds mergeLive, which would wipe every seeded model — a
+    // swallowed error must fail loudly instead of reporting "0 models".
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { message: "this key may not list models" } }), { status: 200, headers: { "content-type": "application/json" } })));
+    const err = await listModels(miaConn(), "k").catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.kind).toBe("server");
+    expect(err.message).toContain("this key may not list models");
   });
 
   it("still parses ordinary JSON and ordinary event streams", async () => {
