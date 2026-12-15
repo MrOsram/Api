@@ -10,7 +10,6 @@ type Account = { id: string; email: string };
 type WorkspaceSnapshot = { collections: Record<string, unknown>; settings: State["settings"] };
 type RemoteProvider = { id: string; baseUrl: string; protocol: string };
 const URL_KEY = "aroman.backend.url";
-const TOKEN_KEY = "aroman.account.token";
 
 async function callApi<T>(base: string, token: string | undefined, route: string, init: RequestInit = {}): Promise<T> {
   const endpoint = new URL(base);
