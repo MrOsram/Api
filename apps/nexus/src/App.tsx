@@ -26,7 +26,7 @@ import { ErrorBoundary } from "./ui/ErrorBoundary";
 import { InstrumentStrip } from "./ui/InstrumentStrip";
 import { ActivitySpider } from "./ui/ActivitySpider";
 import { CommanderView } from "./views/CommanderView";
-import { AnonymousWorkspaceSync } from "./state/AnonymousWorkspaceSync";
+import { AnonymousWorkspaceSync, accountSessionEventName, backendUrlEventName } from "./state/AnonymousWorkspaceSync";
 import { resumeBackgroundRuns } from "./state/backgroundExecution";
 
 bindEngine();
@@ -115,7 +115,17 @@ function Workspace() {
   const started = useRef(false);
 
   useEffect(() => { if (!started.current) { started.current = true; void boot(); } }, []);
-  useEffect(() => { if (ready) resumeBackgroundRuns(); }, [ready]);
+  useEffect(() => {
+    if (!ready) return;
+    const reconnect = () => resumeBackgroundRuns();
+    reconnect();
+    window.addEventListener(accountSessionEventName, reconnect);
+    window.addEventListener(backendUrlEventName, reconnect);
+    return () => {
+      window.removeEventListener(accountSessionEventName, reconnect);
+      window.removeEventListener(backendUrlEventName, reconnect);
+    };
+  }, [ready]);
   useEffect(() => {
     const r = document.documentElement;
     r.dataset.theme = st.theme; r.lang = st.lang; r.dir = dirOf(st.lang); r.dataset.density = st.density; r.dataset.reduced = st.reducedMotion ? "1" : "0";
