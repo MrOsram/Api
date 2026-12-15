@@ -57,10 +57,9 @@ export function InstrumentStrip() {
       : backendSync?.status === "syncing" ? "SYNCING"
         : backendSync?.status === "synced" ? "SYNCED"
           : backendSync?.status === "conflict" ? "CONFLICT"
-            : backendSync?.status === "offline" ? "OFFLINE"
-              : backendSync?.status === "error" ? "ATTENTION" : "LOCAL";
+            : backendSync?.status === "error" ? "ATTENTION" : "LOCAL";
   const syncTone = !backendSync ? "text-muted" : backendSync.status === "synced" ? "text-emerald-400"
-    : ["connecting", "reconnecting", "syncing", "offline"].includes(backendSync.status) ? "text-amber-400" : "text-red-400";
+    : ["connecting", "reconnecting", "syncing"].includes(backendSync.status) ? "text-amber-400" : "text-red-400";
 
   const cell = (label: string, value: React.ReactNode, tone?: string, hideOnPhone = false) => (
     <div role="group" aria-label={label} className={cn("flex min-h-9 shrink-0 items-center gap-1.5 border-e border-line px-3", hideOnPhone && "max-sm:hidden")}>
