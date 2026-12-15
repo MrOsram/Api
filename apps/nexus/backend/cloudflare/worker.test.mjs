@@ -26,6 +26,14 @@ class MemoryD1 {
         if (sql.includes("SELECT version FROM workspaces")) return db.workspaces.has(a[0]) ? { version: db.workspaces.get(a[0]).version } : null;
         if (sql.includes("SELECT workspace_json,version FROM workspaces")) return db.workspaces.get(a[0]) || null;
         if (sql.includes("SELECT base_url,protocol,key_iv,key_ciphertext FROM providers")) return db.providers.get(`${a[0]}:${a[1]}`) || null;
+        if (sql.includes("SELECT id FROM runs WHERE id = ? AND owner_id = ?")) {
+          const row = db.runs.get(a[0]);
+          return row?.owner_id === a[1] ? { id: row.id } : null;
+        }
+        if (sql.includes("SELECT id FROM runs WHERE id = ?")) {
+          const row = db.runs.get(a[0]);
+          return row ? { id: row.id } : null;
+        }
         if (sql.includes("SELECT id,status FROM runs WHERE id = ? AND owner_id = ?")) {
           const row = db.runs.get(a[0]);
           return row?.owner_id === a[1] ? { id: row.id, status: row.status } : null;
