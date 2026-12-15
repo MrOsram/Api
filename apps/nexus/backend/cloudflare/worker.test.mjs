@@ -172,7 +172,10 @@ const req = (path, { method = "GET", token, body, origin = "https://aroman.altio
     const bindings = env();
     const health = await worker.fetch(req("/health"), bindings);
     assert.equal(health.status, 200);
-    assert.deepEqual(await health.json(), { ok: true, service: "aroman-cloudflare-backend" });
+    assert.deepEqual(await health.json(), {
+      ok: true, service: "aroman", hasD1: true, hasAssets: false,
+      hasAgentQueue: false, hasJobsQueue: true,
+    });
     assert.equal(health.headers.get("access-control-allow-origin"), "https://aroman.altiora-ir.workers.dev");
     const preflight = await worker.fetch(req("/v1/workspace", { method: "OPTIONS" }), bindings);
     assert.equal(preflight.status, 204);
@@ -478,7 +481,7 @@ describe("provider bodies and malformed input", () => {
     const token = await register("corrupt@example.com");
     const runId = "11111111-1111-4111-8111-111111111111";
     await bindings.DB.prepare("INSERT INTO runs (id, owner_id, project_id, objective, description, instructions, constraints, output_format, webhook_url, status, created_at) VALUES (?,?,?,?,?,?,?,?,?, 'queued', ?)")
-      .bind(runId, "user-1", "project", "legacy run", "", "", "", "", "", new Date().toISOString()).run();
+      .bind(runId, bindings.DB.accounts[0].id, "project", "legacy run", "", "", "", "", "", new Date().toISOString()).run();
     await bindings.DB.prepare("UPDATE runs SET status = ?, result = ?, completed_at = ?").bind("completed", "{not json", new Date().toISOString(), runId).run();
     const response = await worker.fetch(req(`/v1/runs/${runId}`, { token }), bindings);
     assert.equal(response.status, 200);
@@ -507,8 +510,9 @@ describe("provider bodies and malformed input", () => {
     assert.equal(unauthenticated.status, 401);
 
     const created = await worker.fetch(req("/v1/runs", { method: "POST", token: ownerToken, body: runInput }), bindings);
-    assert.equal(created.status, 202);
-    const run = await created.json();
+    const createdBody = await created.json();
+    assert.equal(created.status, 202, JSON.stringify(createdBody));
+    const run = createdBody;
     assert.equal(bindings.DB.runs.get(run.id).owner_id, bindings.DB.accounts[0].id);
     assert.deepEqual(sentMessages, [{ type: "run", runId: run.id }]);
 
