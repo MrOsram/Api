@@ -1007,7 +1007,21 @@ export default {
       if (env.ASSETS && (request.method === "GET" || request.method === "HEAD")) return env.ASSETS.fetch(request);
       return json({ error: "Not found." }, 404, headers);
     } catch (error) {
-      return json({ error: error instanceof HttpError ? error.message : "Internal server error." }, error.status || 500, headers);
+      const status = error instanceof HttpError ? error.status : 500;
+      const requestId = crypto.randomUUID();
+      // Keep client errors concise, but retain safe server-side diagnostics so
+      // production-only D1/binding/crypto failures can be traced in Workers logs.
+      console.error("Aroman Worker request failed", {
+        requestId,
+        path: new URL(request.url).pathname,
+        status,
+        name: error instanceof Error ? error.name : "UnknownError",
+        message: error instanceof Error ? error.message : String(error),
+      });
+      return json({
+        error: error instanceof HttpError ? error.message : "Internal server error.",
+        requestId,
+      }, status, headers);
     }
   },
 

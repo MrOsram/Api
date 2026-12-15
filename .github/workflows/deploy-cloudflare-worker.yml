@@ -102,7 +102,48 @@ jobs:
             }
             console.log("Cloudflare Worker health check passed.");
           '
+      - name: Verify anonymous workspace bootstrap and encrypted sync
+        if: steps.prepare.outputs.ready == 'true'
+        env:
+          WORKER_URL: https://aroman.altiora-ir.workers.dev
+        run: |
+          node --input-type=module <<'NODE'
+          const base = process.env.WORKER_URL;
+          const fail = (stage, response, body) => {
+            console.error("Anonymous workspace smoke test failed at " + stage + ": HTTP " + response.status, body);
+            process.exit(1);
+          };
+          const createdResponse = await fetch(base + "/v1/anonymous/workspace", {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json" },
+            body: "{}",
+            signal: AbortSignal.timeout(15000),
+          });
+          const created = await createdResponse.json().catch(() => ({}));
+          if (!createdResponse.ok || typeof created.token !== "string" || !created.token) fail("create", createdResponse, created);
+          const headers = {
+            authorization: "Bearer " + created.token,
+            "content-type": "application/json",
+            accept: "application/json",
+          };
+          const readResponse = await fetch(base + "/v1/workspace", { headers, signal: AbortSignal.timeout(15000) });
+          const initial = await readResponse.json().catch(() => ({}));
+          if (!readResponse.ok || initial.workspace !== null || initial.version !== 0) fail("initial read", readResponse, initial);
+          const marker = "deploy-smoke-" + crypto.randomUUID();
+          const writeResponse = await fetch(base + "/v1/workspace", {
+            method: "PUT",
+            headers,
+            body: JSON.stringify({ workspace: { _deploymentSmokeTest: marker }, version: 0 }),
+            signal: AbortSignal.timeout(15000),
+          });
+          const written = await writeResponse.json().catch(() => ({}));
+          if (!writeResponse.ok || written.version !== 1) fail("encrypted write", writeResponse, written);
+          const verifyResponse = await fetch(base + "/v1/workspace", { headers, signal: AbortSignal.timeout(15000) });
+          const verified = await verifyResponse.json().catch(() => ({}));
+          if (!verifyResponse.ok || verified.workspace?._deploymentSmokeTest !== marker || verified.version !== 1) fail("read-after-write", verifyResponse, verified);
+          console.log("Anonymous workspace create/read/encrypted-write/read-after-write passed.");
+          NODE
           {
-            echo "## Cloudflare runtime health"
-            echo "The deployed Worker responded successfully and confirmed D1, static assets, Agent Queue, and jobs Queue bindings."
+            echo "## Anonymous workspace integration"
+            echo "Anonymous capability creation, D1 read, encrypted write, and read-after-write verification all passed."
           } >> "$GITHUB_STEP_SUMMARY"
