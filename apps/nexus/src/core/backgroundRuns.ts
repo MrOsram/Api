@@ -36,7 +36,7 @@ export function isServerRunnableProvider(provider: ProviderConn | undefined): pr
   try {
     const url = new URL(provider.baseUrl);
     const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-    return url.protocol === "https:" && !local && !url.username && !url.password;
+    return url.protocol === "https:" && (!url.port || url.port === "443") && !local && !url.username && !url.password;
   } catch {
     return false;
   }
