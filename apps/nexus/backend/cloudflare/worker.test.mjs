@@ -577,6 +577,15 @@ describe("server-agent provider connection resolution", () => {
     assert.equal(agentProviderEndpoint("anthropic-generated-id", {
       baseUrl: "https://api.anthropic.com", protocol: "anthropic-messages",
     }).url, "https://api.anthropic.com/v1/messages");
+    assert.equal(agentProviderEndpoint("gemini-generated-id", {
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", protocol: "openai-chat",
+    }).url, "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
+    assert.equal(agentProviderEndpoint("deepseek-generated-id", {
+      baseUrl: "https://api.deepseek.com", protocol: "openai-chat",
+    }).url, "https://api.deepseek.com/chat/completions");
+    assert.equal(agentProviderEndpoint("openrouter-generated-id", {
+      baseUrl: "https://openrouter.ai/api/v1", protocol: "openai-chat",
+    }).url, "https://openrouter.ai/api/v1/chat/completions");
   });
 
   it("rejects unconfigured, disallowed, and nonstandard-port server endpoints", () => {
