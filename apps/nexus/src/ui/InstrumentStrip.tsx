@@ -52,13 +52,15 @@ export function InstrumentStrip() {
   const ctxPct = conv ? Math.min(100, Math.round((usageIn(conv.id, usage) / budget) * 100)) : 0;
   const live = Object.values(providers).filter((p) => p.enabled && (p.auth === "none" || secrets["provider:" + p.id])).length;
   const keys = Object.values(secrets).filter(Boolean).length;
-  const syncKey = backendSync?.status === "syncing" ? "SYNCING"
-    : backendSync?.status === "synced" ? "SYNCED"
-      : backendSync?.status === "conflict" ? "CONFLICT"
-        : backendSync?.status === "offline" ? "OFFLINE"
-          : backendSync?.status === "error" ? "ATTENTION" : "LOCAL";
+  const syncKey = backendSync?.status === "connecting" ? "CONNECTING"
+    : backendSync?.status === "reconnecting" ? "RECONNECTING"
+      : backendSync?.status === "syncing" ? "SYNCING"
+        : backendSync?.status === "synced" ? "SYNCED"
+          : backendSync?.status === "conflict" ? "CONFLICT"
+            : backendSync?.status === "offline" ? "OFFLINE"
+              : backendSync?.status === "error" ? "ATTENTION" : "LOCAL";
   const syncTone = !backendSync ? "text-muted" : backendSync.status === "synced" ? "text-emerald-400"
-    : backendSync.status === "syncing" || backendSync.status === "offline" ? "text-amber-400" : "text-red-400";
+    : ["connecting", "reconnecting", "syncing", "offline"].includes(backendSync.status) ? "text-amber-400" : "text-red-400";
 
   const cell = (label: string, value: React.ReactNode, tone?: string, hideOnPhone = false) => (
     <div role="group" aria-label={label} className={cn("flex min-h-9 shrink-0 items-center gap-1.5 border-e border-line px-3", hideOnPhone && "max-sm:hidden")}>
