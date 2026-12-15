@@ -631,6 +631,92 @@ describe("provider bodies and malformed input", () => {
 });
 
  
+
+describe("durable background run execution", () => {
+  it("executes dependent tasks in topological order and hands prerequisite output to the next agent", async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => { globalThis.fetch = originalFetch; });
+    const bindings = { ...env(), AGENT_RUN_QUEUE: { send: async () => {} }, MIAROUTER_API_KEY: "durable-run-test-key" };
+    const register = await worker.fetch(req("/v1/auth/register", {
+      method: "POST",
+      body: { email: "durable-graph@example.com", password: "a-strong-personal-password" },
+    }), bindings);
+    const token = (await register.json()).token;
+    const created = await worker.fetch(req("/v1/runs", {
+      method: "POST",
+      token,
+      body: {
+        projectId: "project-graph",
+        objective: "Run a two-agent dependency graph",
+        agents: {
+          researcher: { name: "Researcher", role: "researcher", model: "test-model", providerId: "miarouter", tools: [] },
+          synthesizer: { name: "Synthesizer", role: "synthesizer", model: "test-model", providerId: "miarouter", tools: [] },
+        },
+        // Deliberately insert the dependent task first; the worker must sort by dependencies.
+        tasks: [
+          { id: "synthesis", agentId: "synthesizer", objective: "Synthesize the research", dependsOn: ["research"] },
+          { id: "research", agentId: "researcher", objective: "Research the topic", dependsOn: [] },
+        ],
+      },
+    }), bindings);
+    assert.equal(created.status, 202);
+    const { id: runId } = await created.json();
+
+    const prompts = [];
+    globalThis.fetch = async (_url, init) => {
+      const payload = JSON.parse(init.body);
+      prompts.push(payload.messages?.[1]?.content || payload.input || "");
+      const answer = prompts.length === 1 ? "UPSTREAM_FACT: durable queues survive refresh." : "The upstream fact confirms durable execution.";
+      return new Response(JSON.stringify({ choices: [{ message: { content: answer } }] }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    };
+    const message = {
+      body: { type: "run", runId }, attempts: 1, acked: false, retried: null,
+      ack() { this.acked = true; }, retry(options) { this.retried = options; return true; },
+    };
+    await worker.queue({ messages: [message] }, bindings);
+
+    assert.equal(message.acked, true);
+    assert.equal(message.retried, null);
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[1], /UPSTREAM_FACT: durable queues survive refresh/);
+    const storedRun = bindings.DB.runs.get(runId);
+    assert.equal(storedRun.status, "completed");
+    assert.equal(storedRun.heartbeat_at, null);
+    const storedTasks = bindings.DB.tasks.filter((task) => task.run_id === runId);
+    assert.deepEqual(storedTasks.map((task) => task.status), ["completed", "completed"]);
+    assert.ok(bindings.DB.events.some((event) => event.type === "task_started"));
+    assert.ok(bindings.DB.events.some((event) => event.type === "task_complete"));
+
+    const eventsResponse = await worker.fetch(req(`/v1/runs/${runId}/events?after=0`, { token }), bindings);
+    assert.equal(eventsResponse.status, 200);
+    const events = await eventsResponse.json();
+    assert.ok(events.events.some((event) => event.type === "task_complete"));
+    assert.ok(events.nextCursor > 0);
+  });
+
+  it("allows only the run owner to cancel a queued execution", async () => {
+    const bindings = { ...env(), AGENT_RUN_QUEUE: { send: async () => {} } };
+    const register = async (email) => (await (await worker.fetch(req("/v1/auth/register", {
+      method: "POST", body: { email, password: "a-strong-personal-password" },
+    }), bindings)).json()).token;
+    const owner = await register("cancel-owner@example.com");
+    const other = await register("cancel-other@example.com");
+    const created = await worker.fetch(req("/v1/runs", {
+      method: "POST", token: owner, body: { projectId: "p", objective: "Cancelable run" },
+    }), bindings);
+    const { id } = await created.json();
+
+    const denied = await worker.fetch(req(`/v1/runs/${id}`, { method: "DELETE", token: other }), bindings);
+    assert.equal(denied.status, 404);
+    const cancelled = await worker.fetch(req(`/v1/runs/${id}`, { method: "DELETE", token: owner }), bindings);
+    assert.equal(cancelled.status, 200);
+    assert.equal((await cancelled.json()).status, "cancelled");
+    assert.equal(bindings.DB.runs.get(id).status, "cancelled");
+  });
+});
+
 describe("server-agent provider connection resolution", () => {
   it("uses saved provider URLs for generated connection IDs and protocol-specific routes", () => {
     assert.deepEqual(agentProviderEndpoint("provider-random-123", {
