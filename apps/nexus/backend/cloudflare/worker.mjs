@@ -793,6 +793,40 @@ async function handleAgentRequest(request, env, url, method, isService) {
     }
   }
   
+  // GET /v1/runs/:id/events - Read a durable event cursor.
+  const eventsMatch = url.pathname.match(/^\/v1\/runs\/([a-f0-9-]+)\/events$/i);
+  if (eventsMatch && method === "GET") {
+    const ownedRun = isService
+      ? await db.prepare("SELECT id FROM runs WHERE id = ?").bind(eventsMatch[1]).first()
+      : await db.prepare("SELECT id FROM runs WHERE id = ? AND owner_id = ?").bind(eventsMatch[1], account.id).first();
+    if (!ownedRun) return json({ error: "Run not found." }, 404);
+    const after = Math.max(0, Math.min(Number(url.searchParams.get("after") || 0) || 0, Number.MAX_SAFE_INTEGER));
+    const events = (await db.prepare(
+      "SELECT id,type,text,task_id,created_at FROM run_events WHERE run_id = ? AND id > ? ORDER BY id ASC LIMIT 200"
+    ).bind(eventsMatch[1], after).all()).results || [];
+    return json({
+      events: events.map((event) => ({ id: event.id, type: event.type, text: event.text, taskId: event.task_id || undefined, createdAt: event.created_at })),
+      nextCursor: events.length ? events[events.length - 1].id : after,
+    });
+  }
+
+  // DELETE /v1/runs/:id - Cancel a run. In-flight provider calls may finish,
+  // but no later task is started; completed checkpoints are kept.
+  const cancelMatch = url.pathname.match(/^\/v1\/runs\/([a-f0-9-]+)$/i);
+  if (cancelMatch && method === "DELETE") {
+    const ownedRun = isService
+      ? await db.prepare("SELECT id,status FROM runs WHERE id = ?").bind(cancelMatch[1]).first()
+      : await db.prepare("SELECT id,status FROM runs WHERE id = ? AND owner_id = ?").bind(cancelMatch[1], account.id).first();
+    if (!ownedRun) return json({ error: "Run not found." }, 404);
+    if (["completed", "partial", "failed", "cancelled"].includes(ownedRun.status)) return json({ ok: true, status: ownedRun.status });
+    await db.prepare("UPDATE runs SET status='cancelled',completed_at=?,heartbeat_at=NULL,error=NULL WHERE id=?")
+      .bind(nowIso(), cancelMatch[1]).run();
+    await db.prepare("UPDATE tasks SET status='cancelled',completed_at=? WHERE run_id=? AND status IN ('queued','running')")
+      .bind(nowIso(), cancelMatch[1]).run();
+    await addEvent(db, cancelMatch[1], "run_cancelled", "Run cancelled by the owner");
+    return json({ ok: true, status: "cancelled" });
+  }
+
   // GET /v1/runs/:id - Get run status
   const runMatch = url.pathname.match(/^\/v1\/runs\/([a-f0-9-]+)$/i);
   if (runMatch) {
@@ -824,13 +858,16 @@ async function handleAgentRequest(request, env, url, method, isService) {
       completedAt: run.completed_at,
       result: parseJson(run.result),
       error: run.error,
+      heartbeatAt: run.heartbeat_at || null,
       tasks: tasks.map(t => ({
-        id: t.id,
-        agentId: t.agent_id,
+        id: t.id.startsWith(`${run.id}:`) ? t.id.slice(run.id.length + 1) : t.id,
+        agentId: t.agent_id.startsWith(`${run.id}:`) ? t.agent_id.slice(run.id.length + 1) : t.agent_id,
         objective: t.objective,
         status: t.status,
         result: parseJson(t.result),
         error: t.error,
+        attempts: Number(t.attempts || 0),
+        completedAt: t.completed_at || null,
       })),
     });
   }
