@@ -11,8 +11,8 @@ After the one-time dashboard setup below, every push to `main` automatically tes
 ### A. Create the Cloudflare resources in the dashboard
 
 1. In Cloudflare, create a D1 database named `aroman-backend-db`. Copy its database ID.
-2. Create two Queues named `aroman-jobs` and `aroman-jobs-dlq`.
-3. Open **Workers & Pages → aroman → Settings → Variables and Secrets**. Add these as **Secret** values: `AROMAN_BACKEND_TOKEN` and `PROVIDER_ENCRYPTION_KEY`. Use a password manager to generate each as 64 random hexadecimal characters (`0-9`, `a-f`). `PROVIDER_ENCRYPTION_KEY` protects provider keys plus workspace and job content in D1; losing it makes that encrypted data unrecoverable. Never add these values to GitHub source code or frontend variables.
+2. Create three Queues named `aroman-jobs`, `aroman-jobs-dlq`, and `agent-run-queue`. The first pair handles provider jobs and its dead-letter queue; `agent-run-queue` delivers Agent Studio runs to the Worker consumer.
+3. Open **Workers & Pages → aroman → Settings → Variables and Secrets**. Add these as **Secret** values: `AROMAN_BACKEND_TOKEN` and `PROVIDER_ENCRYPTION_KEY`. Signed-in users can store provider keys in the app's encrypted account vault; background Agent Studio runs decrypt those keys server-side, without exposing them to the browser. Use a password manager to generate each as 64 random hexadecimal characters (`0-9`, `a-f`). `PROVIDER_ENCRYPTION_KEY` protects provider keys plus workspace and job content in D1; losing it makes that encrypted data unrecoverable. Never add these values to GitHub source code or frontend variables.
 
 If the Worker is not present in the dashboard yet, first deploy it once through the existing Cloudflare flow or create the Worker named `aroman`, then add the secrets. The user already has a Worker at the intended URL, so it should be available there.
 

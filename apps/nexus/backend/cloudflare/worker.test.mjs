@@ -3,15 +3,12 @@ import assert from "node:assert/strict";
 import worker from "./worker.mjs";
 
 class MemoryD1 {
-  bind() { return this; }
   constructor() { this.accounts = []; this.sessions = []; this.workspaces = new Map(); this.anonymousWorkspaces = new Map(); this.providers = new Map(); this.jobs = new Map(); this.runs = new Map(); this.tasks = []; this.agents = []; this.events = []; this.attempts = []; this.blobChunks = new Map(); }
   prepare(sql) {
     const db = this;
     return {
       args: [],
       bind(...args) { this.args = args; return this; },
-      // Cloudflare's D1PreparedStatement is thenable: `await db.prepare(sql)` runs it.
-      then(resolve, reject) { return this.run().then(resolve, reject); },
       async first() {
         const a = this.args;
         if (sql.includes("COUNT(*) AS n FROM auth_attempts")) return { n: db.attempts.filter((x) => x.ipHash === a[0] && x.createdAt > a[1]).length };
@@ -29,6 +26,10 @@ class MemoryD1 {
         if (sql.includes("SELECT version FROM workspaces")) return db.workspaces.has(a[0]) ? { version: db.workspaces.get(a[0]).version } : null;
         if (sql.includes("SELECT workspace_json,version FROM workspaces")) return db.workspaces.get(a[0]) || null;
         if (sql.includes("SELECT base_url,protocol,key_iv,key_ciphertext FROM providers")) return db.providers.get(`${a[0]}:${a[1]}`) || null;
+        if (sql.includes("SELECT * FROM runs WHERE id = ? AND owner_id = ?")) {
+          const row = db.runs.get(a[0]);
+          return row?.owner_id === a[1] ? row : null;
+        }
         if (sql.includes("SELECT * FROM runs WHERE id = ?")) return db.runs.get(a[0]) || null;
         if (sql.includes("SELECT * FROM jobs WHERE id=?")) return db.jobs.get(a[0]) || null;
         if (sql.includes("SELECT attempts FROM jobs WHERE id=?")) return db.jobs.has(a[0]) ? { attempts: db.jobs.get(a[0]).attempts } : null;
@@ -68,6 +69,12 @@ class MemoryD1 {
         if (sql.includes("INSERT INTO agents")) { db.agents.push({ id: a[0], run_id: a[1], name: a[2], role: a[3], description: a[4], model: a[5], provider_id: a[6], tools: a[7] }); return { meta: { changes: 1 } }; }
         if (sql.includes("INSERT INTO runs")) {
           db.runs.set(a[0], { id: a[0], owner_id: a[1], project_id: a[2], objective: a[3], description: a[4], instructions: a[5], constraints: a[6], output_format: a[7], webhook_url: a[8], status: "queued", created_at: a[9], started_at: null, completed_at: null, result: null });
+          return { meta: { changes: 1 } };
+        }
+        if (sql.includes("UPDATE runs SET status = 'running'")) {
+          const row = db.runs.get(a[1]);
+          if (!row || row.status !== "queued") return { meta: { changes: 0 } };
+          row.status = "running"; row.started_at = a[0];
           return { meta: { changes: 1 } };
         }
         if (sql.includes("UPDATE runs SET status = ?, result = ?, completed_at = ?")) { const row = db.runs.get(a[3]); if (row) { row.status = a[0]; row.result = a[1]; row.completed_at = a[2]; } return { meta: { changes: row ? 1 : 0 } }; }
@@ -135,6 +142,8 @@ class MemoryD1 {
         if (sql.includes("SELECT chunk_index,data FROM blob_chunks WHERE block_id=? ORDER BY chunk_index")) {
           return { results: [...db.blobChunks.entries()].filter(([key]) => key.startsWith(`${a[0]}:`)).map(([, row]) => row).sort((x, y) => x.chunk_index - y.chunk_index) };
         }
+        if (sql.includes("SELECT * FROM runs WHERE owner_id = ? ORDER BY created_at DESC")) return { results: [...db.runs.values()].filter((run) => run.owner_id === a[0]) };
+        if (sql.includes("SELECT * FROM runs ORDER BY created_at DESC")) return { results: [...db.runs.values()] };
         if (sql.includes("FROM tasks WHERE run_id = ? AND status = 'queued'")) return { results: db.tasks.filter((t) => t.run_id === a[0] && t.status === "queued") };
         if (sql.includes("FROM agents WHERE run_id = ?")) return { results: db.agents.filter((x) => x.run_id === a[0]) };
         if (sql.includes("SELECT result FROM tasks WHERE run_id = ? AND status = 'completed'")) return { results: db.tasks.filter((t) => t.run_id === a[0] && t.status === "completed") };
@@ -478,10 +487,46 @@ describe("provider bodies and malformed input", () => {
     assert.equal(body.status, "completed");
   });
 
+  it("authenticates, scopes and queues agent runs with the production D1 and Queue APIs", async () => {
+    const bindings = env();
+    const sentMessages = [];
+    bindings.AGENT_RUN_QUEUE = { send: async (message) => { sentMessages.push(message); } };
+    const register = async (email) => {
+      const response = await worker.fetch(req("/v1/auth/register", {
+        method: "POST",
+        body: { email, password: "a-strong-personal-password" },
+      }), bindings);
+      assert.equal(response.status, 201);
+      return (await response.json()).token;
+    };
+    const ownerToken = await register("run-owner@example.com");
+    const otherToken = await register("other-owner@example.com");
+    const runInput = { projectId: "project-1", objective: "Run a durable background task", ownerId: "forged-owner" };
+
+    const unauthenticated = await worker.fetch(req("/v1/runs", { method: "POST", body: runInput }), bindings);
+    assert.equal(unauthenticated.status, 401);
+
+    const created = await worker.fetch(req("/v1/runs", { method: "POST", token: ownerToken, body: runInput }), bindings);
+    assert.equal(created.status, 202);
+    const run = await created.json();
+    assert.equal(bindings.DB.runs.get(run.id).owner_id, bindings.DB.accounts[0].id);
+    assert.deepEqual(sentMessages, [{ type: "run", runId: run.id }]);
+
+    const ownerList = await worker.fetch(req("/v1/runs", { token: ownerToken }), bindings);
+    assert.equal((await ownerList.json()).runs.length, 1);
+    const otherList = await worker.fetch(req("/v1/runs", { token: otherToken }), bindings);
+    assert.equal((await otherList.json()).runs.length, 0);
+
+    const otherRead = await worker.fetch(req(`/v1/runs/${run.id}`, { token: otherToken }), bindings);
+    assert.equal(otherRead.status, 404);
+    const ownerRead = await worker.fetch(req(`/v1/runs/${run.id}`, { token: ownerToken }), bindings);
+    assert.equal(ownerRead.status, 200);
+  });
+
   it("counts a task skipped for an unmet dependency as skipped, not failed", async (t) => {
     const originalFetch = globalThis.fetch;
     t.after(() => { globalThis.fetch = originalFetch; });
-    const bindings = { ...env(), AGENT_RUN_QUEUE: { push: async () => {} }, MIAROUTER_API_KEY: "test-provider-key" };
+    const bindings = { ...env(), AGENT_RUN_QUEUE: { send: async () => {} }, MIAROUTER_API_KEY: "test-provider-key" };
     const runId = "22222222-2222-4222-8222-222222222222";
     await bindings.DB.prepare("INSERT INTO runs (id, owner_id, project_id, objective, description, instructions, constraints, output_format, webhook_url, status, created_at) VALUES (?,?,?,?,?,?,?,?,?, 'queued', ?)")
       .bind(runId, "user-1", "project", "dependency audit", "", "", "", "", "", new Date().toISOString()).run();

@@ -18,7 +18,7 @@ ALLOW_LOCAL_PROVIDER_URLS = "false"
 # Exact HTTPS provider hosts. Add custom hosts only after reviewing their DNS and operator trust.
 PROVIDER_HOST_ALLOWLIST = "miarouter.online,coarena.ai,api.openai.com,api.anthropic.com"
 # Service token for admin operations (set in Cloudflare dashboard secrets)
-AROMAN_BACKEND_TOKEN = ""
+# AROMAN_BACKEND_TOKEN must be configured as a Cloudflare dashboard Secret.
 
 # D1 database for runs, tasks, and config
 [[d1_databases]]
@@ -36,10 +36,6 @@ queue = "aroman-jobs"
 [[queues.producers]]
 binding = "AGENT_RUN_QUEUE"
 queue = "agent-run-queue"
-
-[[queues.producers]]
-binding = "AGENT_TASK_QUEUE"
-queue = "agent-task-queue"
 
 # Queue consumers (for processing runs and tasks)
 [[queues.consumers]]
