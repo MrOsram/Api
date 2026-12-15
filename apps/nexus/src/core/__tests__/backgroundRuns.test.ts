@@ -28,7 +28,7 @@ describe("background server-run boundaries", () => {
   it("builds a minimal server task without claiming local tools run remotely", () => {
     const provider = newConn("miarouter", "gateway-1");
     const model = seedModels("miarouter", provider.id)[0];
-    const agent = { ...blankAgent(), projectId: "project-1", modelKey: model.key, tools: ["repo_read", "browser_read"] };
+    const agent = { ...blankAgent(), id: "agent-test-1", createdAt: 0, projectId: "project-1", modelKey: model.key, tools: ["repo_read", "browser_read"] };
     const payload = buildBackgroundRunPayload(agent, model, provider, "  Research the release notes  ");
     expect(payload.objective).toBe("Research the release notes");
     expect(payload.agent).toMatchObject({ providerId: "gateway-1", model: model.id });
@@ -41,7 +41,7 @@ describe("background server-run boundaries", () => {
   it("rejects providers whose model protocol differs from the server connection", () => {
     const provider = newConn("miarouter", "gateway-1");
     const model = { ...seedModels("miarouter", provider.id)[0], protocol: "anthropic-messages" as const };
-    const agent = { ...blankAgent(), projectId: "project-1", modelKey: model.key };
+    const agent = { ...blankAgent(), id: "agent-test-2", createdAt: 0, projectId: "project-1", modelKey: model.key };
     expect(() => buildBackgroundRunPayload(agent, model, provider, "task")).toThrow(/protocol override/);
   });
 });
