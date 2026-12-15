@@ -195,7 +195,10 @@ export function BackgroundRunsPanel() {
               <Textarea rows={3} value={objective} onChange={(event) => setObjective(event.target.value)} placeholder={t("Describe the task for the server agent…")} dir="auto" />
             </Field>
           </div>
-          {blocker && <p className="text-xs text-amber-300" role="status">{blocker}</p>}
+          {blocker && <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="min-w-0 flex-1 text-xs text-amber-300" role="status">{blocker}</p>
+            <Btn s="sm" v="ghost" onClick={openSettings}>{t("Open account settings")}</Btn>
+          </div>}
           <div className="flex flex-wrap items-center justify-between gap-2">
             {selectedProvider && <span className="text-[11px] text-muted">{selectedProvider.name} · {selectedModel?.id || t("Model not selected")}</span>}
             <Btn v="primary" icon="play" disabled={submitting || !modelReady || !providerKeyUploaded || !objective.trim()} onClick={() => void submit()}>
