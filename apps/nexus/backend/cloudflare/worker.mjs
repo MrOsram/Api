@@ -308,7 +308,7 @@ export function agentProviderEndpoint(providerId, providerConfig, env = {}) {
   const route = config.protocol === "anthropic-messages" ? "/v1/messages"
     : config.protocol === "openai-responses" ? "/responses" : "/chat/completions";
   const endpoint = new URL(base.toString());
-  endpoint.pathname = `${endpoint.pathname.replace(/\\/+$/, "")}${route}`;
+  endpoint.pathname = `${endpoint.pathname.replace(/[/]+$/, "")}${route}`;
   endpoint.search = "";
   endpoint.hash = "";
   return { url: endpoint.toString(), protocol: config.protocol };
