@@ -125,9 +125,20 @@ function writeRegistry(items: RegisteredBackgroundRun[]): void {
 
 /** Save a run-to-message link synchronously, before relying on debounced workspace persistence. */
 export function registerBackgroundRun(input: Omit<RegisteredBackgroundRun, "createdAt">): void {
-  const items = readRegistry().filter((item) => item.remoteRunId !== input.remoteRunId);
-  items.push({ ...input, createdAt: Date.now() });
-  writeRegistry(items);
+  const items = readRegistry();
+  const existing = items.find((item) => item.remoteRunId === input.remoteRunId);
+  const merged: RegisteredBackgroundRun = {
+    ...existing,
+    ...input,
+    // Preserve the Activity link when the chat layer adds its conversation link,
+    // and vice versa. A single remote run must update both projections.
+    localRunId: input.localRunId ?? existing?.localRunId,
+    conversationId: input.conversationId ?? existing?.conversationId,
+    messageId: input.messageId ?? existing?.messageId,
+    cursor: input.cursor ?? existing?.cursor,
+    createdAt: existing?.createdAt ?? Date.now(),
+  };
+  writeRegistry([...items.filter((item) => item.remoteRunId !== input.remoteRunId), merged]);
 }
 
 /** Persist the event cursor so reconnecting does not depend on the last UI flush. */
@@ -245,9 +256,10 @@ async function pollOnce(key: string, remoteRunId: string, localRunId?: string, c
     const remote = await serverRequest<RemoteRunDetails>(
       connection.backend, connection.token, `/v1/runs/${encodeURIComponent(remoteRunId)}`,
     );
+    const registryCursor = readRegistry().find((item) => item.remoteRunId === remoteRunId)?.cursor ?? 0;
     const cursor = conversationId && messageId
-      ? getState().conversations[conversationId]?.messages.find((message) => message.id === messageId)?.serverEventCursor ?? 0
-      : localRunId ? getState().runs[localRunId]?.serverEventCursor ?? 0 : 0;
+      ? getState().conversations[conversationId]?.messages.find((message) => message.id === messageId)?.serverEventCursor ?? registryCursor
+      : localRunId ? getState().runs[localRunId]?.serverEventCursor ?? registryCursor : registryCursor;
     let events: RemoteEventsResponse | undefined;
     try {
       events = await serverRequest<RemoteEventsResponse>(
@@ -303,10 +315,12 @@ export function resumeBackgroundRuns(): void {
   // primary recovery path; IndexedDB workspace records are a second source.
   for (const item of registered) {
     seen.add(item.remoteRunId);
-    if (item.localRunId) watch(`run:${item.localRunId}`, item.remoteRunId, item.localRunId);
-    else if (item.conversationId && item.messageId) {
-      watch(`message:${item.conversationId}:${item.messageId}`, item.remoteRunId, undefined, item.conversationId, item.messageId);
-    }
+    const key = item.localRunId
+      ? `run:${item.localRunId}`
+      : item.conversationId && item.messageId
+        ? `message:${item.conversationId}:${item.messageId}`
+        : `remote:${item.remoteRunId}`;
+    watch(key, item.remoteRunId, item.localRunId, item.conversationId, item.messageId);
   }
 
   for (const run of Object.values(state.runs)) {
