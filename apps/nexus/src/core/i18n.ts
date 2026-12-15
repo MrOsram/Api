@@ -1289,6 +1289,8 @@ const fa: Record<string, string> = {
   "SYNCED": "همگام",
   "CONNECTING": "در حال اتصال",
   "RECONNECTING": "در حال اتصال مجدد",
+  "Connecting to cloud workspace…": "در حال اتصال به فضای کاری ابری…",
+  "Cloud workspace is reconnecting automatically.": "اتصال فضای کاری ابری به‌صورت خودکار در حال بازیابی است.",
   "CONFLICT": "تعارض",
   "OFFLINE": "آفلاین",
   "ATTENTION": "نیازمند بررسی",
