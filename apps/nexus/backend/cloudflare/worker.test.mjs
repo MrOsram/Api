@@ -229,8 +229,12 @@ const req = (path, { method = "GET", token, body, origin = "https://aroman.altio
     assert.equal(health.status, 200);
     assert.deepEqual(await health.json(), {
       ok: true, service: "aroman-cloudflare-backend", hasD1: true, hasAssets: false,
-      hasAgentQueue: false, hasJobsQueue: true,
+      hasAgentQueue: false, hasJobsQueue: true, hasEncryptionKey: true,
     });
+    const missingKeyHealth = await worker.fetch(req("/health"), { ...bindings, PROVIDER_ENCRYPTION_KEY: "" });
+    const missingKeyInfo = await missingKeyHealth.json();
+    assert.equal(missingKeyInfo.hasEncryptionKey, false);
+    assert.equal(missingKeyInfo.ok, false);
     assert.equal(health.headers.get("access-control-allow-origin"), "https://aroman.altiora-ir.workers.dev");
     const preflight = await worker.fetch(req("/v1/workspace", { method: "OPTIONS" }), bindings);
     assert.equal(preflight.status, 204);
@@ -290,6 +294,21 @@ const req = (path, { method = "GET", token, body, origin = "https://aroman.altio
     const second = await worker.fetch(req("/v1/anonymous/workspace", { method: "POST", body: {} }), bindings).then((response) => response.json());
     assert.notEqual(second.token, token);
     assert.equal((await (await worker.fetch(req("/v1/workspace", { token: second.token }), bindings)).json()).workspace, null);
+  });
+
+  it("reports missing workspace encryption as an actionable service configuration error", async () => {
+    const bindings = env();
+    const created = await worker.fetch(req("/v1/anonymous/workspace", { method: "POST", body: {} }), bindings);
+    const { token } = await created.json();
+    const response = await worker.fetch(req("/v1/workspace", {
+      method: "PUT",
+      token,
+      body: { workspace: { marker: true }, version: 0 },
+    }), { ...bindings, PROVIDER_ENCRYPTION_KEY: "" });
+    assert.equal(response.status, 503);
+    const payload = await response.json();
+    assert.match(payload.error, /PROVIDER_ENCRYPTION_KEY/);
+    assert.ok(payload.requestId);
   });
 
   it("registers separate accounts, syncs versioned workspaces, and encrypts provider keys per owner", async () => {

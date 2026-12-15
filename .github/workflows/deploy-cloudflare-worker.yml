@@ -94,7 +94,7 @@ jobs:
           node --input-type=module -e '
             import fs from "node:fs";
             const health = JSON.parse(fs.readFileSync("/tmp/aroman-health.json", "utf8"));
-            const required = ["ok", "hasD1", "hasAssets", "hasAgentQueue", "hasJobsQueue"];
+            const required = ["ok", "hasD1", "hasAssets", "hasAgentQueue", "hasJobsQueue", "hasEncryptionKey"];
             const missing = required.filter((key) => health[key] !== true);
             if (health.service !== "aroman-cloudflare-backend" || missing.length) {
               console.error("Worker health check failed:", { service: health.service, missing });

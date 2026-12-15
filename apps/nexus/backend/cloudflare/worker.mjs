@@ -163,6 +163,14 @@ async function cryptoKey(env) {
   const bytes = Uint8Array.from(raw.match(/.{2}/g), (x) => parseInt(x, 16));
   return crypto.subtle.importKey("raw", bytes, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
 }
+async function encryptionKeyReady(env) {
+  try {
+    await cryptoKey(env);
+    return true;
+  } catch {
+    return false;
+  }
+}
 async function encryptSecret(value, env) {
   const iv = randomBytes(12);
   const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await cryptoKey(env), encoder.encode(value));
@@ -958,17 +966,23 @@ export default {
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
       const url = new URL(request.url);
       const method = request.method;
-      if (url.pathname === "/health" && method === "GET") return json({
-        ok: !!env.DB,
-        service: "aroman-cloudflare-backend",
-        hasD1: !!env.DB,
-        hasAssets: !!env.ASSETS,
-        hasAgentQueue: !!env.AGENT_RUN_QUEUE,
-        hasJobsQueue: !!env.JOBS_QUEUE,
-      }, 200, headers);
+      if (url.pathname === "/health" && method === "GET") {
+        const hasEncryptionKey = await encryptionKeyReady(env);
+        return json({
+          ok: !!env.DB && hasEncryptionKey,
+          service: "aroman-cloudflare-backend",
+          hasD1: !!env.DB,
+          hasAssets: !!env.ASSETS,
+          hasAgentQueue: !!env.AGENT_RUN_QUEUE,
+          hasJobsQueue: !!env.JOBS_QUEUE,
+          hasEncryptionKey,
+        }, 200, headers);
+      }
       if ((url.pathname === "/v1/auth/register" || url.pathname === "/v1/auth/login") && request.method === "POST") return withHeaders(await registerOrLogin(request, env, url.pathname.endsWith("/register")), headers);
       if (url.pathname === "/v1/anonymous/workspace" && request.method === "POST") {
         await rateLimit(request, env);
+        // Fail before issuing a capability that cannot save an encrypted workspace.
+        await cryptoKey(env);
         const anonymousToken = token(), tokenHash = await sha256(anonymousToken);
         await env.DB.prepare("INSERT INTO anonymous_workspaces (token_hash,workspace_json,version,created_at,updated_at) VALUES (?,NULL,0,?,NULL)").bind(tokenHash, Date.now()).run();
         return withHeaders(json({ token: anonymousToken }, 201), headers);
@@ -1007,7 +1021,8 @@ export default {
       if (env.ASSETS && (request.method === "GET" || request.method === "HEAD")) return env.ASSETS.fetch(request);
       return json({ error: "Not found." }, 404, headers);
     } catch (error) {
-      const status = error instanceof HttpError ? error.status : 500;
+      const encryptionConfigError = error instanceof Error && /Set PROVIDER_ENCRYPTION_KEY/.test(error.message);
+      const status = error instanceof HttpError ? error.status : encryptionConfigError ? 503 : 500;
       const requestId = crypto.randomUUID();
       // Keep client errors concise, but retain safe server-side diagnostics so
       // production-only D1/binding/crypto failures can be traced in Workers logs.
@@ -1019,7 +1034,11 @@ export default {
         message: error instanceof Error ? error.message : String(error),
       });
       return json({
-        error: error instanceof HttpError ? error.message : "Internal server error.",
+        error: error instanceof HttpError
+          ? error.message
+          : encryptionConfigError
+            ? "Cloud workspace encryption is not configured. Set PROVIDER_ENCRYPTION_KEY in the Cloudflare Worker secrets."
+            : "Internal server error.",
         requestId,
       }, status, headers);
     }
