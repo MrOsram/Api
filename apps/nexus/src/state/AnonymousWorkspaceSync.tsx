@@ -3,6 +3,7 @@ import { COLLS, getState, setState, useStore } from "./store";
 import { applyWorkspace, beginWorkspaceSync, normalizedWorkspace, sameWorkspace, stopWorkspaceSync, workspaceSnapshot } from "./backendSync";
 import { translate } from "../core/i18n";
 import { setProviderProxyVolatileToken } from "../core/providers/adapters";
+import { readAccountSessionToken } from "./session";
 
 const URL_KEY = "aroman.backend.url";
 const TOKEN_KEY = "aroman.anonymous.workspace.tokens";
@@ -87,7 +88,7 @@ export function AnonymousWorkspaceSync() {
   useEffect(() => {
     if (!ready || !base) return;
     let active = true;
-    if (typeof sessionStorage !== "undefined" && sessionStorage.getItem("aroman.account.token")) return () => { active = false; };
+    if (readAccountSessionToken()) return () => { active = false; };
     stopWorkspaceSync();
 
     (async () => {
@@ -127,7 +128,7 @@ export function AnonymousWorkspaceSync() {
     })();
     return () => {
       active = false;
-      if (typeof sessionStorage === "undefined" || !sessionStorage.getItem("aroman.account.token")) stopWorkspaceSync();
+      if (!readAccountSessionToken()) stopWorkspaceSync();
     };
   }, [ready, base, authEpoch]);
 

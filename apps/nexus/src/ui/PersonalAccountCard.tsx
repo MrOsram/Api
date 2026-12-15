@@ -4,12 +4,12 @@ import { translate } from "../core/i18n";
 import { applyWorkspace, beginWorkspaceSync, normalizedWorkspace, sameWorkspace, stopWorkspaceSync, workspaceSnapshot } from "../state/backendSync";
 import { Btn, Card, Field, Input, useT } from "./kit";
 import { accountSessionEventName, anonymousTokenForBackend, backendUrlEventName } from "../state/AnonymousWorkspaceSync";
+import { clearAccountSessionToken, readAccountSessionToken, writeAccountSessionToken } from "../state/session";
 
 type Account = { id: string; email: string };
 type WorkspaceSnapshot = { collections: Record<string, unknown>; settings: State["settings"] };
 type RemoteProvider = { id: string; baseUrl: string; protocol: string };
 const URL_KEY = "aroman.backend.url";
-const TOKEN_KEY = "aroman.account.token";
 
 async function callApi<T>(base: string, token: string | undefined, route: string, init: RequestInit = {}): Promise<T> {
   const endpoint = new URL(base);
@@ -44,8 +44,8 @@ function hasLocalUserData(workspace: WorkspaceSnapshot) {
 export function PersonalAccountCard() {
   const t = useT();
   const [base, setBase] = useState(() => { try { return localStorage.getItem(URL_KEY) || ""; } catch { return ""; } });
-  const [token, setToken] = useState(() => { try { return sessionStorage.getItem(TOKEN_KEY) || ""; } catch { return ""; } });
-  const [expanded, setExpanded] = useState(() => { try { return !!sessionStorage.getItem(TOKEN_KEY); } catch { return false; } });
+  const [token, setToken] = useState(readAccountSessionToken);
+  const [expanded, setExpanded] = useState(() => !!readAccountSessionToken());
   const [account, setAccount] = useState<Account | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -129,7 +129,7 @@ export function PersonalAccountCard() {
       if (status === 401) {
         stopWorkspaceSync();
         setAccount(null); setToken("");
-        try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* best effort */ }
+        clearAccountSessionToken();
         window.dispatchEvent(new Event(accountSessionEventName));
       } else {
         // A missing route or offline backend is not proof that the user's
@@ -154,7 +154,7 @@ export function PersonalAccountCard() {
       });
       stopWorkspaceSync();
       setToken(result.token); setAccount(result.account); setPassword("");
-      try { sessionStorage.setItem(TOKEN_KEY, result.token); } catch { /* session can still be used in memory */ }
+      writeAccountSessionToken(result.token);
       window.dispatchEvent(new Event(accountSessionEventName));
       await bootstrapRemote(base, result.token);
     } catch (error) { setMessage(error instanceof Error ? error.message : t("Could not connect to the backend.")); }
@@ -165,7 +165,7 @@ export function PersonalAccountCard() {
     try { await callApi(base, token, "/v1/auth/session", { method: "DELETE" }); } catch { /* local sign-out still clears this session */ }
     stopWorkspaceSync();
     setToken(""); setAccount(null);
-    try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* best effort */ }
+    clearAccountSessionToken();
     window.dispatchEvent(new Event(accountSessionEventName));
     setBusy(false);
   };

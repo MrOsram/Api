@@ -26,6 +26,26 @@ class MemoryD1 {
         if (sql.includes("SELECT version FROM workspaces")) return db.workspaces.has(a[0]) ? { version: db.workspaces.get(a[0]).version } : null;
         if (sql.includes("SELECT workspace_json,version FROM workspaces")) return db.workspaces.get(a[0]) || null;
         if (sql.includes("SELECT base_url,protocol,key_iv,key_ciphertext FROM providers")) return db.providers.get(`${a[0]}:${a[1]}`) || null;
+        if (sql.includes("SELECT id FROM runs WHERE id = ? AND owner_id = ?")) {
+          const row = db.runs.get(a[0]);
+          return row?.owner_id === a[1] ? { id: row.id } : null;
+        }
+        if (sql.includes("SELECT id FROM runs WHERE id = ?")) {
+          const row = db.runs.get(a[0]);
+          return row ? { id: row.id } : null;
+        }
+        if (sql.includes("SELECT id,status FROM runs WHERE id = ? AND owner_id = ?")) {
+          const row = db.runs.get(a[0]);
+          return row?.owner_id === a[1] ? { id: row.id, status: row.status } : null;
+        }
+        if (sql.includes("SELECT id,status FROM runs WHERE id = ?")) {
+          const row = db.runs.get(a[0]);
+          return row ? { id: row.id, status: row.status } : null;
+        }
+        if (sql.includes("SELECT status FROM runs WHERE id=?")) {
+          const row = db.runs.get(a[0]);
+          return row ? { status: row.status } : null;
+        }
         if (sql.includes("SELECT * FROM runs WHERE id = ? AND owner_id = ?")) {
           const row = db.runs.get(a[0]);
           return row?.owner_id === a[1] ? row : null;
@@ -65,21 +85,46 @@ class MemoryD1 {
           db.workspaces.set(a[1], { ...old, workspace_json: a[0] });
           return { meta: { changes: 1 } };
         }
-        if (sql.includes("INSERT INTO tasks")) { db.tasks.push({ id: a[0], run_id: a[1], agent_id: a[2], objective: a[3], depends_on: a[8], status: "queued" }); return { meta: { changes: 1 } }; }
+        if (sql.includes("INSERT INTO tasks")) { db.tasks.push({ id: a[0], run_id: a[1], agent_id: a[2], objective: a[3], description: a[4], instructions: a[5], constraints: a[6], output_format: a[7], depends_on: a[8], status: "queued", attempts: 0, result: null, error: null }); return { meta: { changes: 1 } }; }
         if (sql.includes("INSERT INTO agents")) { db.agents.push({ id: a[0], run_id: a[1], name: a[2], role: a[3], description: a[4], model: a[5], provider_id: a[6], tools: a[7] }); return { meta: { changes: 1 } }; }
         if (sql.includes("INSERT INTO runs")) {
-          db.runs.set(a[0], { id: a[0], owner_id: a[1], project_id: a[2], objective: a[3], description: a[4], instructions: a[5], constraints: a[6], output_format: a[7], webhook_url: a[8], status: "queued", created_at: a[9], started_at: null, completed_at: null, result: null });
+          db.runs.set(a[0], { id: a[0], owner_id: a[1], project_id: a[2], objective: a[3], description: a[4], instructions: a[5], constraints: a[6], output_format: a[7], webhook_url: a[8], status: "queued", created_at: a[9], started_at: null, heartbeat_at: null, completed_at: null, result: null });
           return { meta: { changes: 1 } };
         }
         if (sql.includes("UPDATE runs SET status = 'running'")) {
-          const row = db.runs.get(a[1]);
+          const runId = a.length > 2 ? a[2] : a[1];
+          const row = db.runs.get(runId);
           if (!row || row.status !== "queued") return { meta: { changes: 0 } };
           row.status = "running"; row.started_at = a[0];
+          if (a.length > 2) row.heartbeat_at = a[1];
           return { meta: { changes: 1 } };
         }
-        if (sql.includes("UPDATE runs SET status = ?, result = ?, completed_at = ?")) { const row = db.runs.get(a[3]); if (row) { row.status = a[0]; row.result = a[1]; row.completed_at = a[2]; } return { meta: { changes: row ? 1 : 0 } }; }
+        if (sql.includes("UPDATE runs SET heartbeat_at=?")) {
+          const row = db.runs.get(a[1]); if (row) row.heartbeat_at = a[0];
+          return { meta: { changes: row ? 1 : 0 } };
+        }
+        if (sql.includes("UPDATE runs SET status='cancelled'")) {
+          const row = db.runs.get(a[1]); if (row) { row.status = "cancelled"; row.completed_at = a[0]; row.heartbeat_at = null; }
+          return { meta: { changes: row ? 1 : 0 } };
+        }
+        if (sql.includes("UPDATE runs SET status='queued'")) {
+          const row = db.runs.get(a[0]); if (row?.status === "running") { row.status = "queued"; row.error = a[1] || null; row.heartbeat_at = null; }
+          return { meta: { changes: row?.status === "queued" ? 1 : 0 } };
+        }
+        if (sql.includes("UPDATE runs SET status = ?, error = ?, completed_at = ?, heartbeat_at = NULL")) {
+          const row = db.runs.get(a[3]);
+          if (row && row.status === "running") { row.status = a[0]; row.error = a[1]; row.completed_at = a[2]; row.heartbeat_at = null; }
+          return { meta: { changes: row ? 1 : 0 } };
+        }
+        if (sql.includes("UPDATE runs SET status = ?, result = ?, completed_at = ?")) { const row = db.runs.get(a[3]); if (row) { row.status = a[0]; row.result = a[1]; row.completed_at = a[2]; row.heartbeat_at = null; } return { meta: { changes: row ? 1 : 0 } }; }
         if (sql.includes("UPDATE runs SET status = ?")) { const row = db.runs.get(a[2]); if (row) { row.status = a[0]; row.started_at = a[1]; } return { meta: { changes: row ? 1 : 0 } }; }
         if (sql.includes("UPDATE runs SET result = ? WHERE id = ?")) { const row = db.runs.get(a[1]); if (row) row.result = a[0]; return { meta: { changes: row ? 1 : 0 } }; }
+        if (sql.includes("UPDATE tasks SET status='running'")) { const row = db.tasks.find((t) => t.id === a[0]); if (row) { row.status = "running"; row.attempts = (row.attempts || 0) + 1; row.error = null; } return { meta: { changes: row ? 1 : 0 } }; }
+        if (sql.includes("UPDATE tasks SET status='queued'")) { const rows = db.tasks.filter((t) => t.run_id === a[0] && t.status === "running"); rows.forEach((row) => { row.status = "queued"; row.error = null; }); return { meta: { changes: rows.length } }; }
+        if (sql.includes("UPDATE tasks SET status='cancelled'")) { const rows = db.tasks.filter((t) => t.run_id === a[1] && ["queued", "running"].includes(t.status)); rows.forEach((row) => { row.status = "cancelled"; }); return { meta: { changes: rows.length } }; }
+        if (sql.includes("UPDATE tasks SET status='skipped'")) { const row = db.tasks.find((t) => t.id === a[2]); if (row) { row.status = "skipped"; row.error = a[0]; row.completed_at = a[1]; } return { meta: { changes: row ? 1 : 0 } }; }
+        if (sql.includes("UPDATE tasks SET status='completed'")) { const row = db.tasks.find((t) => t.id === a[2]); if (row) { row.status = "completed"; row.result = a[0]; row.completed_at = a[1]; row.error = null; } return { meta: { changes: row ? 1 : 0 } }; }
+        if (sql.includes("UPDATE tasks SET status='failed'")) { const row = db.tasks.find((t) => t.id === a[2]); if (row) { row.status = "failed"; row.error = a[0]; row.completed_at = a[1]; } return { meta: { changes: row ? 1 : 0 } }; }
         if (sql.includes("UPDATE tasks SET status = 'skipped'")) { const row = db.tasks.find((t) => t.id === a[2]); if (row) { row.status = "skipped"; row.error = a[0]; } return { meta: { changes: row ? 1 : 0 } }; }
         if (sql.includes("UPDATE tasks SET status = 'completed'")) { const row = db.tasks.find((t) => t.id === a[2]); if (row) { row.status = "completed"; row.result = a[0]; } return { meta: { changes: row ? 1 : 0 } }; }
         if (sql.includes("UPDATE tasks SET status = 'failed'")) { const row = db.tasks.find((t) => t.id === a[2]); if (row) { row.status = "failed"; row.error = a[0]; } return { meta: { changes: row ? 1 : 0 } }; }
@@ -119,6 +164,7 @@ class MemoryD1 {
           db.accounts.push({ id: a[0], email: a[1], password_salt: a[2], password_hash: a[3], created_at: a[4] });
           return { meta: { changes: 1 } };
         }
+        if (sql.includes("INSERT INTO run_events")) { db.events.push({ id: db.events.length + 1, run_id: a[0], type: a[1], text: a[2], task_id: a[3], created_at: a[4] }); return { meta: { changes: 1 } }; }
         if (sql.includes("INSERT INTO sessions")) { db.sessions.push({ tokenHash: a[0], accountId: a[1], expiresAt: a[2] }); return { meta: { changes: 1 } }; }
         if (sql.includes("DELETE FROM sessions")) { const before = db.sessions.length; db.sessions = db.sessions.filter((x) => x.tokenHash !== a[0]); return { meta: { changes: before - db.sessions.length } }; }
         if (sql.includes("INSERT INTO providers")) {
@@ -144,6 +190,8 @@ class MemoryD1 {
         }
         if (sql.includes("SELECT * FROM runs WHERE owner_id = ? ORDER BY created_at DESC")) return { results: [...db.runs.values()].filter((run) => run.owner_id === a[0]) };
         if (sql.includes("SELECT * FROM runs ORDER BY created_at DESC")) return { results: [...db.runs.values()] };
+        if (sql.includes("SELECT id,type,text,task_id,created_at FROM run_events")) return { results: db.events.filter((event) => event.run_id === a[0] && event.id > a[1]).sort((x, y) => x.id - y.id).slice(0, 200) };
+        if (sql.includes("SELECT id FROM runs WHERE status='running'")) return { results: [...db.runs.values()].filter((run) => run.status === "running" && (run.heartbeat_at || run.started_at || "") < a[0]).map((run) => ({ id: run.id })) };
         if (sql.includes("FROM tasks WHERE run_id = ? AND status = 'queued'")) return { results: db.tasks.filter((t) => t.run_id === a[0] && t.status === "queued") };
         if (sql.includes("FROM agents WHERE run_id = ?")) return { results: db.agents.filter((x) => x.run_id === a[0]) };
         if (sql.includes("SELECT result FROM tasks WHERE run_id = ? AND status = 'completed'")) return { results: db.tasks.filter((t) => t.run_id === a[0] && t.status === "completed") };
@@ -581,13 +629,163 @@ describe("provider bodies and malformed input", () => {
     assert.deepEqual(result.stats, { total: 3, completed: 2, failed: 0, skipped: 1 });
     const skipped = bindings.DB.tasks.find((task) => task.id === "task-2");
     assert.equal(skipped.status, "skipped");
-    assert.equal(skipped.error, "Dependencies not met: missing-task");
+    assert.equal(skipped.error, "Dependencies did not complete successfully: missing-task");
     const chained = bindings.DB.tasks.find((task) => task.id === "task-3");
     assert.equal(chained.status, "completed", "a task whose dependency completed in the same run is not skipped");
   });
 });
 
  
+
+describe("durable background run execution", () => {
+  it("executes dependent tasks in topological order and hands prerequisite output to the next agent", async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => { globalThis.fetch = originalFetch; });
+    const bindings = { ...env(), AGENT_RUN_QUEUE: { send: async () => {} }, MIAROUTER_API_KEY: "durable-run-test-key" };
+    const register = await worker.fetch(req("/v1/auth/register", {
+      method: "POST",
+      body: { email: "durable-graph@example.com", password: "a-strong-personal-password" },
+    }), bindings);
+    const token = (await register.json()).token;
+    const created = await worker.fetch(req("/v1/runs", {
+      method: "POST",
+      token,
+      body: {
+        projectId: "project-graph",
+        objective: "Run a two-agent dependency graph",
+        agents: {
+          researcher: { name: "Researcher", role: "researcher", model: "test-model", providerId: "miarouter", tools: [] },
+          synthesizer: { name: "Synthesizer", role: "synthesizer", model: "test-model", providerId: "miarouter", tools: [] },
+        },
+        // Deliberately insert the dependent task first; the worker must sort by dependencies.
+        tasks: [
+          { id: "synthesis", agentId: "synthesizer", objective: "Synthesize the research", dependsOn: ["research"] },
+          { id: "research", agentId: "researcher", objective: "Research the topic", dependsOn: [] },
+        ],
+      },
+    }), bindings);
+    assert.equal(created.status, 202);
+    const { id: runId } = await created.json();
+
+    const prompts = [];
+    globalThis.fetch = async (_url, init) => {
+      const payload = JSON.parse(init.body);
+      prompts.push(payload.messages?.[1]?.content || payload.input || "");
+      const answer = prompts.length === 1 ? "UPSTREAM_FACT: durable queues survive refresh." : "The upstream fact confirms durable execution.";
+      return new Response(JSON.stringify({ choices: [{ message: { content: answer } }] }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    };
+    const message = {
+      body: { type: "run", runId }, attempts: 1, acked: false, retried: null,
+      ack() { this.acked = true; }, retry(options) { this.retried = options; return true; },
+    };
+    await worker.queue({ messages: [message] }, bindings);
+
+    assert.equal(message.acked, true);
+    assert.equal(message.retried, null);
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[1], /UPSTREAM_FACT: durable queues survive refresh/);
+    const storedRun = bindings.DB.runs.get(runId);
+    assert.equal(storedRun.status, "completed");
+    assert.equal(storedRun.heartbeat_at, null);
+    const storedTasks = bindings.DB.tasks.filter((task) => task.run_id === runId);
+    assert.deepEqual(storedTasks.map((task) => task.status), ["completed", "completed"]);
+    assert.ok(bindings.DB.events.some((event) => event.type === "task_started"));
+    assert.ok(bindings.DB.events.some((event) => event.type === "task_complete"));
+
+    const eventsResponse = await worker.fetch(req(`/v1/runs/${runId}/events?after=0`, { token }), bindings);
+    assert.equal(eventsResponse.status, 200);
+    const events = await eventsResponse.json();
+    assert.ok(events.events.some((event) => event.type === "task_complete"));
+    assert.ok(events.nextCursor > 0);
+  });
+
+  it("requeues an interrupted task after a transient Queue failure and resumes it", async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => { globalThis.fetch = originalFetch; });
+    const bindings = { ...env(), AGENT_RUN_QUEUE: { send: async () => {} }, MIAROUTER_API_KEY: "queue-retry-test-key" };
+    const register = await worker.fetch(req("/v1/auth/register", {
+      method: "POST",
+      body: { email: "queue-retry@example.com", password: "a-strong-personal-password" },
+    }), bindings);
+    const token = (await register.json()).token;
+    const created = await worker.fetch(req("/v1/runs", {
+      method: "POST", token, body: { projectId: "p", objective: "Resume this run after a worker error" },
+    }), bindings);
+    const { id: runId } = await created.json();
+
+    const originalPrepare = bindings.DB.prepare.bind(bindings.DB);
+    let failFirstEvent = true;
+    bindings.DB.prepare = (sql) => {
+      const statement = originalPrepare(sql);
+      if (sql.includes("INSERT INTO run_events")) {
+        const originalRun = statement.run.bind(statement);
+        statement.run = async () => {
+          if (failFirstEvent) {
+            failFirstEvent = false;
+            throw new Error("simulated worker interruption");
+          }
+          return originalRun();
+        };
+      }
+      return statement;
+    };
+    let providerCalls = 0;
+    globalThis.fetch = async () => {
+      providerCalls++;
+      return new Response(JSON.stringify({ choices: [{ message: { content: "Recovered task result." } }] }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    };
+
+    const firstDelivery = {
+      body: { type: "run", runId }, attempts: 1, acked: false, retried: null,
+      ack() { this.acked = true; }, retry(options) { this.retried = options; return true; },
+    };
+    await worker.queue({ messages: [firstDelivery] }, bindings);
+    assert.equal(firstDelivery.retried !== null, true);
+    assert.equal(firstDelivery.acked, false);
+    assert.equal(bindings.DB.runs.get(runId).status, "queued");
+    assert.equal(bindings.DB.tasks.find((task) => task.run_id === runId).status, "queued");
+    assert.equal(providerCalls, 0);
+
+    const secondDelivery = {
+      body: { type: "run", runId }, attempts: 2, acked: false, retried: null,
+      ack() { this.acked = true; }, retry(options) { this.retried = options; return true; },
+    };
+    await worker.queue({ messages: [secondDelivery] }, bindings);
+
+    assert.equal(secondDelivery.acked, true);
+    assert.equal(secondDelivery.retried, null);
+    assert.equal(providerCalls, 1);
+    assert.equal(bindings.DB.runs.get(runId).status, "completed");
+    assert.equal(bindings.DB.tasks.find((task) => task.run_id === runId).status, "completed");
+    assert.equal(bindings.DB.tasks.find((task) => task.run_id === runId).attempts, 2);
+    assert.ok(bindings.DB.events.some((event) => event.type === "run_requeued"));
+  });
+
+  it("allows only the run owner to cancel a queued execution", async () => {
+    const bindings = { ...env(), AGENT_RUN_QUEUE: { send: async () => {} } };
+    const register = async (email) => (await (await worker.fetch(req("/v1/auth/register", {
+      method: "POST", body: { email, password: "a-strong-personal-password" },
+    }), bindings)).json()).token;
+    const owner = await register("cancel-owner@example.com");
+    const other = await register("cancel-other@example.com");
+    const created = await worker.fetch(req("/v1/runs", {
+      method: "POST", token: owner, body: { projectId: "p", objective: "Cancelable run" },
+    }), bindings);
+    const { id } = await created.json();
+
+    const denied = await worker.fetch(req(`/v1/runs/${id}`, { method: "DELETE", token: other }), bindings);
+    assert.equal(denied.status, 404);
+    const cancelled = await worker.fetch(req(`/v1/runs/${id}`, { method: "DELETE", token: owner }), bindings);
+    assert.equal(cancelled.status, 200);
+    assert.equal((await cancelled.json()).status, "cancelled");
+    assert.equal(bindings.DB.runs.get(id).status, "cancelled");
+  });
+});
+
 describe("server-agent provider connection resolution", () => {
   it("uses saved provider URLs for generated connection IDs and protocol-specific routes", () => {
     assert.deepEqual(agentProviderEndpoint("provider-random-123", {

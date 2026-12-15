@@ -793,6 +793,40 @@ async function handleAgentRequest(request, env, url, method, isService) {
     }
   }
   
+  // GET /v1/runs/:id/events - Read a durable event cursor.
+  const eventsMatch = url.pathname.match(/^\/v1\/runs\/([a-f0-9-]+)\/events$/i);
+  if (eventsMatch && method === "GET") {
+    const ownedRun = isService
+      ? await db.prepare("SELECT id FROM runs WHERE id = ?").bind(eventsMatch[1]).first()
+      : await db.prepare("SELECT id FROM runs WHERE id = ? AND owner_id = ?").bind(eventsMatch[1], account.id).first();
+    if (!ownedRun) return json({ error: "Run not found." }, 404);
+    const after = Math.max(0, Math.min(Number(url.searchParams.get("after") || 0) || 0, Number.MAX_SAFE_INTEGER));
+    const events = (await db.prepare(
+      "SELECT id,type,text,task_id,created_at FROM run_events WHERE run_id = ? AND id > ? ORDER BY id ASC LIMIT 200"
+    ).bind(eventsMatch[1], after).all()).results || [];
+    return json({
+      events: events.map((event) => ({ id: event.id, type: event.type, text: event.text, taskId: event.task_id || undefined, createdAt: event.created_at })),
+      nextCursor: events.length ? events[events.length - 1].id : after,
+    });
+  }
+
+  // DELETE /v1/runs/:id - Cancel a run. In-flight provider calls may finish,
+  // but no later task is started; completed checkpoints are kept.
+  const cancelMatch = url.pathname.match(/^\/v1\/runs\/([a-f0-9-]+)$/i);
+  if (cancelMatch && method === "DELETE") {
+    const ownedRun = isService
+      ? await db.prepare("SELECT id,status FROM runs WHERE id = ?").bind(cancelMatch[1]).first()
+      : await db.prepare("SELECT id,status FROM runs WHERE id = ? AND owner_id = ?").bind(cancelMatch[1], account.id).first();
+    if (!ownedRun) return json({ error: "Run not found." }, 404);
+    if (["completed", "partial", "failed", "cancelled"].includes(ownedRun.status)) return json({ ok: true, status: ownedRun.status });
+    await db.prepare("UPDATE runs SET status='cancelled',completed_at=?,heartbeat_at=NULL,error=NULL WHERE id=?")
+      .bind(nowIso(), cancelMatch[1]).run();
+    await db.prepare("UPDATE tasks SET status='cancelled',completed_at=? WHERE run_id=? AND status IN ('queued','running')")
+      .bind(nowIso(), cancelMatch[1]).run();
+    await addEvent(db, cancelMatch[1], "run_cancelled", "Run cancelled by the owner");
+    return json({ ok: true, status: "cancelled" });
+  }
+
   // GET /v1/runs/:id - Get run status
   const runMatch = url.pathname.match(/^\/v1\/runs\/([a-f0-9-]+)$/i);
   if (runMatch) {
@@ -824,13 +858,16 @@ async function handleAgentRequest(request, env, url, method, isService) {
       completedAt: run.completed_at,
       result: parseJson(run.result),
       error: run.error,
+      heartbeatAt: run.heartbeat_at || null,
       tasks: tasks.map(t => ({
-        id: t.id,
-        agentId: t.agent_id,
+        id: t.id.startsWith(`${run.id}:`) ? t.id.slice(run.id.length + 1) : t.id,
+        agentId: t.agent_id.startsWith(`${run.id}:`) ? t.agent_id.slice(run.id.length + 1) : t.agent_id,
         objective: t.objective,
         status: t.status,
         result: parseJson(t.result),
         error: t.error,
+        attempts: Number(t.attempts || 0),
+        completedAt: t.completed_at || null,
       })),
     });
   }
@@ -979,7 +1016,8 @@ export default {
           }
           
           // Atomically claim this run; only one Queue/cron consumer may transition queued → running.
-          const claimed = await db.prepare("UPDATE runs SET status = 'running', started_at = ? WHERE id = ? AND status = 'queued'").bind(nowIso(), runId).run();
+          const claimTime = nowIso();
+          const claimed = await db.prepare("UPDATE runs SET status = 'running', started_at = ?, heartbeat_at = ?, error = NULL WHERE id = ? AND status = 'queued'").bind(claimTime, claimTime, runId).run();
           if (!claimed.meta?.changes) {
             console.log('Run already claimed:', runId);
             message.ack();
@@ -1011,122 +1049,142 @@ export default {
           }
           
           if (!Object.values(providerKeys).some(Boolean)) {
-            await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ? WHERE id = ?")
-              .bind('No provider API keys configured. Set MIAROUTER_API_KEY, COARENA_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY in Cloudflare Workers settings.', nowIso(), runId).run();
+            await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ?, heartbeat_at = NULL WHERE id = ?")
+              .bind('No provider API keys configured. Upload the provider key to the encrypted account vault in Settings.', nowIso(), runId).run();
             await addEvent(db, runId, 'run_failed', 'No provider API keys configured');
             message.ack();
             continue;
           }
           
-          // Process tasks
+          // Process in dependency order. A dependent task is never skipped merely
+          // because its prerequisite happened to be inserted later in the payload.
           const allTasks = (await db.prepare("SELECT * FROM tasks WHERE run_id = ?").bind(runId).all()).results || [];
-          const tasks = allTasks.filter((task) => task.status === 'queued');
-          // A task dependency is satisfied when its dependency already finished, in this
-          // run or a previous one. Keep an explicit set instead of trusting stale row statuses.
-          const settledTaskIds = new Set(
-            (await db.prepare("SELECT id, status FROM tasks WHERE run_id = ?").bind(runId).all()).results
-              .filter((row) => row.status === "completed" || row.status === "skipped")
-              .map((row) => row.id),
-          );
+          const tasksById = new Map(allTasks.map((task) => [task.id, task]));
+          const statusById = new Map(allTasks.map((task) => [task.id, task.status]));
+          const pending = allTasks.filter((task) => task.status === "queued");
+          const orderedTasks = [];
+          const orderedTaskIds = new Set();
+          while (pending.length) {
+            const readyIndex = pending.findIndex((task) => parseJson(task.depends_on, []).every((dependencyId) => {
+              if (!statusById.has(dependencyId)) return true;
+              const state = statusById.get(dependencyId);
+              return state === "completed" || state === "failed" || state === "skipped" || state === "cancelled" || orderedTaskIds.has(dependencyId);
+            }));
+            if (readyIndex < 0) break;
+            const nextTask = pending.splice(readyIndex, 1)[0];
+            orderedTasks.push(nextTask);
+            orderedTaskIds.add(nextTask.id);
+          }
+
+          const completedResultsById = new Map(allTasks.filter((task) => task.status === "completed")
+            .map((task) => [task.id, parseJson(task.result, {})]));
           const agentsResult = (await db.prepare("SELECT * FROM agents WHERE run_id = ?").bind(runId).all()).results || [];
           const agents = {};
-          for (const a of agentsResult) {
-            agents[a.id] = {
-              ...a,
-              tools: parseJson(a.tools, []),
-            };
+          for (const agentRow of agentsResult) agents[agentRow.id] = { ...agentRow, tools: parseJson(agentRow.tools, []) };
+
+          let completedCount = allTasks.filter((task) => task.status === "completed").length;
+          let failedCount = allTasks.filter((task) => task.status === "failed").length;
+          let skippedCount = allTasks.filter((task) => task.status === "skipped").length;
+
+          // Cycles and references to unknown task IDs cannot ever become ready.
+          for (const task of pending) {
+            const errorText = "Task dependency graph contains a cycle or references a missing task.";
+            await db.prepare("UPDATE tasks SET status='failed',error=?,completed_at=? WHERE id=?")
+              .bind(errorText, nowIso(), task.id).run();
+            statusById.set(task.id, "failed");
+            await addEvent(db, runId, "task_failed", errorText, task.id);
+            failedCount++;
           }
-          
-          let completedCount = allTasks.filter((task) => task.status === 'completed').length;
-          let failedCount = allTasks.filter((task) => task.status === 'failed').length;
-          let skippedCount = allTasks.filter((task) => task.status === 'skipped').length;
-          
-          // Process tasks with dependency handling
-          for (let i = 0; i < tasks.length; i++) {
-            const task = tasks[i];
-            
-            // Check if dependencies are met
-            const deps = parseJson(task.depends_on, []);
-            if (deps.length > 0) {
-              const depsMet = deps.every(depId => settledTaskIds.has(depId) || (tasks.find(t => t.id === depId)?.status === 'skipped'));
-              
-              if (!depsMet) {
-                // Skip this task - dependencies not met
-                await db.prepare(`
-                  UPDATE tasks SET status = 'skipped', error = ?, completed_at = ? WHERE id = ?
-                `).bind(`Dependencies not met: ${deps.join(', ')}`, nowIso(), task.id).run();
-                await addEvent(db, runId, 'task_skipped', `Task ${task.id} skipped: dependencies not met`, task.id);
-                settledTaskIds.add(task.id);
-                skippedCount++;
-                continue;
-              }
+
+          for (const task of orderedTasks) {
+            const liveRun = await db.prepare("SELECT status FROM runs WHERE id=?").bind(runId).first();
+            if (!liveRun || liveRun.status === "cancelled") break;
+
+            const dependencies = parseJson(task.depends_on, []);
+            if (!dependencies.every((dependencyId) => statusById.get(dependencyId) === "completed")) {
+              const errorText = `Dependencies did not complete successfully: ${dependencies.join(", ")}`;
+              await db.prepare("UPDATE tasks SET status='skipped',error=?,completed_at=? WHERE id=?")
+                .bind(errorText, nowIso(), task.id).run();
+              statusById.set(task.id, "skipped");
+              await addEvent(db, runId, "task_skipped", errorText, task.id);
+              skippedCount++;
+              continue;
             }
-            
-            // Skip if already processed
-            if (task.status !== 'queued') continue;
-            
-            // Try to execute task with retry
+
+            const startedAt = nowIso();
+            await db.prepare("UPDATE runs SET heartbeat_at=? WHERE id=?").bind(startedAt, runId).run();
+            await db.prepare("UPDATE tasks SET status='running',attempts=COALESCE(attempts,0)+1,error=NULL WHERE id=?")
+              .bind(task.id).run();
+            statusById.set(task.id, "running");
+            await addEvent(db, runId, "task_started", `Task ${task.id} started`, task.id);
+
+            // Dependency edges now pass real prerequisite outputs into downstream work.
+            const dependencyContext = dependencies.map((dependencyId) => {
+              const source = tasksById.get(dependencyId);
+              const saved = completedResultsById.get(dependencyId) || parseJson(source?.result, {});
+              const sourceAgent = agents[source?.agent_id]?.name || source?.agent_id || dependencyId;
+              const output = String(saved?.summary || saved?.result || "").slice(0, 12_000);
+              return output ? `### ${sourceAgent} — ${source?.objective || dependencyId}\n${output}` : "";
+            }).filter(Boolean).join("\n\n");
+
             let lastError = null;
             const maxRetries = 2;
-            
             for (let attempt = 0; attempt <= maxRetries; attempt++) {
               try {
-                const agent = agents[task.agent_id] || agents['agent-1'];
+                const agent = agents[task.agent_id] || agents[`${runId}:agent-1`];
                 if (!agent) throw new Error(`Agent not found: ${task.agent_id}`);
-                
-                const providerId = agent.provider_id || 'miarouter';
+                const providerId = agent.provider_id || "miarouter";
                 const apiKey = providerKeys[providerId];
-                if (!apiKey) throw new Error(`No API key for provider: ${providerId}. Configure it in Cloudflare Workers settings.`);
-                
-                // Build system prompt
-                const systemPrompt = `You are ${agent.name}, a ${agent.role || 'helpful assistant'}.\n\n${agent.description || ''}\n\nObjective:\n${task.objective || ''}\n\nInstructions:\n${task.instructions || ''}\n\n${task.constraints ? 'Constraints: ' + task.constraints : ''}\n\nOutput format: ${task.output_format || 'Provide a clear, concise response.'}`;
-                
-                const text = await callServerAgentProvider({
-                  providerId, providerConfig: providerConfigs[providerId], apiKey, agent, systemPrompt,
-                  objective: task.objective || task.description || "Execute this task.", env,
+                if (!apiKey) throw new Error(`No API key for provider: ${providerId}. Configure it in the encrypted account vault.`);
+
+                const systemPrompt = `You are ${agent.name}, a ${agent.role || "helpful assistant"}.\n\n${agent.description || ""}\n\nObjective:\n${task.objective || ""}\n\nInstructions:\n${task.instructions || ""}\n\n${task.constraints ? "Constraints: " + task.constraints : ""}\n\nOutput format: ${task.output_format || "Provide a clear, concise response."}`;
+                const objective = [
+                  task.objective || task.description || "Execute this task.",
+                  dependencyContext ? `\n\n## Completed prerequisite-agent results\nUse these results as project context; verify consistency and resolve conflicts explicitly.\n\n${dependencyContext}` : "",
+                ].join("");
+
+                const resultText = await callServerAgentProvider({
+                  providerId, providerConfig: providerConfigs[providerId], apiKey, agent, systemPrompt, objective, env,
                 });
-                
-                await db.prepare(`
-                  UPDATE tasks SET status = 'completed', result = ?, completed_at = ? WHERE id = ?
-                `).bind(JSON.stringify({
-                  taskId: task.id,
-                  agentId: task.agent_id,
-                  result: text,
-                  summary: text,
-                  completedAt: nowIso(),
-                  attempts: attempt + 1,
-                }), nowIso(), task.id).run();
-                
-                await addEvent(db, runId, 'task_complete', `Task ${task.id} completed`, task.id);
-                settledTaskIds.add(task.id);
+                const completedAt = nowIso();
+                const record = JSON.stringify({
+                  taskId: task.id.startsWith(`${runId}:`) ? task.id.slice(runId.length + 1) : task.id,
+                  agentId: task.agent_id.startsWith(`${runId}:`) ? task.agent_id.slice(runId.length + 1) : task.agent_id,
+                  result: resultText, summary: resultText, completedAt, attempts: attempt + 1,
+                });
+                await db.prepare("UPDATE tasks SET status='completed',result=?,completed_at=?,error=NULL WHERE id=?")
+                  .bind(record, completedAt, task.id).run();
+                await db.prepare("UPDATE runs SET heartbeat_at=? WHERE id=?").bind(completedAt, runId).run();
+                statusById.set(task.id, "completed");
+                completedResultsById.set(task.id, parseJson(record, {}));
+                await addEvent(db, runId, "task_complete", `Task ${task.id} completed`, task.id);
                 completedCount++;
-                break; // Success - exit retry loop
-              } catch (err) {
-                lastError = err;
-                console.error(`Task ${task.id} attempt ${attempt + 1} failed:`, err.message);
-                
-                // Don't retry auth errors
-                if (err.message.includes('Authentication failed') || err.message.includes('401') || err.message.includes('403')) {
-                  break;
-                }
-                
-                // Wait before retry (exponential backoff)
-                if (attempt < maxRetries) {
-                  await new Promise(resolve => setTimeout(resolve, 1000 * Math.pow(2, attempt)));
-                }
+                lastError = null;
+                break;
+              } catch (error) {
+                lastError = error;
+                console.error(`Task ${task.id} attempt ${attempt + 1} failed:`, error?.message || error);
+                if (/Authentication failed|HTTP 401|HTTP 403|No API key/i.test(String(error?.message || error))) break;
+                if (attempt < maxRetries) await new Promise((resolve) => setTimeout(resolve, 1000 * (2 ** attempt)));
               }
             }
-            
-            // If all retries failed
             if (lastError) {
-              await db.prepare(`
-                UPDATE tasks SET status = 'failed', error = ? WHERE id = ?
-              `).bind(lastError.message, task.id).run();
-              await addEvent(db, runId, 'task_failed', `Task ${task.id} failed: ${lastError.message}`, task.id);
+              const errorText = String(lastError?.message || lastError).slice(0, 1000);
+              await db.prepare("UPDATE tasks SET status='failed',error=?,completed_at=? WHERE id=?")
+                .bind(errorText, nowIso(), task.id).run();
+              statusById.set(task.id, "failed");
+              await addEvent(db, runId, "task_failed", `Task ${task.id} failed: ${errorText}`, task.id);
               failedCount++;
             }
           }
-          
+
+          const latestRun = await db.prepare("SELECT status FROM runs WHERE id=?").bind(runId).first();
+          if (latestRun?.status === "cancelled") {
+            await db.prepare("UPDATE runs SET heartbeat_at=NULL WHERE id=?").bind(runId).run();
+            message.ack();
+            continue;
+          }
+
           // Update run status
           const totalTasks = allTasks.length;
           
@@ -1177,7 +1235,7 @@ export default {
           await addEvent(db, runId, 'run_complete', statusMessage);
           
           await db.prepare(`
-            UPDATE runs SET status = ?, result = ?, completed_at = ? WHERE id = ?
+            UPDATE runs SET status = ?, result = ?, completed_at = ?, heartbeat_at = NULL WHERE id = ?
           `).bind(newStatus, result, nowIso(), runId).run();
           
           message.ack();
@@ -1191,10 +1249,24 @@ export default {
         if (message.body?.type === 'run' && message.body.runId && env.DB) {
           const terminal = message.attempts >= 3;
           const status = terminal ? 'failed' : 'queued';
+          if (!terminal) {
+            // The run-level retry may redeliver the message after an unexpected
+            // worker error. Re-queue only in-flight tasks; completed results remain
+            // durable checkpoints and are never executed again.
+            await env.DB.prepare(
+              "UPDATE tasks SET status='queued',error=NULL,completed_at=NULL WHERE run_id=? AND status='running'"
+            ).bind(message.body.runId).run().catch((dbError) => {
+              console.error('Could not reset interrupted task state:', dbError);
+            });
+          }
           await env.DB.prepare(
-            "UPDATE runs SET status = ?, error = ?, completed_at = ? WHERE id = ? AND status = 'running'"
+            "UPDATE runs SET status = ?, error = ?, completed_at = ?, heartbeat_at = NULL WHERE id = ? AND status = 'running'"
           ).bind(status, String(error?.message || error).slice(0, 1000), terminal ? nowIso() : null, message.body.runId).run().catch((dbError) => {
             console.error('Could not persist failed agent run state:', dbError);
+          });
+          await addEvent(env.DB, message.body.runId, terminal ? "run_failed" : "run_requeued",
+            terminal ? "Run failed after all queue attempts." : "Worker error; unfinished tasks returned to the queue.").catch((dbError) => {
+            console.error('Could not persist run retry event:', dbError);
           });
         }
         if (message.attempts >= 3) message.ack();
@@ -1214,10 +1286,28 @@ export default {
     const cleanupOnly = event.cron === "0 3 * * *";
 
     if (!cleanupOnly) {
+      // If an isolate was terminated during a provider request, recover stale runs
+      // from their last heartbeat and retain all completed task checkpoints.
+      const staleBefore = new Date(Date.now() - 10 * 60_000).toISOString();
+      const staleRuns = (await db.prepare(
+        "SELECT id FROM runs WHERE status='running' AND COALESCE(heartbeat_at,started_at) < ? ORDER BY COALESCE(heartbeat_at,started_at) ASC LIMIT 10"
+      ).bind(staleBefore).all()).results || [];
+      for (const stale of staleRuns) {
+        const recovered = await db.prepare(
+          "UPDATE runs SET status='queued',error='Recovered after worker interruption; completed task checkpoints were preserved.',heartbeat_at=NULL WHERE id=? AND status='running' AND COALESCE(heartbeat_at,started_at) < ?"
+        ).bind(stale.id, staleBefore).run();
+        if (recovered.meta?.changes) {
+          await db.prepare("UPDATE tasks SET status='queued',error=NULL,completed_at=NULL WHERE run_id=? AND status='running'")
+            .bind(stale.id).run();
+          await addEvent(db, stale.id, "run_recovered", "Recovered after a worker interruption; resuming unfinished tasks.");
+        }
+      }
+
       const runs = (await db.prepare("SELECT id FROM runs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 10").all()).results || [];
       for (const run of runs) {
         console.log("Processing queued run via cron:", run.id);
-        const claimed = await db.prepare("UPDATE runs SET status = 'running', started_at = ? WHERE id = ? AND status = 'queued'").bind(nowIso(), run.id).run();
+        const claimTime = nowIso();
+        const claimed = await db.prepare("UPDATE runs SET status = 'running', started_at = ?, heartbeat_at = ?, error = NULL WHERE id = ? AND status = 'queued'").bind(claimTime, claimTime, run.id).run();
         if (!claimed.meta?.changes) continue;
         try {
           const runData = await db.prepare("SELECT * FROM runs WHERE id = ?").bind(run.id).first();
@@ -1245,7 +1335,7 @@ export default {
             }
           }
           if (!Object.values(providerKeys).some(Boolean)) {
-            await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ? WHERE id = ?")
+            await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ?, heartbeat_at = NULL WHERE id = ?")
               .bind("No provider API keys configured", nowIso(), run.id).run();
             continue;
           }
@@ -1258,31 +1348,83 @@ export default {
 
           let completedCount = allTasks.filter((task) => task.status === 'completed').length;
           let failedCount = allTasks.filter((task) => task.status === 'failed').length;
-          for (const task of tasks) {
+          const taskById = new Map(allTasks.map((task) => [task.id, task]));
+          const resultById = new Map(allTasks.filter((task) => task.status === "completed")
+            .map((task) => [task.id, parseJson(task.result, {})]));
+          const stateById = new Map(allTasks.map((task) => [task.id, task.status]));
+          const pendingTasks = [...tasks];
+          const orderedTasks = [];
+          const orderedTaskIds = new Set();
+          while (pendingTasks.length) {
+            const index = pendingTasks.findIndex((task) => parseJson(task.depends_on, []).every((dependencyId) => {
+              if (!stateById.has(dependencyId)) return true;
+              return ["completed", "failed", "skipped", "cancelled"].includes(stateById.get(dependencyId)) || orderedTaskIds.has(dependencyId);
+            }));
+            if (index < 0) break;
+            const nextTask = pendingTasks.splice(index, 1)[0];
+            orderedTasks.push(nextTask);
+            orderedTaskIds.add(nextTask.id);
+          }
+          for (const task of pendingTasks) {
+            await db.prepare("UPDATE tasks SET status='failed',error=?,completed_at=? WHERE id=?")
+              .bind("Task dependency graph contains a cycle.", nowIso(), task.id).run();
+            stateById.set(task.id, "failed");
+            failedCount++;
+          }
+          for (const task of orderedTasks) {
+            const liveRun = await db.prepare("SELECT status FROM runs WHERE id=?").bind(run.id).first();
+            if (!liveRun || liveRun.status === "cancelled") break;
+            const dependencies = parseJson(task.depends_on, []);
+            if (!dependencies.every((dependencyId) => stateById.get(dependencyId) === "completed")) {
+              await db.prepare("UPDATE tasks SET status='skipped',error=?,completed_at=? WHERE id=?")
+                .bind(`Dependencies did not complete successfully: ${dependencies.join(", ")}`, nowIso(), task.id).run();
+              stateById.set(task.id, "skipped");
+              continue;
+            }
+            await db.prepare("UPDATE runs SET heartbeat_at=? WHERE id=?").bind(nowIso(), run.id).run();
+            await db.prepare("UPDATE tasks SET status='running',attempts=COALESCE(attempts,0)+1,error=NULL WHERE id=?").bind(task.id).run();
             try {
-              const agent = agents[task.agent_id] || agents["agent-1"];
+              const agent = agents[task.agent_id] || agents[`${run.id}:agent-1`];
               if (!agent) throw new Error(`Agent not found: ${task.agent_id}`);
               const providerId = agent.provider_id || "miarouter";
               const apiKey = providerKeys[providerId];
               if (!apiKey) throw new Error(`No API key for provider: ${providerId}`);
 
               const systemPrompt = `You are ${agent.name}, a ${agent.role || "helpful assistant"}.\n${agent.description || ""}\n${task.objective || ""}\n${task.instructions || ""}\n${task.constraints ? "Constraints: " + task.constraints : ""}\nOutput format: ${task.output_format || "Provide a clear, concise response."}`;
+              const dependencyContext = dependencies.map((dependencyId) => {
+                const source = taskById.get(dependencyId);
+                const stored = resultById.get(dependencyId) || parseJson(source?.result, {});
+                const output = String(stored?.summary || stored?.result || "").slice(0, 12_000);
+                return output ? `### ${source?.objective || dependencyId}\n${output}` : "";
+              }).filter(Boolean).join("\n\n");
+              const objective = [task.objective || task.description || "Execute this task.",
+                dependencyContext ? `\n\n## Completed prerequisite-agent results\n${dependencyContext}` : ""].join("");
               const text = await callServerAgentProvider({
-                providerId, providerConfig: providerConfigs[providerId], apiKey, agent, systemPrompt,
-                objective: task.objective || task.description || "Execute this task.", env,
+                providerId, providerConfig: providerConfigs[providerId], apiKey, agent, systemPrompt, objective, env,
               });
+              const completedAt = nowIso();
+              const storedResult = { taskId: task.id, agentId: task.agent_id, result: text, summary: text, completedAt };
               await db.prepare("UPDATE tasks SET status = 'completed', result = ?, completed_at = ? WHERE id = ?")
-                .bind(JSON.stringify({ taskId: task.id, agentId: task.agent_id, result: text, summary: text, completedAt: nowIso() }), nowIso(), task.id).run();
+                .bind(JSON.stringify(storedResult), completedAt, task.id).run();
+              resultById.set(task.id, storedResult);
+              stateById.set(task.id, "completed");
+              await db.prepare("UPDATE runs SET heartbeat_at=? WHERE id=?").bind(nowIso(), run.id).run();
               completedCount++;
             } catch (err) {
-              await db.prepare("UPDATE tasks SET status = 'failed', error = ? WHERE id = ?")
-                .bind(err.message, task.id).run();
+              await db.prepare("UPDATE tasks SET status = 'failed', error = ?, completed_at = ? WHERE id = ?")
+                .bind(String(err.message || err).slice(0, 1000), nowIso(), task.id).run();
+              stateById.set(task.id, "failed");
               failedCount++;
             }
           }
 
+          const latestRunStatus = await db.prepare("SELECT status FROM runs WHERE id=?").bind(run.id).first();
+          if (latestRunStatus?.status === "cancelled") {
+            await db.prepare("UPDATE runs SET heartbeat_at=NULL WHERE id=?").bind(run.id).run();
+            continue;
+          }
           const totalTasks = allTasks.length;
-          const skippedCount = allTasks.filter((task) => task.status === "skipped").length;
+          const skippedCount = [...stateById.values()].filter((status) => status === "skipped").length;
           const newStatus = totalTasks > 0 && completedCount + failedCount + skippedCount === totalTasks && failedCount === 0
             ? "completed"
             : completedCount > 0 ? "partial" : "failed";
@@ -1296,11 +1438,12 @@ export default {
             summary,
             stats: { total: totalTasks, completed: completedCount, failed: failedCount },
           });
-          await db.prepare("UPDATE runs SET status = ?, result = ?, completed_at = ? WHERE id = ?")
-            .bind(newStatus, result, nowIso(), run.id).run();
+          const finishedAt = nowIso();
+          await db.prepare("UPDATE runs SET status = ?, result = ?, completed_at = ?, heartbeat_at = NULL WHERE id = ?")
+            .bind(newStatus, result, finishedAt, run.id).run();
         } catch (err) {
           console.error("Error processing run:", err);
-          await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ? WHERE id = ?")
+          await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ?, heartbeat_at = NULL WHERE id = ?")
             .bind(err.message, nowIso(), run.id).run();
         }
       }

@@ -21,6 +21,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   localStorage.removeItem("aroman.backend.url");
   localStorage.removeItem("aroman.anonymous.workspace.tokens");
+  localStorage.removeItem("aroman.account.token");
   sessionStorage.removeItem("aroman.account.token");
 });
 

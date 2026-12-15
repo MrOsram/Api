@@ -566,12 +566,18 @@ async function loadWorkspace() {
   if (!projects[settings.activeProjectId]) settings.activeProjectId = Object.keys(projects)[0];
   // recover from an interrupted session: nothing can still be running or streaming
   const runs = (loaded.runs ?? {}) as M<Run>;
-  for (const r of Object.values(runs)) if (r.status === "running") {
+  for (const r of Object.values(runs)) if (r.status === "running" && !r.serverRunId) {
+    // A browser-owned run cannot continue after the tab is destroyed.
     runs[r.id] = { ...r, status: "cancelled", endedAt: Date.now(), tasks: Object.fromEntries(Object.entries(r.tasks).map(([k, t]) => [k, ["completed", "failed", "skipped", "cancelled"].includes(t.status) ? t : { ...t, status: "cancelled" as const }])) };
     dirty.set("runs", { put: (dirty.get("runs")?.put ?? new Set()).add(r.id), del: new Set() });
   }
   for (const c of Object.values((loaded.conversations ?? {}) as M<Conversation>)) if (c.messages.some((m) => m.streaming)) {
-    (loaded.conversations as M<Conversation>)[c.id] = { ...c, messages: c.messages.map((m) => (m.streaming ? { ...m, streaming: false, notice: "Interrupted" } : m)) };
+    (loaded.conversations as M<Conversation>)[c.id] = { ...c, messages: c.messages.map((m) => {
+      if (!m.streaming) return m;
+      return m.serverRunId
+        ? { ...m, streaming: false, serverRunStatus: m.serverRunStatus ?? "running", notice: "Running on the server; reconnecting…" }
+        : { ...m, streaming: false, notice: "Interrupted" };
+    }) };
     dirty.set("conversations", { put: (dirty.get("conversations")?.put ?? new Set()).add(c.id), del: new Set() });
   }
   // Built-in skills ship installed: they are the app's own knowledge, written here,

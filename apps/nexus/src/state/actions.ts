@@ -4,10 +4,14 @@ import { flushNow, getState, githubToken, patchSettings, remove, saveSecret, set
 import { clearAll } from "../core/storage";
 import { newConn, mergeLive, modelKey, seedModels, inferKind, knownRef } from "../core/providers/catalog";
 import { ApiError, describeError, listModels, validateEndpoint } from "../core/providers/adapters";
-import { callModel } from "../core/runtime";
+import { callModel, pickModel } from "../core/runtime";
 import { blankAgent, TEMPLATES } from "../core/templates";
 import { createRun, executeRun, prepareResume, prepareRetry } from "../core/orchestrator";
 import { getRepo, getTree, parseRepo } from "../core/github";
+import { buildPlan } from "../core/graph";
+import { isServerRunnableProvider } from "../core/backgroundRuns";
+import { backgroundConnection, resumeBackgroundRuns, submitBackgroundRun } from "./backgroundExecution";
+import { serverRequest } from "../core/backgroundRuns";
 
 // ---------- projects ----------
 export function createProject(name: string): string {
@@ -208,39 +212,163 @@ export async function loadBranch(repoId: string, branch: string) {
 
 // ---------- runs ----------
 const controllers = new Map<string, AbortController>();
+
+/**
+ * Serialize a tool-free graph into a durable server run. Graphs that need browser,
+ * device, approval, feedback-loop or custom local tools deliberately remain local:
+ * those capabilities cannot truthfully execute after the browser is closed.
+ */
+async function enqueueRemoteGraph(run: Run, graph: Graph): Promise<Run | null> {
+  const snapshot = getState();
+  const project = snapshot.projects[run.projectId];
+  const agentIds = Object.keys(graph.nodes);
+  if (!agentIds.length || agentIds.length > 20 || graph.edges.some((edge) => ["approval", "feedback", "conditional"].includes(edge.type))) return null;
+
+  const agents: Record<string, Agent> = {};
+  const remoteAgents: Record<string, { name: string; role: string; description: string; model: string; providerId: string; tools: string[] }> = {};
+  const selectedModels = new Map<string, ModelInfo>();
+  for (const agentId of agentIds) {
+    const agent = snapshot.agents[agentId];
+    if (!agent || agent.projectId !== run.projectId || agent.tools.length) return null;
+    let model = agent.modelKey ? snapshot.models[agent.modelKey] : undefined;
+    if (!model || model.kind !== "chat") {
+      try { model = pickModel(undefined, run.objective, { auto: true, providerIds: project?.preferredProviders }).model; }
+      catch { return null; }
+    }
+    const provider = snapshot.providers[model.providerId];
+    if (!isServerRunnableProvider(provider)) return null;
+    agents[agentId] = agent;
+    selectedModels.set(agentId, model);
+    remoteAgents[agentId] = {
+      name: agent.name,
+      role: agent.role || "assistant",
+      description: agent.description || "",
+      model: model.id,
+      providerId: provider.id,
+      tools: [],
+    };
+  }
+
+  const plan = buildPlan(graph);
+  if (!plan.length || plan.length > 20) return null;
+  const tasks = plan.map((task) => {
+    const agent = agents[task.agentId];
+    const model = selectedModels.get(task.agentId)!;
+    const projectContext = [
+      project?.instructions ? `Project instructions:\n${project.instructions}` : "",
+      project?.memory?.length ? `Project memory:\n${project.memory.map((item) => `- ${item}`).join("\n")}` : "",
+    ].filter(Boolean).join("\n\n");
+    const agentInstructions = [
+      agent.systemPrompt, agent.customInstructions, agent.objectives,
+      projectContext,
+      task.phase === "synth" ? "This is the synthesis stage. Reconcile all prerequisite-agent outputs and return the final integrated answer." : "",
+      "Cloud execution boundary: no browser, device, local filesystem, or local tool adapters are available. Do not claim to have used tools or performed external actions.",
+    ].map((part) => String(part || "").trim()).filter(Boolean).join("\n\n");
+    return {
+      id: task.id,
+      agentId: task.agentId,
+      objective: [run.objective, `Stage: ${task.phase}`, agent.objectives || agent.description || agent.role].filter(Boolean).join("\n\n"),
+      description: agent.description || "",
+      instructions: agentInstructions,
+      constraints: agent.constraints || "",
+      outputFormat: agent.outputFormat || "Provide a clear, concise response.",
+      dependsOn: task.deps,
+      model: model.id,
+    };
+  });
+
+  const providerIds = [...new Set([...selectedModels.values()].map((model) => model.providerId))];
+  const created = await submitBackgroundRun({
+    projectId: run.projectId,
+    objective: run.objective,
+    description: "Durable multi-agent graph execution",
+    tasks,
+    agents: remoteAgents,
+  }, providerIds);
+  if (!created) return null;
+
+  const queued: Run = {
+    ...run,
+    status: "queued",
+    serverRunId: created.id,
+    tasks: Object.fromEntries(Object.entries(run.tasks).map(([id, task]) => [id, { ...task, status: "queued" as const }])),
+    events: [...run.events, { ts: Date.now(), type: "info", text: "Queued for durable server execution; it continues after this page closes." }],
+  };
+  update("runs", run.id, queued);
+  resumeBackgroundRuns();
+  return queued;
+}
+
 async function drive(run: Run, graph: Graph, externalSignal?: AbortSignal): Promise<Run> {
-  const s = getState();
+  const snapshot = getState();
   const ac = new AbortController();
   const abort = () => ac.abort();
   if (externalSignal?.aborted) ac.abort();
   else externalSignal?.addEventListener("abort", abort, { once: true });
   controllers.set(run.id, ac);
-  const agents = Object.fromEntries(Object.values(s.agents).filter((a) => a.projectId === run.projectId).map((a) => [a.id, a]));
-  setState((st) => ({ busy: { ...st.busy, ["run:" + run.id]: true } }));
+  const agents = Object.fromEntries(Object.values(snapshot.agents).filter((agent) => agent.projectId === run.projectId).map((agent) => [agent.id, agent]));
+  setState((state) => ({ busy: { ...state.busy, ["run:" + run.id]: true } }));
   try {
-    return await executeRun(run, { graph, agents, signal: ac.signal, maxParallel: graph.maxParallel || s.settings.maxParallelAgents, onChange: (r) => update("runs", r.id, r) });
+    return await executeRun(run, { graph, agents, signal: ac.signal, maxParallel: graph.maxParallel || snapshot.settings.maxParallelAgents, onChange: (next) => update("runs", next.id, next) });
   } finally {
     externalSignal?.removeEventListener("abort", abort);
     controllers.delete(run.id);
-    setState((st) => ({ busy: { ...st.busy, ["run:" + run.id]: false } }));
+    setState((state) => ({ busy: { ...state.busy, ["run:" + run.id]: false } }));
   }
 }
+
+async function dispatchRun(run: Run, graph: Graph, signal?: AbortSignal): Promise<Run> {
+  if (!signal?.aborted) {
+    try {
+      const queued = await enqueueRemoteGraph(run, graph);
+      if (queued) return queued;
+    } catch (error) {
+      // Preserve the existing local runtime as a fallback; the run remains visible in Activity.
+      toastT("Cloud execution unavailable; running in this browser: {reason}", { reason: error instanceof Error ? error.message : String(error) }, "info");
+    }
+  }
+  return drive(run, graph, signal);
+}
+
 export function startRun(projectId: string, objective: string): string {
   const graph = graphOf(projectId);
   const run = createRun(projectId, objective, graph);
   update("runs", run.id, run);
-  void drive(run, graph);
+  void dispatchRun(run, graph).catch((error) => toast(error instanceof Error ? error.message : "Could not start run", "error"));
   return run.id;
 }
+
 /** Execute an ephemeral graph (used by automatic teams) without overwriting the user's saved graph. */
-export function startRunWithGraph(projectId: string, objective: string, graph: Graph, signal?: AbortSignal): Promise<Run> {
+export async function startRunWithGraph(projectId: string, objective: string, graph: Graph, signal?: AbortSignal): Promise<Run> {
   const run = createRun(projectId, objective, graph);
   update("runs", run.id, run);
-  return drive(run, graph, signal);
+  return dispatchRun(run, graph, signal);
 }
-export const cancelRun = (id: string) => controllers.get(id)?.abort();
-export const resumeRun = (id: string) => { const r = getState().runs[id]; if (r && !controllers.has(id)) { const n = prepareResume(r); update("runs", id, n); void drive(n, graphOf(r.projectId)); } };
-export const retryTask = (id: string, taskId: string) => { const r = getState().runs[id]; if (r && !controllers.has(id)) { const n = prepareRetry(r, taskId); update("runs", id, n); void drive(n, graphOf(r.projectId)); } };
+
+export const cancelRun = (id: string) => {
+  const run = getState().runs[id];
+  if (run?.serverRunId) {
+    const connection = backgroundConnection();
+    if (connection) void serverRequest<{ ok: boolean; status: string }>(
+      connection.backend, connection.token, `/v1/runs/${encodeURIComponent(run.serverRunId)}`, { method: "DELETE" },
+    ).then(() => resumeBackgroundRuns()).catch((error) => toast(error instanceof Error ? error.message : "Could not cancel cloud run", "error"));
+    return;
+  }
+  controllers.get(id)?.abort();
+};
+export const resumeRun = (id: string) => {
+  const run = getState().runs[id];
+  if (run?.serverRunId) { resumeBackgroundRuns(); return; }
+  if (run && !controllers.has(id)) { const next = prepareResume(run); update("runs", id, next); void drive(next, graphOf(run.projectId)); }
+};
+export const retryTask = (id: string, taskId: string) => {
+  const run = getState().runs[id];
+  if (run?.serverRunId) {
+    toast("Retrying a cloud task is not available yet. Start a new run to preserve server-side execution.", "info");
+    return;
+  }
+  if (run && !controllers.has(id)) { const next = prepareRetry(run, taskId); update("runs", id, next); void drive(next, graphOf(run.projectId)); }
+};
 
 // ---------- data ----------
 const DATA_COLLS = ["projects", "conversations", "agents", "graphs", "providers", "models", "skills", "customTools", "toolConfigs", "media", "runs", "reports", "usage"] as const;

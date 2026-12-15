@@ -17,6 +17,9 @@ import { runResearch } from "../core/research";
 import { generateImages } from "../core/media";
 import { repoContext } from "../core/repoService";
 import { executeNaturalCommand } from "../core/naturalControl";
+import { blankAgent } from "../core/templates";
+import { buildBackgroundRunPayload, isServerRunnableProvider } from "../core/backgroundRuns";
+import { resumeBackgroundRuns, submitBackgroundRun } from "./backgroundExecution";
 
 const controllers = new Map<string, AbortController>();
 export const isBusy = (convId: string) => controllers.has(convId);
@@ -240,14 +243,26 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
       const graph = graphForAgentTeam(conv.projectId, team, runnablePlan.agents, s.settings.maxParallelAgents);
       traceMsg(convId, asstId, { type: "info", text: `starting ${team.length}-agent run`, detail: "existing project graph is unchanged" });
       const run = await startRunWithGraph(conv.projectId, text, graph, ac.signal);
+      const finalIndex = runnablePlan.agents.reduce((last, spec, index) => spec.final ? index : last, -1);
+      const finalAgent = team[finalIndex < 0 ? team.length - 1 : finalIndex];
+      if (run.serverRunId) {
+        const queuedMessage = s.settings.lang === "fa"
+          ? "تیم ایجنت‌ها در سرور صف‌بندی شد و پس از بستن صفحه هم به کار ادامه می‌دهد."
+          : "The agent team is queued on the server and will continue after this page closes.";
+        patchMsg(convId, asstId, {
+          content: queuedMessage, streaming: false, agentId: finalAgent?.id, runId: run.id,
+          serverRunId: run.serverRunId, serverRunStatus: "queued",
+          notice: automaticTeamNotice(team.length, s.settings.lang, false),
+        });
+        resumeBackgroundRuns();
+        return;
+      }
       const results = Object.values(run.tasks).flatMap((task) => task.result ? [task.result] : []);
       const usage = results.reduce<Usage>((total, result) => ({
         input: total.input + result.usage.input, output: total.output + result.usage.output,
         cached: total.cached + result.usage.cached, reasoning: (total.reasoning ?? 0) + (result.usage.reasoning ?? 0),
         estimated: total.estimated || result.usage.estimated,
       }), { ...planned.usage });
-      const finalIndex = runnablePlan.agents.reduce((last, spec, index) => spec.final ? index : last, -1);
-      const finalAgent = team[finalIndex < 0 ? team.length - 1 : finalIndex];
       const content = run.finalText?.trim() || (s.settings.lang === "fa" ? "تیم ساخته شد، اما نتوانست پاسخ نهایی را کامل کند. جزئیات اجرا در بخش فعالیت‌ها موجود است." : "The team was created but could not complete a final answer. See the run details in Activity.");
       patchMsg(convId, asstId, {
         content, streaming: false, usage, cost: planned.cost + results.reduce((total, result) => total + result.cost, 0),
@@ -310,6 +325,29 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
 
     let res: ConverseResult;
     if (agent) {
+      const remoteProvider = s.providers[model.providerId];
+      const cloudSafeAttachments = (user.attachments || []).every((attachment) => attachment.kind === "text");
+      if (!images && cloudSafeAttachments && agent.tools.length === 0 && isServerRunnableProvider(remoteProvider)) {
+        const transcript = [...history, lastUser].map((message) => `${message.role.toUpperCase()}: ${message.content}`).join("\n\n").slice(-19_000);
+        const remoteAgent = {
+          ...agent,
+          modelKey: model.key,
+          systemPrompt: [agent.systemPrompt, project?.instructions].filter(Boolean).join("\n\n"),
+          customInstructions: [agent.customInstructions, project?.memory?.length ? `Project memory:\n${project.memory.map((item) => `- ${item}`).join("\n")}` : ""].filter(Boolean).join("\n\n"),
+        };
+        const payload = buildBackgroundRunPayload(remoteAgent, model, remoteProvider, transcript, conv.projectId);
+        const created = await submitBackgroundRun(payload, [remoteProvider.id]);
+        if (created) {
+          patchMsg(convId, asstId, {
+            content: s.settings.lang === "fa" ? "در سرور صف‌بندی شد؛ حتی با بستن صفحه ادامه پیدا می‌کند." : "Queued on the server; execution continues after this page closes.",
+            streaming: false, modelKey: model.key, serverRunId: created.id, serverRunStatus: "queued",
+            notice: "Durable cloud execution",
+          });
+          traceMsg(convId, asstId, { type: "info", text: "execution handed off to the durable server queue", detail: created.id });
+          resumeBackgroundRuns();
+          return;
+        }
+      }
       const r = await runAgent({
         agent, taskId: asstId, objective: lastUser.content, inputs: [], phase: "main", projectId: conv.projectId, signal: ac.signal,
         history: history as never, stream, onTool, images: imagesOk ? lastUser.images : undefined, mode, forceModelKey: model.key,
@@ -355,6 +393,35 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
         skillPlan.active.length ? `## Relevant skills (guidance only)\n${skillPlan.active.map(activationBlock).join("\n\n")}` : "",
         tools.length ? toolInstructions(tools) : "",
       ].filter(Boolean).join("\n\n");
+      const remoteProvider = s.providers[model.providerId];
+      const cloudSafeAttachments = (user.attachments || []).every((attachment) => attachment.kind === "text");
+      if (!images && cloudSafeAttachments && tools.length === 0 && isServerRunnableProvider(remoteProvider)) {
+        const transcript = [...history, lastUser].map((message) => `${message.role.toUpperCase()}: ${message.content}`).join("\n\n").slice(-19_000);
+        const remoteAgent = {
+          ...blankAgent(),
+          id: `chat-${convId}`,
+          projectId: conv.projectId,
+          createdAt: Date.now(),
+          name: "Aroman Assistant",
+          role: "AI assistant",
+          modelKey: model.key,
+          systemPrompt: sys,
+          description: project?.name ? `Assistant for project ${project.name}` : "Aroman workspace assistant",
+          tools: [],
+        };
+        const payload = buildBackgroundRunPayload(remoteAgent, model, remoteProvider, transcript, conv.projectId);
+        const created = await submitBackgroundRun(payload, [remoteProvider.id]);
+        if (created) {
+          patchMsg(convId, asstId, {
+            content: s.settings.lang === "fa" ? "در سرور صف‌بندی شد؛ حتی با بستن صفحه ادامه پیدا می‌کند." : "Queued on the server; execution continues after this page closes.",
+            streaming: false, modelKey: model.key, serverRunId: created.id, serverRunStatus: "queued",
+            notice: "Durable cloud execution",
+          });
+          traceMsg(convId, asstId, { type: "info", text: "chat request handed off to the durable server queue", detail: created.id });
+          resumeBackgroundRuns();
+          return;
+        }
+      }
       res = await converse({
         modelKey: model.key, system: sys, messages: [...history, lastUser], tools, ctx: { projectId: conv.projectId, agent: null, signal: ac.signal, depth: 0, makeImage: async (p) => { const r = await generateImageFor(p, undefined, { projectId: conv.projectId, signal: ac.signal }); return `Image generated and saved to Media library (${r.urls.length}).`; } },
         limits: { maxIterations: 0, maxToolCalls: 0, tokenBudget: 0 },  temperature: custom?.temperature ?? md.temperature, maxOutput: md.maxOutput > 0 ? Math.min(md.maxOutput, model.maxOutput ?? Infinity) : undefined, reasoning,
