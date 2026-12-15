@@ -357,6 +357,15 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
         }
         backgroundNotice = created.reason;
       }
+      if (!backgroundNotice) {
+        backgroundNotice = images || !cloudSafeAttachments
+          ? "This request contains media or a non-text attachment and cannot continue in the cloud text runtime."
+          : agent.tools.length
+            ? "This agent uses local tools and will stop if the page is refreshed or closed."
+            : !isServerRunnableProvider(remoteProvider)
+              ? "The selected provider is not supported for durable server execution; this task will run in this browser."
+              : "Cloud execution is unavailable; this task will run in this browser.";
+      }
       const r = await runAgent({
         agent, taskId: asstId, objective: lastUser.content, inputs: [], phase: "main", projectId: conv.projectId, signal: ac.signal,
         history: history as never, stream, onTool, images: imagesOk ? lastUser.images : undefined, mode, forceModelKey: model.key,
