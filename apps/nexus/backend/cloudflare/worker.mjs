@@ -1049,8 +1049,8 @@ export default {
           }
           
           if (!Object.values(providerKeys).some(Boolean)) {
-            await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ? WHERE id = ?")
-              .bind('No provider API keys configured. Set MIAROUTER_API_KEY, COARENA_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY in Cloudflare Workers settings.', nowIso(), runId).run();
+            await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ?, heartbeat_at = NULL WHERE id = ?")
+              .bind('No provider API keys configured. Upload the provider key to the encrypted account vault in Settings.', nowIso(), runId).run();
             await addEvent(db, runId, 'run_failed', 'No provider API keys configured');
             message.ack();
             continue;
@@ -1318,7 +1318,7 @@ export default {
             }
           }
           if (!Object.values(providerKeys).some(Boolean)) {
-            await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ? WHERE id = ?")
+            await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ?, heartbeat_at = NULL WHERE id = ?")
               .bind("No provider API keys configured", nowIso(), run.id).run();
             continue;
           }
@@ -1332,6 +1332,8 @@ export default {
           let completedCount = allTasks.filter((task) => task.status === 'completed').length;
           let failedCount = allTasks.filter((task) => task.status === 'failed').length;
           const taskById = new Map(allTasks.map((task) => [task.id, task]));
+          const resultById = new Map(allTasks.filter((task) => task.status === "completed")
+            .map((task) => [task.id, parseJson(task.result, {})]));
           const stateById = new Map(allTasks.map((task) => [task.id, task.status]));
           const pendingTasks = [...tasks];
           const orderedTasks = [];
@@ -1371,7 +1373,7 @@ export default {
               const systemPrompt = `You are ${agent.name}, a ${agent.role || "helpful assistant"}.\n${agent.description || ""}\n${task.objective || ""}\n${task.instructions || ""}\n${task.constraints ? "Constraints: " + task.constraints : ""}\nOutput format: ${task.output_format || "Provide a clear, concise response."}`;
               const dependencyContext = dependencies.map((dependencyId) => {
                 const source = taskById.get(dependencyId);
-                const stored = parseJson(source?.result, {});
+                const stored = resultById.get(dependencyId) || parseJson(source?.result, {});
                 const output = String(stored?.summary || stored?.result || "").slice(0, 12_000);
                 return output ? `### ${source?.objective || dependencyId}\n${output}` : "";
               }).filter(Boolean).join("\n\n");
@@ -1380,8 +1382,11 @@ export default {
               const text = await callServerAgentProvider({
                 providerId, providerConfig: providerConfigs[providerId], apiKey, agent, systemPrompt, objective, env,
               });
+              const completedAt = nowIso();
+              const storedResult = { taskId: task.id, agentId: task.agent_id, result: text, summary: text, completedAt };
               await db.prepare("UPDATE tasks SET status = 'completed', result = ?, completed_at = ? WHERE id = ?")
-                .bind(JSON.stringify({ taskId: task.id, agentId: task.agent_id, result: text, summary: text, completedAt: nowIso() }), nowIso(), task.id).run();
+                .bind(JSON.stringify(storedResult), completedAt, task.id).run();
+              resultById.set(task.id, storedResult);
               stateById.set(task.id, "completed");
               await db.prepare("UPDATE runs SET heartbeat_at=? WHERE id=?").bind(nowIso(), run.id).run();
               completedCount++;
