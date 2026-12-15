@@ -1,5 +1,6 @@
 import { COLLS, defaultSettings, getState, setState, subscribe, type State } from "./store";
 import { translate } from "../core/i18n";
+import { backendRetryDelay, isTransientBackendError } from "./backendRetry";
 
 type Workspace = { collections: Record<string, unknown>; settings: State["settings"] };
 type RemoteWorkspace = { workspace: Workspace | null; version: number };
@@ -80,6 +81,7 @@ export function beginWorkspaceSync(base: string, token: string, version: number)
   let polling = false;
   let pendingTimer: ReturnType<typeof setTimeout> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryAttempt = 0;
   let lastRefs = refs();
   let lastSynced = stable(workspaceSnapshot());
   remoteVersion = version;
@@ -109,6 +111,7 @@ export function beginWorkspaceSync(base: string, token: string, version: number)
       });
       remoteVersion = result.version;
       lastSynced = serialized;
+      retryAttempt = 0;
       status("synced");
       if (stable(workspaceSnapshot()) !== lastSynced) queueSave(50);
     } catch (error) {
@@ -119,12 +122,12 @@ export function beginWorkspaceSync(base: string, token: string, version: number)
       } else if (statusCode === 401) {
         status("error", "Your backend workspace session is no longer valid. Reconnect the backend to continue syncing.");
         stop();
+      } else if (isTransientBackendError(error)) {
+        status("reconnecting", error instanceof Error ? error.message : String(error));
+        clearTimeout(retryTimer);
+        retryTimer = setTimeout(() => queueSave(0), backendRetryDelay(retryAttempt++));
       } else {
         status("error", error instanceof Error ? error.message : String(error));
-        if (!statusCode || statusCode >= 500) {
-          clearTimeout(retryTimer);
-          retryTimer = setTimeout(() => queueSave(0), 10_000);
-        }
       }
     } finally { saving = false; }
   };
@@ -142,6 +145,7 @@ export function beginWorkspaceSync(base: string, token: string, version: number)
     polling = true;
     try {
       const remote = await api<RemoteWorkspace>(base, token);
+      retryAttempt = 0;
       if (!remote.workspace || remote.version <= (remoteVersion ?? version)) { status("synced"); return; }
       const local = workspaceSnapshot();
       if (stable(local) !== lastSynced) {
@@ -158,10 +162,18 @@ export function beginWorkspaceSync(base: string, token: string, version: number)
       if ((error as { status?: number }).status === 401) {
         status("error", "Your backend workspace session is no longer valid. Reconnect the backend to continue syncing.");
         stop();
-      } else status("offline", error instanceof Error ? error.message : String(error));
+      } else if ((error as { status?: number }).status === 409) {
+        status("conflict", error instanceof Error ? error.message : String(error));
+      } else if (isTransientBackendError(error)) {
+        status("reconnecting", error instanceof Error ? error.message : String(error));
+      } else status("error", error instanceof Error ? error.message : String(error));
     } finally { polling = false; }
   };
-  const pollTimer = setInterval(() => { void poll(); }, 30_000);
+  const wake = () => { if (active && !saving && !polling) void poll(); };
+  const onVisibility = () => { if (document.visibilityState === "visible") wake(); };
+  window.addEventListener("online", wake);
+  document.addEventListener("visibilitychange", onVisibility);
+  const pollTimer = setInterval(() => { void poll(); }, 20_000);
 
   function stop() {
     if (!active) return;
@@ -169,6 +181,8 @@ export function beginWorkspaceSync(base: string, token: string, version: number)
     clearPending();
     clearTimeout(retryTimer);
     clearInterval(pollTimer);
+    window.removeEventListener("online", wake);
+    document.removeEventListener("visibilitychange", onVisibility);
     unsubscribe();
     if (stopCurrent === stop) stopCurrent = undefined;
     remoteVersion = undefined;
