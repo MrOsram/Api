@@ -256,7 +256,7 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
           : "The agent team is queued on the server and will continue after this page closes.";
         registerBackgroundRun({ remoteRunId: run.serverRunId, localRunId: run.id });
         patchMsg(convId, asstId, {
-          content: queuedMessage, streaming: false, agentId: finalAgent?.id, runId: run.id,
+          content: queuedMessage, streaming: false, agentId: finalAgent?.id, runId: run.id, executionMode: "server",
           serverRunId: run.serverRunId, serverRunStatus: run.status === "queued" ? "queued" : "running",
           notice: automaticTeamNotice(team.length, s.settings.lang, false),
         });
@@ -351,7 +351,7 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
           registerBackgroundRun({ remoteRunId: created.id, conversationId: convId, messageId: asstId });
           patchMsg(convId, asstId, {
             content: s.settings.lang === "fa" ? "در سرور صف‌بندی شد؛ حتی با بستن صفحه ادامه پیدا می‌کند." : "Queued on the server; execution continues after this page closes.",
-            streaming: false, modelKey: model.key, serverRunId: created.id, serverRunStatus: "queued",
+            streaming: false, modelKey: model.key, executionMode: "server", serverRunId: created.id, serverRunStatus: "queued",
             notice: "Durable cloud execution",
           });
           traceMsg(convId, asstId, { type: "info", text: "execution handed off to the durable server queue", detail: created.id });
@@ -463,7 +463,7 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
     if (tm) clearTimeout(tm);
     const usage: Usage = res.usage;
     const warn = [pick.reason !== "selected by user" ? `Model: ${pick.reason}` : "", ...res.warnings, res.modelReported && res.modelReported !== model.id ? `Provider answered with model “${res.modelReported}”.` : ""].filter(Boolean);
-    patchMsg(convId, asstId, { content: res.transcript || res.text, streaming: false, usage, cost: res.cost, modelKey: res.modelKey, toolEvents: res.toolEvents.length ? res.toolEvents : undefined, notice: warn.join(" · ") || backgroundNotice });
+    patchMsg(convId, asstId, { content: res.transcript || res.text, streaming: false, usage, cost: res.cost, modelKey: res.modelKey, toolEvents: res.toolEvents.length ? res.toolEvents : undefined, notice: warn.join(" · ") || backgroundNotice, executionMode: backgroundNotice ? "browser" : undefined });
     traceMsg(convId, asstId, { type: "model", text: `${res.modelKey.split("::")[1] ?? res.modelKey} answered`, detail: `${usage.input + usage.output} tokens · ${usage.estimated ? "estimated" : "reported"}`, tokens: usage.input + usage.output });
     if (ctx.droppedCount) {
       updateConversation(convId, { summary: { text: ctx.summaryText, upTo: ctx.summarizedUpTo } });
