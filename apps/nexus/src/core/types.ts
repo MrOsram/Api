@@ -79,6 +79,8 @@ export interface Message {
   id: string; role: "user" | "assistant" | "system"; content: string; ts: number;
   attachments?: Attachment[]; modelKey?: string; agentId?: string; usage?: Usage; cost?: number; toolEvents?: ToolEvent[];
   citations?: Citation[]; error?: string; streaming?: boolean; media?: MediaRef[]; mode?: string; runId?: string; notice?: string;
+  /** Durable Cloudflare execution; survives a reload and is reattached on workspace boot. */
+  serverRunId?: string; serverRunStatus?: "queued" | "running" | "completed" | "partial" | "failed" | "cancelled" | "error"; serverEventCursor?: number;
   /** Persisted execution trace: routing, model, tool, error and info steps. */
   trace?: TraceEvent[];
   /** Verification verdict recorded by the runtime after the run. */
@@ -163,8 +165,10 @@ export interface TraceEvent {
   text: string; detail?: string; tokens?: number;
 }
 export interface Run {
-  id: string; projectId: string; title: string; objective: string; status: "running" | "completed" | "failed" | "cancelled" | "partial";
+  id: string; projectId: string; title: string; objective: string; status: "queued" | "running" | "completed" | "failed" | "cancelled" | "partial";
   tasks: Record<string, TaskState>; events: TraceEvent[]; startedAt: number; endedAt?: number; finalText?: string; conversationId?: string;
+  /** Remote run ID; local UI state is a projection of the durable server execution. */
+  serverRunId?: string; serverEventCursor?: number;
 }
 
 export interface Skill {
