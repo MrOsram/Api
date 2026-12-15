@@ -16,7 +16,7 @@ not_found_handling = "single-page-application"
 CORS_ORIGINS = "https://aroman.altiora-ir.workers.dev"
 ALLOW_LOCAL_PROVIDER_URLS = "false"
 # Exact HTTPS provider hosts. Add custom hosts only after reviewing their DNS and operator trust.
-PROVIDER_HOST_ALLOWLIST = "miarouter.online,coarena.ai,api.openai.com,api.anthropic.com"
+PROVIDER_HOST_ALLOWLIST = "miarouter.online,coarena.ai,api.openai.com,api.anthropic.com,generativelanguage.googleapis.com,api.deepseek.com,api.mistral.ai,api.x.ai,dashscope-intl.aliyuncs.com,openrouter.ai"
 # Service token for admin operations (set in Cloudflare dashboard secrets)
 # AROMAN_BACKEND_TOKEN must be configured as a Cloudflare dashboard Secret.
 
