@@ -304,6 +304,7 @@ export function agentProviderEndpoint(providerId, providerConfig, env = {}) {
     ? DEFAULT_AGENT_PROVIDER_CONFIG[providerId] : undefined);
   if (!config || !allowedProtocols.has(config.protocol)) throw new Error(`Unsupported or unconfigured server provider: ${providerId}`);
   const base = validateProviderUrl(config.baseUrl, false, env);
+  if (base.port && base.port !== "443") throw new Error("Server provider endpoints must use the standard HTTPS port.");
   const route = config.protocol === "anthropic-messages" ? "/v1/messages"
     : config.protocol === "openai-responses" ? "/responses" : "/chat/completions";
   const endpoint = new URL(base.toString());
@@ -1246,7 +1247,7 @@ export default {
               const apiKey = providerKeys[providerId];
               if (!apiKey) throw new Error(`No API key for provider: ${providerId}`);
 
-              const systemPrompt = `You are ${agent.name}, a ${agent.role || "helpful assistant"}\.\\n${agent.description || ""}\\n${task.objective || ""}\\n${task.instructions || ""}\\n${task.constraints ? "Constraints: " + task.constraints : ""}\\nOutput format: ${task.output_format || "Provide a clear, concise response."}`;
+              const systemPrompt = `You are ${agent.name}, a ${agent.role || "helpful assistant"}.\n${agent.description || ""}\n${task.objective || ""}\n${task.instructions || ""}\n${task.constraints ? "Constraints: " + task.constraints : ""}\nOutput format: ${task.output_format || "Provide a clear, concise response."}`;
               const text = await callServerAgentProvider({
                 providerId, providerConfig: providerConfigs[providerId], apiKey, agent, systemPrompt,
                 objective: task.objective || task.description || "Execute this task.", env,
