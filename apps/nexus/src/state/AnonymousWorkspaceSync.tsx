@@ -4,6 +4,7 @@ import { applyWorkspace, beginWorkspaceSync, normalizedWorkspace, sameWorkspace,
 import { translate } from "../core/i18n";
 import { setProviderProxyVolatileToken } from "../core/providers/adapters";
 import { readAccountSessionToken } from "./session";
+import { defaultBackendForPage } from "./backendDiscovery";
 
 const URL_KEY = "aroman.backend.url";
 const TOKEN_KEY = "aroman.anonymous.workspace.tokens";
@@ -74,14 +75,27 @@ export function AnonymousWorkspaceSync() {
   useEffect(() => {
     if (!ready || base) return;
     let active = true;
-    fetch(`${window.location.origin}/health`, { headers: { accept: "application/json" } })
-      .then(async (response) => response.ok ? response.json() as Promise<{ service?: string }> : null)
-      .then((health) => {
-        if (!active || !["aroman-cloudflare-backend", "aroman-job-backend"].includes(health?.service ?? "")) return;
-        try { localStorage.setItem(URL_KEY, window.location.origin); } catch { /* setting can still be used for this tab */ }
-        window.dispatchEvent(new Event(URL_EVENT));
-      })
-      .catch(() => { /* separate static hosts configure the backend in Settings */ });
+    const detectBackend = async () => {
+      // The public GitHub Pages build is served from a different origin than
+      // its Cloudflare API. Probe that known backend first so provider calls
+      // can use the existing server-side CORS relay instead of failing in
+      // the browser. Other deployments retain same-origin auto-discovery.
+      const pagesBackend = defaultBackendForPage(window.location.hostname, window.location.pathname);
+      const candidates = [...new Set([...(pagesBackend ? [pagesBackend] : []), window.location.origin])];
+      for (const backend of candidates) {
+        try {
+          const response = await fetch(`${backend}/health`, { headers: { accept: "application/json" } });
+          if (!response.ok) continue;
+          const health = await response.json() as { service?: string };
+          if (!active) return;
+          if (!["aroman-cloudflare-backend", "aroman-job-backend"].includes(health?.service ?? "")) continue;
+          try { localStorage.setItem(URL_KEY, backend); } catch { /* setting can still be used for this tab */ }
+          window.dispatchEvent(new Event(URL_EVENT));
+          return;
+        } catch { /* try the next known backend candidate */ }
+      }
+    };
+    void detectBackend();
     return () => { active = false; };
   }, [ready, base]);
 
