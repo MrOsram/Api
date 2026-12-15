@@ -217,6 +217,10 @@ describe("contract with the registry and the preset", () => {
     const read = presetOf("read");
     expect(read.tools).not.toContain("pr_merge");
     expect(read.tools).not.toContain("issue_create");
+    // Every tool the read preset lists must be one a read-only connection lets
+    // run — repo_create_branch used to sit here while ghCall refused it.
+    const defs = new Map(allTools().map((t) => [t.id, t]));
+    for (const id of read.tools) expect(defs.get(id)?.readOnly, `${id} must be read-only`).toBe(true);
     expect(PRESETS[1].tools.length).toBeGreaterThan(PRESETS[0].tools.length);
   });
 

@@ -6,9 +6,12 @@ import { beforeAll, afterEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import App from "../App";
-import { boot, connectGithub, connectionOf, disconnectGithub, flushNow, getState, githubToken, githubWriteBlockers, installGithubTools, patchSettings, setSecret, toast } from "../state/store";
+import { boot, connectGithub, connectionOf, disconnectGithub, flushNow, getState, githubToken, githubWriteBlockers, installGithubTools, patchSettings, setSecret, toast, update } from "../state/store";
 import { SERVICES, connId, capabilityChips, secretName } from "../core/connections";
 import { prefillTokenUrl, tokenKind } from "../core/githubAccount";
+import { PRESETS } from "../core/githubPermissions";
+import { blankAgent } from "../core/templates";
+import { RepoView } from "../views/RepoView";
 
 const durableStorageMock = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("../core/storage", async (importOriginal) => ({
@@ -472,5 +475,43 @@ describe("seed data", () => {
 describe("no false claims", () => {
   it("the toast helper is used, so errors are localized like every other path", () => {
     expect(typeof toast).toBe("function");
+  });
+});
+
+describe("preset honesty", () => {
+  it("lists exactly the tools that connecting installs on the project's agents", async () => {
+    await ensureBooted();
+    await act(async () => {
+      update("agents", "ag-preset-read", { ...blankAgent(), id: "ag-preset-read", projectId: "p-preset-read", createdAt: 0, tools: [] } as never);
+      update("agents", "ag-preset-write", { ...blankAgent(), id: "ag-preset-write", projectId: "p-preset-write", createdAt: 0, tools: [] } as never);
+    });
+    installGithubTools("p-preset-read", "read");
+    installGithubTools("p-preset-write", "write");
+    // The grant dialog shows preset.tools.length — it must be the set that
+    // actually lands on the agents, not a stale list that drifts from install.
+    expect(new Set(getState().agents["ag-preset-read"].tools)).toEqual(new Set(PRESETS.find((p) => p.id === "read")!.tools));
+    expect(new Set(getState().agents["ag-preset-write"].tools)).toEqual(new Set(PRESETS.find((p) => p.id === "write")!.tools));
+  });
+
+  it("renders a single index action in the repository view", async () => {
+    await ensureBooted();
+    await act(async () => {
+      update("projects", "p-repo-view", { id: "p-repo-view", name: "Repo view", instructions: "", memory: [], repoId: "r-view" } as never);
+      update("repos", "r-view", { id: "r-view", owner: "acme", name: "widgets", branch: "main", defaultBranch: "main", projectId: "p-repo-view", tree: [] } as never);
+      patchSettings({ activeProjectId: "p-repo-view" });
+    });
+    const el = document.createElement("div");
+    el.style.height = "900px";
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    await act(async () => { root.render(createElement(RepoView)); });
+    await tick(40);
+    // One action. "Index more" used to be an exact duplicate of "Index all
+    // files" — same handler, same limit — promising a second mode that did not
+    // exist.
+    expect(el.textContent).toContain("Index all files");
+    expect(el.textContent).not.toContain("Index more");
+    await act(async () => { root.unmount(); });
+    el.remove();
   });
 });
