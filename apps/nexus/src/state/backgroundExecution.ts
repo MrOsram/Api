@@ -233,6 +233,7 @@ function applyRemoteMessage(conversationId: string, messageId: string, remote: R
     messages: current!.messages.map((message) => message.id !== messageId ? message : {
       ...message,
       streaming: false,
+      executionMode: "server",
       serverRunStatus: (["queued", "running", "completed", "partial", "failed", "cancelled"].includes(remote.status)
         ? remote.status : "error") as NonNullable<typeof message.serverRunStatus>,
       serverEventCursor: events?.nextCursor ?? message.serverEventCursor,
