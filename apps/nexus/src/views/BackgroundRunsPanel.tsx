@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ServerRun } from "../core/backgroundRuns";
 import { buildBackgroundRunPayload, isServerRunnableProvider, serverRequest } from "../core/backgroundRuns";
+import { translate } from "../core/i18n";
 import { accountSessionEventName, backendUrlEventName } from "../state/AnonymousWorkspaceSync";
 import { patchSettings, useStore } from "../state/store";
 import { Badge, Btn, Card, Field, Select, Textarea, useT } from "../ui/kit";
@@ -37,6 +38,7 @@ function resultSummary(run: ServerRun): string {
 export function BackgroundRunsPanel() {
   const t = useT();
   const settings = useStore((state) => state.settings);
+  const lang = useStore((state) => state.settings.lang);
   const agents = useStore((state) => state.agents);
   const models = useStore((state) => state.models);
   const providers = useStore((state) => state.providers);
@@ -107,7 +109,7 @@ export function BackgroundRunsPanel() {
         if (rows.some((run) => run.status === "queued" || run.status === "running")) nextDelay = 5_000;
       } catch (caught) {
         if (!active) return;
-        setError(caught instanceof Error ? caught.message : t("Could not load server runs."));
+        setError(caught instanceof Error ? caught.message : translate(lang, "Could not load server runs."));
       } finally {
         if (active) {
           setLoaded(true);
@@ -120,7 +122,7 @@ export function BackgroundRunsPanel() {
       active = false;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [connection.backend, connection.token, refreshEpoch, t]);
+  }, [connection.backend, connection.token, refreshEpoch, lang]);
 
   const openSettings = () => patchSettings({ view: "settings" });
   const submit = async () => {
