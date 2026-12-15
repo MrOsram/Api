@@ -1063,14 +1063,17 @@ export default {
           const statusById = new Map(allTasks.map((task) => [task.id, task.status]));
           const pending = allTasks.filter((task) => task.status === "queued");
           const orderedTasks = [];
+          const orderedTaskIds = new Set();
           while (pending.length) {
             const readyIndex = pending.findIndex((task) => parseJson(task.depends_on, []).every((dependencyId) => {
               if (!statusById.has(dependencyId)) return true;
               const state = statusById.get(dependencyId);
-              return state === "completed" || state === "failed" || state === "skipped" || state === "cancelled";
+              return state === "completed" || state === "failed" || state === "skipped" || state === "cancelled" || orderedTaskIds.has(dependencyId);
             }));
             if (readyIndex < 0) break;
-            orderedTasks.push(pending.splice(readyIndex, 1)[0]);
+            const nextTask = pending.splice(readyIndex, 1)[0];
+            orderedTasks.push(nextTask);
+            orderedTaskIds.add(nextTask.id);
           }
 
           const completedResultsById = new Map(allTasks.filter((task) => task.status === "completed")
@@ -1351,13 +1354,16 @@ export default {
           const stateById = new Map(allTasks.map((task) => [task.id, task.status]));
           const pendingTasks = [...tasks];
           const orderedTasks = [];
+          const orderedTaskIds = new Set();
           while (pendingTasks.length) {
             const index = pendingTasks.findIndex((task) => parseJson(task.depends_on, []).every((dependencyId) => {
               if (!stateById.has(dependencyId)) return true;
-              return ["completed", "failed", "skipped", "cancelled"].includes(stateById.get(dependencyId));
+              return ["completed", "failed", "skipped", "cancelled"].includes(stateById.get(dependencyId)) || orderedTaskIds.has(dependencyId);
             }));
             if (index < 0) break;
-            orderedTasks.push(pendingTasks.splice(index, 1)[0]);
+            const nextTask = pendingTasks.splice(index, 1)[0];
+            orderedTasks.push(nextTask);
+            orderedTaskIds.add(nextTask.id);
           }
           for (const task of pendingTasks) {
             await db.prepare("UPDATE tasks SET status='failed',error=?,completed_at=? WHERE id=?")
