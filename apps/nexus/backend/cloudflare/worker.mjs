@@ -602,7 +602,7 @@ async function handleAgentRequest(request, env, url, method, isService) {
         return json({ error: 'projectId and objective are required' }, 400);
       }
       
-      const runId = randomUUID();
+      const runId = crypto.randomUUID();
       const now = nowIso();
       
       // Insert run
