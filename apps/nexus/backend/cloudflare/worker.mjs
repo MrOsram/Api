@@ -273,7 +273,7 @@ async function registerOrLogin(request, env, registering) {
   return json({ account, token: session, expiresAt: new Date(expiresAt).toISOString() }, registering ? 201 : 200);
 }
 
-const DEFAULT_PROVIDER_HOSTS = new Set(["miarouter.online", "coarena.ai", "api.openai.com", "api.anthropic.com"]);
+const DEFAULT_PROVIDER_HOSTS = new Set(["miarouter.online", "coarena.ai", "api.openai.com", "api.anthropic.com", "generativelanguage.googleapis.com", "api.deepseek.com", "api.mistral.ai", "api.x.ai", "dashscope-intl.aliyuncs.com", "openrouter.ai"]);
 function validateProviderUrl(value, dev = false, env = {}) {
   let url;
   try { url = new URL(value); } catch { throw new HttpError(400, "Provider endpoint must be an absolute HTTPS URL."); }
