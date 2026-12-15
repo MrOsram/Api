@@ -94,7 +94,9 @@ export function AnonymousWorkspaceSync() {
           try {
             const response = await fetch(`${backend}/health`, {
               headers: { accept: "application/json" },
-              signal: AbortSignal.timeout(12_000),
+              // Keep the original same-origin probe shape; the cross-origin
+              // GitHub Pages → Worker probe also gets a bounded timeout.
+              ...(backend === pagesBackend ? { signal: AbortSignal.timeout(12_000) } : {}),
             });
             if (!response.ok) continue;
             const health = await response.json() as { service?: string; ok?: boolean };
