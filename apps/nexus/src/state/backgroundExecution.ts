@@ -315,13 +315,35 @@ export function resumeBackgroundRuns(): void {
   // localStorage is written synchronously at enqueue time. This registry is the
   // primary recovery path; IndexedDB workspace records are a second source.
   for (const item of registered) {
+    // Upgrade registry rows written by the previous release, which may contain
+    // only the Activity run ID and not the chat message that displays its result.
+    const linkedRun = item.localRunId
+      ? state.runs[item.localRunId]
+      : Object.values(state.runs).find((run) => run.serverRunId === item.remoteRunId);
+    const linkedMessage = item.conversationId && item.messageId
+      ? { conversationId: item.conversationId, messageId: item.messageId }
+      : Object.values(state.conversations).flatMap((conversation) =>
+          conversation.messages
+            .filter((message) => message.serverRunId === item.remoteRunId)
+            .map((message) => ({ conversationId: conversation.id, messageId: message.id })),
+        )[0];
+    const connection = {
+      remoteRunId: item.remoteRunId,
+      localRunId: item.localRunId ?? linkedRun?.id,
+      conversationId: item.conversationId ?? linkedMessage?.conversationId,
+      messageId: item.messageId ?? linkedMessage?.messageId,
+      cursor: item.cursor,
+    };
+    if (connection.localRunId || (connection.conversationId && connection.messageId)) {
+      registerBackgroundRun(connection);
+    }
     seen.add(item.remoteRunId);
-    const key = item.localRunId
-      ? `run:${item.localRunId}`
-      : item.conversationId && item.messageId
-        ? `message:${item.conversationId}:${item.messageId}`
+    const key = connection.localRunId
+      ? `run:${connection.localRunId}`
+      : connection.conversationId && connection.messageId
+        ? `message:${connection.conversationId}:${connection.messageId}`
         : `remote:${item.remoteRunId}`;
-    watch(key, item.remoteRunId, item.localRunId, item.conversationId, item.messageId);
+    watch(key, item.remoteRunId, connection.localRunId, connection.conversationId, connection.messageId);
   }
 
   for (const run of Object.values(state.runs)) {
