@@ -149,7 +149,28 @@ function MessageView({ m, conv, last }: { m: Message; conv: Conversation; last: 
             </div>
           </div>
         )}
-        {m.notice && m.notice !== "system" && <div className="mt-1.5 text-[11px] text-muted">{m.notice}</div>}
+        {m.executionMode === "server" && (
+          <div role="status" aria-live="polite" className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-sky-500/25 bg-sky-500/5 px-3 py-2 text-xs text-sky-300">
+            <Icon n="cloud" className="size-4 shrink-0" />
+            <span className="font-medium">{activeLangOf() === "fa" ? "اجرای ابری" : "Cloud execution"}</span>
+            <span className="rounded-full bg-sky-500/10 px-2 py-0.5">
+              {activeLangOf() === "fa"
+                ? ({ queued: "در صف", running: "در حال اجرا", completed: "تکمیل شد", partial: "ناقص", failed: "ناموفق", cancelled: "لغو شد", error: "نیازمند اتصال" } as Record<string, string>)[m.serverRunStatus || "queued"] || "در حال اجرا"
+                : m.serverRunStatus || "queued"}
+            </span>
+            <span>{activeLangOf() === "fa" ? "پس از Refresh نیز ادامه می‌یابد." : "This run survives a page refresh."}</span>
+          </div>
+        )}
+        {m.executionMode === "browser" && (
+          <div role="alert" className="mt-2 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+            <Icon n="alert-triangle" className="mt-0.5 size-4 shrink-0" />
+            <div className="min-w-0">
+              <div className="font-semibold">{activeLangOf() === "fa" ? "اجرای محلی در مرورگر" : "Browser-only execution"}</div>
+              <div className="mt-0.5 break-words">{m.notice || (activeLangOf() === "fa" ? "با Refresh یا بستن صفحه متوقف می‌شود." : "Refreshing or closing this page will stop this task.")}</div>
+            </div>
+          </div>
+        )}
+        {m.notice && m.notice !== "system" && m.executionMode !== "browser" && <div className="mt-1.5 text-[11px] text-muted">{m.notice}</div>}
         {!user && !m.streaming && (m.usage || m.content) && (
           <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px] text-muted">
             <IconBtn n={copied ? "check" : "copy"} label={t("Copy")} className="size-7" onClick={() => { void navigator.clipboard?.writeText(m.content); setCopied(true); setTimeout(() => setCopied(false), 1200); }} />
