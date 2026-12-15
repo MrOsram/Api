@@ -222,10 +222,9 @@ async function enqueueRemoteGraph(run: Run, graph: Graph): Promise<Run | null> {
   const snapshot = getState();
   const project = snapshot.projects[run.projectId];
   const agentIds = Object.keys(graph.nodes);
+  const browserOnly = (reason: string): null => { toast(reason, "info"); return null; };
   if (!agentIds.length || agentIds.length > 20) return browserOnly("This graph cannot be queued in the cloud because it has no supported task nodes or exceeds the 20-task limit.");
   if (graph.edges.some((edge) => ["approval", "feedback", "conditional"].includes(edge.type))) return browserOnly("This graph requires local approval or feedback-loop behavior and will run only while this page stays open.");
-
-  const browserOnly = (reason: string): null => { toast(reason, "info"); return null; };
   const agents: Record<string, Agent> = {};
   const remoteAgents: Record<string, { name: string; role: string; description: string; model: string; providerId: string; tools: string[] }> = {};
   const selectedModels = new Map<string, ModelInfo>();
