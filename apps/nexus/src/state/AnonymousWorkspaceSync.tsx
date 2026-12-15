@@ -135,7 +135,7 @@ export function AnonymousWorkspaceSync() {
   }, [ready, base]);
 
   useEffect(() => {
-    if (!ready || !base || readAccountSessionToken()) return;
+    if (!ready || !base) return;
     let active = true;
     let inFlight = false;
     let attempt = 0;
@@ -155,29 +155,32 @@ export function AnonymousWorkspaceSync() {
       if (!active || inFlight) return;
       inFlight = true;
       try {
-        let anonymousToken = anonymousTokenForBackend(base);
-        if (!anonymousToken) {
+        // The protected workspace endpoint accepts either the private guest
+        // capability or a signed-in account session. Start it at the app root
+        // so cloud sync is restored even while Settings is closed.
+        let workspaceToken = readAccountSessionToken() || anonymousTokenForBackend(base);
+        if (!workspaceToken) {
           const created = await request<{ token: string }>(base, undefined, { method: "POST", body: "{}" });
           if (!created.token) throw new Error(translate(getState().settings.lang, "The backend did not create a workspace session."));
           // Another tab may have completed bootstrap while this request was in flight.
-          anonymousToken = anonymousTokenForBackend(base) || created.token;
-          if (!anonymousTokenForBackend(base)) rememberAnonymousToken(base, anonymousToken);
+          workspaceToken = anonymousTokenForBackend(base) || created.token;
+          if (!anonymousTokenForBackend(base)) rememberAnonymousToken(base, workspaceToken);
         }
-        const remote = await request<{ workspace: ReturnType<typeof workspaceSnapshot> | null; version: number }>(base, anonymousToken);
+        const remote = await request<{ workspace: ReturnType<typeof workspaceSnapshot> | null; version: number }>(base, workspaceToken);
         if (!active) return;
         const local = workspaceSnapshot();
         if (!remote.workspace) {
           const saved = await request<{ version: number }>(base, anonymousToken, { method: "PUT", body: JSON.stringify({ workspace: local, version: remote.version }) });
           if (!active) return;
           attempt = 0;
-          beginWorkspaceSync(base, anonymousToken, saved.version);
+          beginWorkspaceSync(base, workspaceToken, saved.version);
         } else if (sameWorkspace(local, normalizedWorkspace(remote.workspace))) {
           attempt = 0;
-          beginWorkspaceSync(base, anonymousToken, remote.version);
+          beginWorkspaceSync(base, workspaceToken, remote.version);
         } else if (!hasLocalUserData(local)) {
           applyWorkspace(remote.workspace);
           attempt = 0;
-          beginWorkspaceSync(base, anonymousToken, remote.version);
+          beginWorkspaceSync(base, workspaceToken, remote.version);
         } else {
           setState({ backendSync: { status: "conflict", version: remote.version, error: translate(getState().settings.lang, "This browser and the backend have different workspace data. Choose which copy to use before syncing.") } });
         }
@@ -214,7 +217,7 @@ export function AnonymousWorkspaceSync() {
       window.removeEventListener("online", wake);
       window.removeEventListener("focus", wake);
       document.removeEventListener("visibilitychange", onVisibility);
-      if (!readAccountSessionToken()) stopWorkspaceSync();
+      stopWorkspaceSync();
     };
   }, [ready, base, authEpoch]);
 
