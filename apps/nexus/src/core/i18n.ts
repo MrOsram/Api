@@ -11,6 +11,8 @@ import type { Lang } from "./types";
  *    with a Persian gloss the first time (e.g. «توکن» is used throughout, never "Token").
  */
 const fa: Record<string, string> = {
+  "Cloud execution unavailable; running in this browser: {reason}": "اجرای ابری در دسترس نیست؛ این درخواست در همین مرورگر اجرا می‌شود: {reason}",
+  "Retrying a cloud task is not available yet. Start a new run to preserve server-side execution.": "تلاش مجدد برای یک وظیفهٔ ابری هنوز در دسترس نیست. برای حفظ اجرای سمت سرور، یک اجرای جدید آغاز کنید.",
   /* ---------------- shell & navigation ---------------- */
   Chat: "گفتگو",
  Agents: "ایجنت‌ها",
