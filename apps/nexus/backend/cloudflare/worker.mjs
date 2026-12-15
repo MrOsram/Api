@@ -351,14 +351,14 @@ async function callServerAgentProvider({ providerId, providerConfig, apiKey, age
   }
   let text = "";
   if (protocol === "anthropic-messages") {
-    text = (data.content || []).filter((item) => item?.type === "text" && typeof item.text === "string").map((item) => item.text).join("\\n");
+    text = (data.content || []).filter((item) => item?.type === "text" && typeof item.text === "string").map((item) => item.text).join("\n");
   } else if (protocol === "openai-responses") {
     text = typeof data.output_text === "string" ? data.output_text
-      : (data.output || []).flatMap((item) => item?.content || []).filter((item) => item?.type === "output_text" && typeof item.text === "string").map((item) => item.text).join("\\n");
+      : (data.output || []).flatMap((item) => item?.content || []).filter((item) => item?.type === "output_text" && typeof item.text === "string").map((item) => item.text).join("\n");
   } else {
     const content = data.choices?.[0]?.message?.content;
     text = typeof content === "string" ? content
-      : Array.isArray(content) ? content.map((item) => typeof item?.text === "string" ? item.text : "").filter(Boolean).join("\\n") : "";
+      : Array.isArray(content) ? content.map((item) => typeof item?.text === "string" ? item.text : "").filter(Boolean).join("\n") : "";
   }
   if (!String(text || "").trim()) throw new Error("Provider returned no text content.");
   return String(text);
