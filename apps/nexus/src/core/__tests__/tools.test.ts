@@ -3,9 +3,10 @@
 // tests execute the real functions — ZIP round-trip, PDF structure, CSV parsing,
 // DOM reads, sanitising, injection scanning — rather than asserting that a list
 // has entries.
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { makeZip, readZip, parseCsv, makePdf, sanitizeHtml, crc32, libraryToolDefs } from "../toolImpls";
 import type { ToolCtx } from "../tools";
+import { ApiError } from "../providers/adapters";
 import { buildPptx } from "../ooxml";
 import { highlight } from "../highlight";
 import { LIBRARY_SKILLS, LIBRARY_TOOLS } from "../library";
@@ -181,6 +182,11 @@ describe("file tools", () => {
     await expect(byId("csv_query").run({ name: "sales.csv", where: "planet=Mars" }, withFiles([csvAttachment])))
       .rejects.toThrow(/Columns: region, amount/);
   });
+  it("rejects a where filter that is not column=value instead of crashing", async () => {
+    // without a "=" the value used to be undefined and .toLowerCase() threw a raw TypeError
+    await expect(byId("csv_query").run({ name: "sales.csv", where: "region" }, withFiles([csvAttachment])))
+      .rejects.toThrow(/column=value/);
+  });
   it("says so when there is no attachment", async () => {
     await expect(byId("file_text").run({ name: "x.txt" }, ctx)).rejects.toThrow(/No attachment/);
   });
@@ -271,6 +277,18 @@ describe("formatting", () => {
   });
   it("escapes HTML in code", () => {
     expect(highlight("<div>", "ts")).toContain("&lt;div&gt;");
+  });
+  it("never lets the keyword pass rewrite its own span attributes", () => {
+    // the old multi-pass order ran keywords over the markup the comment/string
+    // passes had just inserted, wrapping `class` inside class="tok-…" and
+    // emitting broken HTML for every line with a string or comment
+    const out = highlight('const a = 1; // note\nconst b = "x";', "ts");
+    expect(out).not.toContain("<span <");
+    expect(out).not.toMatch(/<span[^>]*<span/);
+    for (const cls of ["tok-keyword", "tok-comment", "tok-string", "tok-number"]) expect(out).toContain(`class="${cls}"`);
+    const opens = (out.match(/<span/g) ?? []).length;
+    const closes = (out.match(/<\/span>/g) ?? []).length;
+    expect(opens).toBe(closes);
   });
 });
 
@@ -391,5 +409,33 @@ describe("skill runner (level 4 really executes)", () => {
     expect(inferArgs("show results", { limit: "max results (default 5)" })).toEqual({ limit: 5 });
     expect(inferArgs('query: "crlf"', { query: "search query" })).toEqual({ query: "crlf" });
     expect(inferArgs("x", { prefix: "optional path prefix" })).toEqual({});
+  });
+});
+
+describe("provider GETs keep their cancellation and honest bodies", () => {
+  afterEach(() => { vi.unstubAllGlobals(); setDeps(deps()); });
+
+  it("aborts with the run's signal instead of ignoring it", async () => {
+    // real fetch rejects when its signal aborts; this mock does the same, and
+    // resolves normally when the signal was never linked — which is exactly
+    // how the old getJson (init.signal dropped) behaved
+    vi.stubGlobal("fetch", vi.fn((_url: unknown, init?: RequestInit) =>
+      init?.signal?.aborted
+        ? Promise.reject(new DOMException("Aborted", "AbortError"))
+        : Promise.resolve(new Response(JSON.stringify({ message: { items: [] } }), { status: 200 }))));
+    const ac = new AbortController();
+    ac.abort();
+    const err = await byId("crossref_search").run({ query: "q" }, { ...ctx, signal: ac.signal }).catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).kind).toBe("aborted");
+  });
+
+  it("names the host when a 200 body is HTML instead of throwing a bare SyntaxError", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("<html>captive portal</html>", { status: 200 }))));
+    const err = await byId("crossref_search").run({ query: "q" }, ctx).catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).kind).toBe("server");
+    expect((err as Error).message).toMatch(/non-JSON/);
+    expect((err as Error).message).toContain("api.crossref.org");
   });
 });

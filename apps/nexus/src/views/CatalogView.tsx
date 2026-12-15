@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useStore } from "../state/store";
+import { resolveSecret, useStore } from "../state/store";
 import { CAPABILITIES_CATALOG, FAMILIES, familyStatus, type FamilyId } from "../core/catalog";
 import { LIBRARY_SKILLS, LIBRARY_TOOLS, libraryCounts, type ToolGroup } from "../core/library";
 import { Badge, Card, Empty, Input, Page, useT } from "../ui/kit";
@@ -16,25 +16,28 @@ import { cn } from "../utils/cn";
 const TONE = { native: "ok", provider: "info", "network-limited": "warn", unavailable: "err" } as const;
 const FAMILY_TONE = { live: "ok", "key-required": "warn", unavailable: "err" } as const;
 
-/** Connection state is derived from the provider store, never assumed. */
+/** Connection state is derived from the secret store, never assumed. */
 function useConnections() {
-  const providers = useStore((s) => s.providers);
   const secrets = useStore((s) => s.secrets);
   const models = useStore((s) => s.models);
+  const pid = useStore((s) => s.settings.activeProjectId);
   return useMemo(() => {
-    const keyed = (id: string) => {
-      const p = Object.values(providers).find((x) => x.id === id);
-      return !!(p && p.enabled && secrets[p.id]);
-    };
+    // Keys live in the secret store under their own name (Settings → Search)
+    // or, for GitHub, behind the project's verified connection — never under a
+    // provider id: the providers in this store are LLM endpoints with
+    // generated ids, so looking one up as "tavily"/"github" could never match
+    // and every key-gated row said "needs a key" even with the key saved.
+    const keyed = (name: string) => (name === "github" ? !!resolveSecret("github", pid) : !!secrets[name]);
     return (capId: string) => {
       const model = Object.values(models).some((m) => m.providerId && capId.includes(m.providerId));
-      if (capId.startsWith("search.tavily")) return keyed("tavily") || keyed("exa");
+      if (capId.startsWith("search.tavily")) return keyed("tavily");
+      if (capId.startsWith("search.exa")) return keyed("exa");
       if (capId.startsWith("media.")) return Object.values(models).some((m) => m.kind === "image") && Object.keys(secrets).length > 0;
       if (capId.startsWith("repo.github")) return keyed("github");
       if (capId.startsWith("browser.") || capId.startsWith("docs.") || capId.startsWith("memory.") || capId.startsWith("ui.") || capId.startsWith("sec.") || capId.startsWith("eval.") || capId.startsWith("proto.")) return true;
       return model;
     };
-  }, [providers, secrets, models]);
+  }, [secrets, models, pid]);
 }
 
 export function CatalogView() {

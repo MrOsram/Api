@@ -18,20 +18,34 @@ const KEYWORDS: Record<string, string[]> = {
 
 const ALIAS: Record<string, string> = { typescript: "ts", javascript: "js", tsx: "ts", jsx: "js", python: "py", golang: "go", shell: "sh", bash: "sh", psql: "sql", rustlang: "rust" };
 
+/** Very small tokenizer for code cards. Not a parser — it must never throw. */
 export function highlight(code: string, language = ""): string {
   const lang = ALIAS[language.toLowerCase()] ?? language.toLowerCase();
   const words = KEYWORDS[lang] ?? [];
   const lines = code.split(/\r?\n/);
   const width = String(lines.length).length;
+  // Comment or string first, in one left-to-right scan: replacing in separate
+  // passes let the keyword pass rewrite `class` inside the `class="tok-…"`
+  // attributes the earlier passes had just inserted, so every line with a
+  // string or a comment came out with mangled markup.
+  const segRx = /(\/\/.*|#.*|--.*)$|("([^"\\]|\\.)*"|'([^'\\]|\\.)*'|`([^`\\]|\\.)*`)/g;
+  const kwRx = words.length ? new RegExp(`\\b(${words.join("|")})\\b`, "g") : null;
   const mark = (line: string) => {
-    let out = line.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c] as string));
-    if (!words.length) return out;
-    out = out
-      .replace(/(\/\/.*|#.*|--.*)$/g, '<span class="tok-comment">$1</span>')
-      .replace(/("([^"\\]|\\.)*"|'([^'\\]|\\.)*'|`([^`\\]|\\.)*`)/g, '<span class="tok-string">$1</span>')
-      .replace(new RegExp(`\\b(${words.join("|")})\\b`, "g"), '<span class="tok-keyword">$1</span>')
-      .replace(/\b(\d+(\.\d+)?)\b/g, '<span class="tok-number">$1</span>');
-    return out;
+    const esc = line.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c] as string));
+    if (!words.length) return esc;
+    // Inside a plain segment only: keyword first (its markup carries no
+    // digits), then numbers — neither can re-match the other's attributes.
+    const decorate = (seg: string) =>
+      kwRx ? seg.replace(kwRx, '<span class="tok-keyword">$1</span>').replace(/\b(\d+(\.\d+)?)\b/g, '<span class="tok-number">$1</span>') : seg;
+    let out = "";
+    let last = 0;
+    for (const m of esc.matchAll(segRx)) {
+      if (m.index === undefined) continue;
+      out += decorate(esc.slice(last, m.index));
+      out += m[1] !== undefined ? `<span class="tok-comment">${m[1]}</span>` : `<span class="tok-string">${m[0]}</span>`;
+      last = m.index + m[0].length;
+    }
+    return out + decorate(esc.slice(last));
   };
   return lines.map((l, i) => `${String(i + 1).padStart(width, " ")} │ ${mark(l)}`).join("\n");
 }
