@@ -523,8 +523,30 @@ describe("provider bodies and malformed input", () => {
     assert.equal(bindings.DB.runs.get(run.id).owner_id, bindings.DB.accounts[0].id);
     assert.deepEqual(sentMessages, [{ type: "run", runId: run.id }]);
 
+    // A second run reuses the same client-local task-1/agent-1 IDs. The
+    // database primary keys must be namespaced so one run cannot overwrite another.
+    const secondCreated = await worker.fetch(req("/v1/runs", {
+      method: "POST", token: ownerToken,
+      body: { projectId: "project-1", objective: "Run the same agent again" },
+    }), bindings);
+    assert.equal(secondCreated.status, 202);
+    const secondRun = await secondCreated.json();
+    assert.notEqual(secondRun.id, run.id);
+    assert.equal(bindings.DB.tasks.filter((task) => task.run_id === run.id).length, 1);
+    assert.equal(bindings.DB.tasks.filter((task) => task.run_id === secondRun.id).length, 1);
+    assert.equal(bindings.DB.agents.filter((agent) => agent.run_id === run.id).length, 1);
+    assert.equal(bindings.DB.agents.filter((agent) => agent.run_id === secondRun.id).length, 1);
+    assert.notEqual(
+      bindings.DB.tasks.find((task) => task.run_id === run.id).id,
+      bindings.DB.tasks.find((task) => task.run_id === secondRun.id).id,
+    );
+    assert.notEqual(
+      bindings.DB.agents.find((agent) => agent.run_id === run.id).id,
+      bindings.DB.agents.find((agent) => agent.run_id === secondRun.id).id,
+    );
+
     const ownerList = await worker.fetch(req("/v1/runs", { token: ownerToken }), bindings);
-    assert.equal((await ownerList.json()).runs.length, 1);
+    assert.equal((await ownerList.json()).runs.length, 2);
     const otherList = await worker.fetch(req("/v1/runs", { token: otherToken }), bindings);
     assert.equal((await otherList.json()).runs.length, 0);
 
