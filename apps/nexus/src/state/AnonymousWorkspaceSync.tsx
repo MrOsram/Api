@@ -170,7 +170,7 @@ export function AnonymousWorkspaceSync() {
         if (!active) return;
         const local = workspaceSnapshot();
         if (!remote.workspace) {
-          const saved = await request<{ version: number }>(base, anonymousToken, { method: "PUT", body: JSON.stringify({ workspace: local, version: remote.version }) });
+          const saved = await request<{ version: number }>(base, workspaceToken, { method: "PUT", body: JSON.stringify({ workspace: local, version: remote.version }) });
           if (!active) return;
           attempt = 0;
           beginWorkspaceSync(base, workspaceToken, saved.version);
