@@ -786,6 +786,119 @@ describe("durable background run execution", () => {
   });
 });
 
+describe("durable server-agent web tools", () => {
+  it("executes web search and public-page reading from the authenticated Queue worker", async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => { globalThis.fetch = originalFetch; });
+    const bindings = { ...env(), AGENT_RUN_QUEUE: { send: async () => {} }, MIAROUTER_API_KEY: "durable-tool-test-key" };
+    const register = await worker.fetch(req("/v1/auth/register", {
+      method: "POST",
+      body: { email: "durable-tools@example.com", password: "a-strong-personal-password" },
+    }), bindings);
+    const token = (await register.json()).token;
+
+    const tavilyUpload = await worker.fetch(req("/v1/account/providers/tavily", {
+      method: "PUT", token,
+      body: { apiKey: "tavily-vault-secret", baseUrl: "", protocol: "openai-chat" },
+    }), bindings);
+    assert.equal(tavilyUpload.status, 200);
+
+    const created = await worker.fetch(req("/v1/runs", {
+      method: "POST", token,
+      body: {
+        projectId: "tool-project",
+        objective: "Research Cloudflare D1 and read the official guide",
+        agents: {
+          "agent-1": {
+            name: "Web researcher", role: "researcher", description: "Research using public web sources",
+            model: "test-model", providerId: "miarouter", tools: ["web_search", "fetch_url"],
+          },
+        },
+      },
+    }), bindings);
+    assert.equal(created.status, 202);
+    const { id: runId } = await created.json();
+
+    let providerCalls = 0, searchCalls = 0, pageCalls = 0;
+    const providerPrompts = [];
+    globalThis.fetch = async (input, init = {}) => {
+      const url = String(input);
+      if (url === "https://miarouter.online/v1/chat/completions") {
+        providerCalls++;
+        const body = JSON.parse(init.body);
+        providerPrompts.push(body.messages?.[1]?.content || "");
+        const content = providerCalls === 1
+          ? '<tool_call>{"name":"web_search","arguments":{"query":"Cloudflare D1","limit":2}}</tool_call>'
+          : providerCalls === 2
+            ? '<tool_call>{"name":"fetch_url","arguments":{"url":"https://docs.example.com/d1"}}</tool_call>'
+            : "The official D1 guide confirms durable SQLite storage.";
+        return new Response(JSON.stringify({ choices: [{ message: { content } }] }), {
+          status: 200, headers: { "content-type": "application/json" },
+        });
+      }
+      if (url === "https://api.tavily.com/search") {
+        searchCalls++;
+        assert.equal(init.headers.authorization, "Bearer tavily-vault-secret");
+        const search = JSON.parse(init.body);
+        assert.equal(search.query, "Cloudflare D1");
+        return new Response(JSON.stringify({ results: [
+          { title: "D1 guide", url: "https://docs.example.com/d1", content: "D1 is a SQLite database at the edge." },
+        ] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (url === "https://docs.example.com/d1") {
+        pageCalls++;
+        assert.equal(init.redirect, "manual");
+        return new Response("<html><head><title>D1 documentation</title><script>leakSecret()</script></head><body><main>Durable SQLite storage on the edge.</main></body></html>", {
+          status: 200, headers: { "content-type": "text/html; charset=utf-8" },
+        });
+      }
+      throw new Error("Unexpected outbound URL: " + url);
+    };
+
+    const message = {
+      body: { type: "run", runId }, attempts: 1, acked: false, retried: null,
+      ack() { this.acked = true; }, retry(options) { this.retried = options; return true; },
+    };
+    await worker.queue({ messages: [message] }, bindings);
+
+    assert.equal(message.acked, true);
+    assert.equal(message.retried, null);
+    assert.equal(providerCalls, 3);
+    assert.equal(searchCalls, 1);
+    assert.equal(pageCalls, 1);
+    assert.match(providerPrompts[1], /D1 is a SQLite database at the edge/);
+    assert.match(providerPrompts[2], /Durable SQLite storage on the edge/);
+    assert.doesNotMatch(providerPrompts[2], /leakSecret/);
+    const run = bindings.DB.runs.get(runId);
+    assert.equal(run.status, "completed");
+    assert.match(run.result, /official D1 guide confirms durable SQLite storage/);
+    const toolEvents = bindings.DB.events.filter((event) => event.run_id === runId && event.type.startsWith("tool_"));
+    assert.deepEqual(toolEvents.map((event) => event.type), [
+      "tool_started", "tool_complete", "tool_started", "tool_complete",
+    ]);
+  });
+
+  it("rejects local and write-capable tools before creating a queued run", async () => {
+    const bindings = { ...env(), AGENT_RUN_QUEUE: { send: async () => {} } };
+    const register = await worker.fetch(req("/v1/auth/register", {
+      method: "POST",
+      body: { email: "unsupported-tools@example.com", password: "a-strong-personal-password" },
+    }), bindings);
+    const token = (await register.json()).token;
+    const response = await worker.fetch(req("/v1/runs", {
+      method: "POST", token,
+      body: {
+        projectId: "tool-project",
+        objective: "Must not run repository writes in the worker",
+        agent: { name: "Unsafe", model: "test-model", providerId: "miarouter", tools: ["repo_commit_file"] },
+      },
+    }), bindings);
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /only web_search and fetch_url/i);
+    assert.equal(bindings.DB.runs.size, 0, "invalid tool grants must not leave orphan runs");
+  });
+});
+
 describe("server-agent provider connection resolution", () => {
   it("uses saved provider URLs for generated connection IDs and protocol-specific routes", () => {
     assert.deepEqual(agentProviderEndpoint("provider-random-123", {

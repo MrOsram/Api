@@ -1,3 +1,4 @@
+import { executeServerAgentTool, runServerToolLoop, validateServerAgentTools } from "./agent-tools.mjs";
 const json = (value, status = 200, headers = {}) => new Response(JSON.stringify(value), {
   status,
   headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", ...headers },
@@ -364,6 +365,24 @@ async function callServerAgentProvider({ providerId, providerConfig, apiKey, age
   return String(text);
 }
 
+async function callServerAgentWithTools({ providerId, providerConfig, apiKey, agent, systemPrompt, objective, env, providerKeys, db, runId, taskId }) {
+  const callProvider = (nextSystemPrompt, nextObjective) => callServerAgentProvider({
+    providerId, providerConfig, apiKey, agent,
+    systemPrompt: nextSystemPrompt, objective: nextObjective, env,
+  });
+  return runServerToolLoop({
+    tools: agent.tools,
+    systemPrompt,
+    objective,
+    callProvider,
+    executeTool: (name, args) => executeServerAgentTool(name, args, { tavilyKey: providerKeys.tavily || "" }),
+    addEvent: (id, type, text, eventTaskId) => addEvent(db, id, type, text, eventTaskId),
+    runId,
+    taskId,
+  });
+}
+
+
 async function anonymousWorkspaceRoutes(request, env, url, anonymous) {
   const p = url.pathname;
   if (p === "/v1/workspace" && request.method === "GET") {
@@ -678,23 +697,6 @@ async function handleAgentRequest(request, env, url, method, isService) {
       const runId = crypto.randomUUID();
       const now = nowIso();
       
-      // Insert run
-      await db.prepare(`
-        INSERT INTO runs (id, owner_id, project_id, objective, description, instructions, constraints, output_format, webhook_url, status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)
-      `).bind(
-        runId,
-        account?.id || (isService ? String(body.ownerId || 'system') : ''),
-        body.projectId,
-        body.objective,
-        body.description || '',
-        body.instructions || '',
-        body.constraints || '',
-        body.outputFormat || 'Provide a clear, concise response.',
-        body.webhookUrl || '',
-        now
-      ).run();
-      
       // Keep task and agent primary keys unique across every run. The D1 schema
       // uses globally unique IDs, while clients naturally reuse local IDs such as
       // "task-1" and "agent-1" for each new run.
@@ -726,6 +728,31 @@ async function handleAgentRequest(request, env, url, method, isService) {
           tools: [],
         };
       }
+      for (const [localId, agent] of Object.entries(agents)) {
+        try {
+          agent.tools = validateServerAgentTools(agent.tools);
+        } catch (error) {
+          throw new HttpError(400, "Agent " + localId + ": " + String(error?.message || error));
+        }
+      }
+      // Validate the full request before inserting the durable parent row. Invalid
+      // tool grants or graph limits must never leave orphan queued runs behind.
+      await db.prepare(`
+        INSERT INTO runs (id, owner_id, project_id, objective, description, instructions, constraints, output_format, webhook_url, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)
+      `).bind(
+        runId,
+        account?.id || (isService ? String(body.ownerId || 'system') : ''),
+        body.projectId,
+        body.objective,
+        body.description || '',
+        body.instructions || '',
+        body.constraints || '',
+        body.outputFormat || 'Provide a clear, concise response.',
+        body.webhookUrl || '',
+        now
+      ).run();
+
       const storedAgentIds = new Map(
         Object.keys(agents).map((localId) => [localId, `${runId}:${localId.slice(0, 120)}`]),
       );
@@ -771,7 +798,7 @@ async function handleAgentRequest(request, env, url, method, isService) {
           String(agent.description || "").slice(0, 2_000),
           String(agent.model || "gpt-4o").slice(0, 200),
           String(agent.providerId || "miarouter").slice(0, 120),
-          JSON.stringify(Array.isArray(agent.tools) ? agent.tools.slice(0, 100) : [])
+          JSON.stringify(validateServerAgentTools(agent.tools))
         ).run();
       }
 
@@ -1143,8 +1170,9 @@ export default {
                   dependencyContext ? `\n\n## Completed prerequisite-agent results\nUse these results as project context; verify consistency and resolve conflicts explicitly.\n\n${dependencyContext}` : "",
                 ].join("");
 
-                const resultText = await callServerAgentProvider({
+                const resultText = await callServerAgentWithTools({
                   providerId, providerConfig: providerConfigs[providerId], apiKey, agent, systemPrompt, objective, env,
+                  providerKeys, db, runId, taskId: task.id,
                 });
                 const completedAt = nowIso();
                 const record = JSON.stringify({
@@ -1399,8 +1427,9 @@ export default {
               }).filter(Boolean).join("\n\n");
               const objective = [task.objective || task.description || "Execute this task.",
                 dependencyContext ? `\n\n## Completed prerequisite-agent results\n${dependencyContext}` : ""].join("");
-              const text = await callServerAgentProvider({
+              const text = await callServerAgentWithTools({
                 providerId, providerConfig: providerConfigs[providerId], apiKey, agent, systemPrompt, objective, env,
+                providerKeys, db, runId: run.id, taskId: task.id,
               });
               const completedAt = nowIso();
               const storedResult = { taskId: task.id, agentId: task.agent_id, result: text, summary: text, completedAt };

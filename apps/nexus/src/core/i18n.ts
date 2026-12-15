@@ -13,6 +13,8 @@ import type { Lang } from "./types";
 const fa: Record<string, string> = {
   "Cloud execution unavailable; running in this browser: {reason}": "اجرای ابری در دسترس نیست؛ این درخواست در همین مرورگر اجرا می‌شود: {reason}",
   "Retrying a cloud task is not available yet. Start a new run to preserve server-side execution.": "تلاش مجدد برای یک وظیفهٔ ابری هنوز در دسترس نیست. برای حفظ اجرای سمت سرور، یک اجرای جدید آغاز کنید.",
+  "The optional Tavily search key is also included in the encrypted vault, so web research can continue in background runs after this device is closed.": "کلید اختیاری جست‌وجوی Tavily نیز در خزانهٔ رمزنگاری‌شده ذخیره می‌شود تا پژوهش وب در اجراهای پس‌زمینه پس از بستن این دستگاه هم ادامه پیدا کند.",
+  "Tavily search key included.": "کلید جست‌وجوی Tavily نیز ذخیره شد.",
   /* ---------------- shell & navigation ---------------- */
   Chat: "گفتگو",
  Agents: "ایجنت‌ها",

@@ -3,6 +3,13 @@ import type { Agent, ModelInfo, ProviderConn } from "./types";
 export const SERVER_AGENT_PROTOCOLS = ["openai-chat", "openai-responses", "anthropic-messages"] as const;
 export type ServerAgentProtocol = (typeof SERVER_AGENT_PROTOCOLS)[number];
 
+/** Server tools are intentionally a smaller allowlist than browser tools. */
+export const SERVER_AGENT_TOOL_IDS = ["web_search", "fetch_url"] as const;
+export type ServerAgentToolId = (typeof SERVER_AGENT_TOOL_IDS)[number];
+export function isServerRunnableTool(toolId: string): toolId is ServerAgentToolId {
+  return (SERVER_AGENT_TOOL_IDS as readonly string[]).includes(toolId);
+}
+
 export interface ServerRun {
   id: string;
   projectId: string;
@@ -60,6 +67,11 @@ export function buildBackgroundRunPayload(
   if (!isServerRunnableProvider(provider)) {
     throw new Error("The selected provider is not supported for server-side text runs.");
   }
+  const serverTools = [...new Set(agent.tools)];
+  const unsupportedTools = serverTools.filter((tool) => !isServerRunnableTool(tool));
+  if (unsupportedTools.length) {
+    throw new Error("These tools require the browser or a separate permissioned runtime and cannot run in the background: " + unsupportedTools.join(", "));
+  }
   if (model.protocol && model.protocol !== provider.protocol) {
     throw new Error("The model protocol override differs from the provider protocol; remove the override before using a server run.");
   }
@@ -83,6 +95,7 @@ export function buildBackgroundRunPayload(
       description: String(agent.description || "").slice(0, 2_000),
       model: model.id,
       providerId: provider.id,
+      tools: serverTools,
     },
   };
 }

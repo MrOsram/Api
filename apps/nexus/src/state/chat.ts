@@ -18,7 +18,7 @@ import { generateImages } from "../core/media";
 import { repoContext } from "../core/repoService";
 import { executeNaturalCommand } from "../core/naturalControl";
 import { blankAgent } from "../core/templates";
-import { buildBackgroundRunPayload, isServerRunnableProvider } from "../core/backgroundRuns";
+import { buildBackgroundRunPayload, isServerRunnableProvider, isServerRunnableTool } from "../core/backgroundRuns";
 import { flushBackgroundLink, registerBackgroundRun, resumeBackgroundRuns, submitBackgroundRun } from "./backgroundExecution";
 
 const controllers = new Map<string, AbortController>();
@@ -337,7 +337,7 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
     if (agent) {
       const remoteProvider = s.providers[model.providerId];
       const cloudSafeAttachments = (user.attachments || []).every((attachment) => attachment.kind === "text");
-      if (!images && cloudSafeAttachments && agent.tools.length === 0 && isServerRunnableProvider(remoteProvider)) {
+      if (!images && cloudSafeAttachments && agent.tools.every(isServerRunnableTool) && isServerRunnableProvider(remoteProvider)) {
         const transcript = [...history, lastUser].map((message) => `${message.role.toUpperCase()}: ${message.content}`).join("\n\n").slice(-19_000);
         const remoteAgent = {
           ...agent,
@@ -364,7 +364,7 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
       if (!backgroundNotice) {
         backgroundNotice = images || !cloudSafeAttachments
           ? "This request contains media or a non-text attachment and cannot continue in the cloud text runtime."
-          : agent.tools.length
+          : agent.tools.some((tool) => !isServerRunnableTool(tool))
             ? "This agent uses local tools and will stop if the page is refreshed or closed."
             : !isServerRunnableProvider(remoteProvider)
               ? "The selected provider is not supported for durable server execution; this task will run in this browser."
@@ -417,7 +417,7 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
       ].filter(Boolean).join("\n\n");
       const remoteProvider = s.providers[model.providerId];
       const cloudSafeAttachments = (user.attachments || []).every((attachment) => attachment.kind === "text");
-      if (!images && cloudSafeAttachments && tools.length === 0 && isServerRunnableProvider(remoteProvider)) {
+      if (!images && cloudSafeAttachments && tools.every((tool) => isServerRunnableTool(tool.id)) && isServerRunnableProvider(remoteProvider)) {
         const transcript = [...history, lastUser].map((message) => `${message.role.toUpperCase()}: ${message.content}`).join("\n\n").slice(-19_000);
         const remoteAgent = {
           ...blankAgent(),
@@ -429,7 +429,7 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
           modelKey: model.key,
           systemPrompt: sys,
           description: project?.name ? `Assistant for project ${project.name}` : "Aroman workspace assistant",
-          tools: [],
+          tools: tools.map((tool) => tool.id),
         };
         const payload = buildBackgroundRunPayload(remoteAgent, model, remoteProvider, transcript, conv.projectId);
         const created = await submitBackgroundRun(payload, [remoteProvider.id]);
@@ -449,7 +449,7 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
       }
       if (!backgroundNotice) {
         if (images || !cloudSafeAttachments) backgroundNotice = "This request contains media or an attachment that is not supported by durable cloud text execution; it will run in this browser.";
-        else if (tools.length) backgroundNotice = "This request needs local tools; it will run in this browser and will stop if the page is refreshed or closed.";
+        else if (tools.some((tool) => !isServerRunnableTool(tool.id))) backgroundNotice = "This request needs local tools; it will run in this browser and will stop if the page is refreshed or closed.";
         else if (!isServerRunnableProvider(remoteProvider)) backgroundNotice = "The selected provider is not supported for durable server execution; this request will run in this browser.";
       }
       res = await converse({

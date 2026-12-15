@@ -203,13 +203,19 @@ export function PersonalAccountCard() {
     try {
       const current = getState();
       const providers = Object.values(current.providers).filter((provider) => current.secrets[`provider:${provider.id}`]);
-      if (!providers.length) throw new Error(t("No provider API keys are available in this browser to upload."));
+      const tavilyKey = current.secrets.tavily || "";
+      if (!providers.length && !tavilyKey) throw new Error(t("No provider API keys are available in this browser to upload."));
       for (const provider of providers) {
         await callApi(base, token, `/v1/account/providers/${encodeURIComponent(provider.id)}`, {
           method: "PUT", body: JSON.stringify({ apiKey: current.secrets[`provider:${provider.id}`], baseUrl: provider.baseUrl, protocol: provider.protocol }),
         });
       }
-      setMessage(t("Provider keys were encrypted and saved to your account vault."));
+      if (tavilyKey) {
+        await callApi(base, token, "/v1/account/providers/tavily", {
+          method: "PUT", body: JSON.stringify({ apiKey: tavilyKey, baseUrl: "", protocol: "openai-chat" }),
+        });
+      }
+      setMessage(t("Provider keys were encrypted and saved to your account vault.") + (tavilyKey ? " " + t("Tavily search key included.") : ""));
     } catch (error) { setMessage(error instanceof Error ? error.message : t("Could not sync provider keys.")); }
     finally { setBusy(false); }
   };
@@ -221,7 +227,7 @@ export function PersonalAccountCard() {
       let imported = 0;
       for (const provider of result.providers) {
         const secret = await callApi<{ apiKey: string }>(base, token, `/v1/account/providers/${encodeURIComponent(provider.id)}/key`);
-        await saveSecret(`provider:${provider.id}`, secret.apiKey);
+        await saveSecret(provider.id === "tavily" ? "tavily" : `provider:${provider.id}`, secret.apiKey);
         imported++;
       }
       setMessage(t("Imported {count} provider keys from the encrypted account vault.").replace("{count}", String(imported)));
@@ -251,6 +257,7 @@ export function PersonalAccountCard() {
           </div>
           {syncState && <p className="text-xs text-muted" role="status">{t(syncState.status === "syncing" ? "Syncing workspace…" : syncState.status === "synced" ? "Automatic workspace sync is active." : syncState.status === "conflict" ? "Sync paused because this workspace changed on another device." : syncState.status === "offline" ? "Backend is offline; workspace sync will retry." : "Workspace sync needs attention.")}{syncState.error ? ` ${syncState.error}` : ""}</p>}
           <p className="text-[11px] text-muted">{t("All workspace collections and settings sync automatically. API credentials are excluded unless you explicitly store provider keys in the encrypted account vault.")}</p>
+          <p className="text-[11px] text-muted">{t("The optional Tavily search key is also included in the encrypted vault, so web research can continue in background runs after this device is closed.")}</p>
           <div className="flex flex-wrap gap-2 border-t border-line pt-3">
             <Btn disabled={busy} onClick={uploadProviderKeys}>{t("Upload provider keys to encrypted account vault")}</Btn>
             <Btn disabled={busy} onClick={importProviderKeys}>{t("Import provider keys from account vault")}</Btn>

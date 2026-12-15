@@ -155,6 +155,7 @@ export async function flushBackgroundLink(): Promise<void> {
 }
 
 function eventType(type: string): TraceEvent["type"] {
+  if (type.startsWith("tool_")) return "tool";
   if (type.includes("failed") || type.includes("error")) return "error";
   if (type.includes("started") || type.includes("running")) return "status";
   if (type.includes("complete") || type.includes("recovered")) return "info";

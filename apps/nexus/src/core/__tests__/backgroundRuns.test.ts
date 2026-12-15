@@ -4,6 +4,7 @@ import { newConn, seedModels } from "../providers/catalog";
 import {
   buildBackgroundRunPayload,
   isServerRunnableProvider,
+  isServerRunnableTool,
   normalizeBackendRoot,
 } from "../backgroundRuns";
 
@@ -26,17 +27,20 @@ describe("background server-run boundaries", () => {
     expect(isServerRunnableProvider({ ...provider, baseUrl: "http://localhost:11434/v1" })).toBe(false);
   });
 
-  it("builds a minimal server task without claiming local tools run remotely", () => {
+  it("allows only read-only web tools in durable server runs", () => {
     const provider = newConn("miarouter", "gateway-1");
     const model = seedModels("miarouter", provider.id)[0];
-    const agent = { ...blankAgent(), id: "agent-test-1", createdAt: 0, projectId: "project-1", modelKey: model.key, tools: ["repo_read", "browser_read"] };
+    const agent = { ...blankAgent(), id: "agent-test-1", createdAt: 0, projectId: "project-1", modelKey: model.key, tools: ["web_search", "fetch_url"] };
     const payload = buildBackgroundRunPayload(agent, model, provider, "  Research the release notes  ");
     expect(payload.objective).toBe("Research the release notes");
-    expect(payload.agent).toMatchObject({ providerId: "gateway-1", model: model.id });
+    expect(payload.agent).toMatchObject({ providerId: "gateway-1", model: model.id, tools: ["web_search", "fetch_url"] });
     expect(payload.instructions).toContain(agent.systemPrompt);
-    expect(payload).not.toHaveProperty("tools");
+    expect(() => buildBackgroundRunPayload({ ...agent, tools: ["repo_read"] }, model, provider, "task")).toThrow(/browser or a separate permissioned runtime/i);
     expect(() => buildBackgroundRunPayload(agent, model, provider, "  ")).toThrow(/cannot be empty/);
     expect(() => buildBackgroundRunPayload(agent, { ...model, kind: "image" }, provider, "task")).toThrow(/chat model/);
+    expect(isServerRunnableTool("web_search")).toBe(true);
+    expect(isServerRunnableTool("fetch_url")).toBe(true);
+    expect(isServerRunnableTool("repo_commit_file")).toBe(false);
   });
 
   it("rejects providers whose model protocol differs from the server connection", () => {
