@@ -76,12 +76,21 @@ describe("durable background execution recovery", () => {
   });
 
   it("reattaches a run after refresh even when the conversation message lacks remote metadata", async () => {
+    harness.state.runs = {
+      "local-run-2": {
+        id: "local-run-2", projectId: "project-1", title: "Test", objective: "finish after refresh",
+        status: "queued", tasks: {}, events: [], startedAt: Date.now(),
+      },
+    };
     harness.state.conversations = {
       "conversation-1": {
         id: "conversation-1",
         messages: [{ id: "message-1", role: "assistant", content: "Queued…" }],
       },
     };
+    // The graph layer records Activity first; the chat layer then attaches its
+    // message. These must merge into one recovery record rather than overwrite.
+    registerBackgroundRun({ remoteRunId: "remote-run-2", localRunId: "local-run-2" });
     registerBackgroundRun({ remoteRunId: "remote-run-2", conversationId: "conversation-1", messageId: "message-1" });
     harness.serverRequest.mockImplementation(async (_backend: string, _token: string, route: string) => {
       if (route === "/v1/runs/remote-run-2") {
@@ -111,6 +120,7 @@ describe("durable background execution recovery", () => {
       "account-session-token",
       "/v1/runs/remote-run-2",
     );
+    expect(harness.state.runs["local-run-2"].status).toBe("completed");
     expect(JSON.parse(localStorage.getItem("aroman.background.runs") || "[]")).toEqual([]);
   });
 });
