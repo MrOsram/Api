@@ -247,6 +247,10 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
       const finalIndex = runnablePlan.agents.reduce((last, spec, index) => spec.final ? index : last, -1);
       const finalAgent = team[finalIndex < 0 ? team.length - 1 : finalIndex];
       if (run.serverRunId) {
+        registerBackgroundRun({
+          remoteRunId: run.serverRunId, localRunId: run.id,
+          conversationId: convId, messageId: asstId,
+        });
         const queuedMessage = s.settings.lang === "fa"
           ? "تیم ایجنت‌ها در سرور صف‌بندی شد و پس از بستن صفحه هم به کار ادامه می‌دهد."
           : "The agent team is queued on the server and will continue after this page closes.";
