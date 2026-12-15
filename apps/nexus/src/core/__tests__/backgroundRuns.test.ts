@@ -22,6 +22,7 @@ describe("background server-run boundaries", () => {
     expect(isServerRunnableProvider(provider)).toBe(true);
     expect(isServerRunnableProvider({ ...provider, enabled: false })).toBe(false);
     expect(isServerRunnableProvider({ ...provider, auth: "none" })).toBe(false);
+    expect(isServerRunnableProvider({ ...provider, auth: "x-api-key" })).toBe(false);
     expect(isServerRunnableProvider({ ...provider, baseUrl: "http://localhost:11434/v1" })).toBe(false);
   });
 
