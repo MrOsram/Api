@@ -1246,10 +1246,24 @@ export default {
         if (message.body?.type === 'run' && message.body.runId && env.DB) {
           const terminal = message.attempts >= 3;
           const status = terminal ? 'failed' : 'queued';
+          if (!terminal) {
+            // The run-level retry may redeliver the message after an unexpected
+            // worker error. Re-queue only in-flight tasks; completed results remain
+            // durable checkpoints and are never executed again.
+            await env.DB.prepare(
+              "UPDATE tasks SET status='queued',error=NULL,completed_at=NULL WHERE run_id=? AND status='running'"
+            ).bind(message.body.runId).run().catch((dbError) => {
+              console.error('Could not reset interrupted task state:', dbError);
+            });
+          }
           await env.DB.prepare(
             "UPDATE runs SET status = ?, error = ?, completed_at = ?, heartbeat_at = NULL WHERE id = ? AND status = 'running'"
           ).bind(status, String(error?.message || error).slice(0, 1000), terminal ? nowIso() : null, message.body.runId).run().catch((dbError) => {
             console.error('Could not persist failed agent run state:', dbError);
+          });
+          await addEvent(env.DB, message.body.runId, terminal ? "run_failed" : "run_requeued",
+            terminal ? "Run failed after all queue attempts." : "Worker error; unfinished tasks returned to the queue.").catch((dbError) => {
+            console.error('Could not persist run retry event:', dbError);
           });
         }
         if (message.attempts >= 3) message.ack();
