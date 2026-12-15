@@ -68,6 +68,14 @@ describe("selection", () => {
     expect(p.chosen).toHaveLength(0);
     expect(p.rejected.some((r) => r.id === "memory_save")).toBe(true);
   });
+  it("honours an explicitly named tool even when it is not the top score and ignores the cap for it", () => {
+    // memory_save is a local tool with no web/research fit for this short note, yet
+    // naming it must keep it in the plan (an explicit instruction is never refused).
+    const p = selectTools("please use memory_save to remember this point", TOOLS, { maxTools: 1 });
+    expect(p.chosen.map((c) => c.tool.id)).toContain("memory_save");
+    expect(p.rejected.map((r) => r.id)).not.toContain("memory_save");
+  });
+
   it("builds a compact plan with stages and verification", () => {
     const p = selectTools("search the web and summarise", TOOLS);
     const plan = buildPlan({ text: "x", plan: p, estimateTokens: (s) => s.length, pricePerMTok: { input: 1, output: 2 } });
