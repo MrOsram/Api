@@ -1,3 +1,4 @@
+import { executeServerAgentTool, runServerToolLoop, validateServerAgentTools } from "./agent-tools.mjs";
 const json = (value, status = 200, headers = {}) => new Response(JSON.stringify(value), {
   status,
   headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", ...headers },
@@ -273,7 +274,7 @@ async function registerOrLogin(request, env, registering) {
   return json({ account, token: session, expiresAt: new Date(expiresAt).toISOString() }, registering ? 201 : 200);
 }
 
-const DEFAULT_PROVIDER_HOSTS = new Set(["miarouter.online", "coarena.ai", "api.openai.com", "api.anthropic.com"]);
+const DEFAULT_PROVIDER_HOSTS = new Set(["miarouter.online", "coarena.ai", "api.openai.com", "api.anthropic.com", "generativelanguage.googleapis.com", "api.deepseek.com", "api.mistral.ai", "api.x.ai", "dashscope-intl.aliyuncs.com", "openrouter.ai"]);
 function validateProviderUrl(value, dev = false, env = {}) {
   let url;
   try { url = new URL(value); } catch { throw new HttpError(400, "Provider endpoint must be an absolute HTTPS URL."); }
@@ -290,6 +291,97 @@ function validateProviderUrl(value, dev = false, env = {}) {
   if (!localHttp && !allowedHosts.has(hostname)) throw new HttpError(400, "Provider hostname is not approved for this Cloudflare deployment. Ask its operator to add the exact hostname to PROVIDER_HOST_ALLOWLIST.");
   return url;
 }
+
+const DEFAULT_AGENT_PROVIDER_CONFIG = Object.freeze({
+  miarouter: { baseUrl: "https://miarouter.online/v1", protocol: "openai-chat" },
+  coarena: { baseUrl: "https://coarena.ai/api/v1", protocol: "openai-chat" },
+  openai: { baseUrl: "https://api.openai.com/v1", protocol: "openai-responses" },
+  anthropic: { baseUrl: "https://api.anthropic.com", protocol: "anthropic-messages" },
+});
+
+/** Resolve a saved provider connection to an allowlisted endpoint without trusting its ID as a hostname. */
+export function agentProviderEndpoint(providerId, providerConfig, env = {}) {
+  const config = providerConfig || (Object.prototype.hasOwnProperty.call(DEFAULT_AGENT_PROVIDER_CONFIG, providerId)
+    ? DEFAULT_AGENT_PROVIDER_CONFIG[providerId] : undefined);
+  if (!config || !allowedProtocols.has(config.protocol)) throw new Error(`Unsupported or unconfigured server provider: ${providerId}`);
+  const base = validateProviderUrl(config.baseUrl, false, env);
+  if (base.port && base.port !== "443") throw new Error("Server provider endpoints must use the standard HTTPS port.");
+  const route = config.protocol === "anthropic-messages" ? "/v1/messages"
+    : config.protocol === "openai-responses" ? "/responses" : "/chat/completions";
+  const endpoint = new URL(base.toString());
+  endpoint.pathname = `${endpoint.pathname.replace(/[/]+$/, "")}${route}`;
+  endpoint.search = "";
+  endpoint.hash = "";
+  return { url: endpoint.toString(), protocol: config.protocol };
+}
+
+async function callServerAgentProvider({ providerId, providerConfig, apiKey, agent, systemPrompt, objective, env }) {
+  if (!apiKey) throw new Error(`No API key for provider: ${providerId}. Upload its key to the encrypted account vault.`);
+  const { url, protocol } = agentProviderEndpoint(providerId, providerConfig, env);
+  const model = agent.model || (protocol === "anthropic-messages" ? "claude-3-haiku" : "gpt-4o");
+  const headers = {
+    "content-type": "application/json",
+    ...(protocol === "anthropic-messages"
+      ? { "x-api-key": apiKey, "anthropic-version": "2023-06-01" }
+      : { authorization: `Bearer ${apiKey}` }),
+  };
+  const prompt = objective || "Execute this task.";
+  const payload = protocol === "anthropic-messages"
+    ? { model, max_tokens: 4096, system: systemPrompt, messages: [{ role: "user", content: prompt }] }
+    : protocol === "openai-responses"
+      ? { model, instructions: systemPrompt, input: prompt, max_output_tokens: 4096 }
+      : { model, messages: [{ role: "system", content: systemPrompt }, { role: "user", content: prompt }], max_tokens: 4096 };
+
+  const response = await fetch(url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+    redirect: "error",
+    signal: AbortSignal.timeout(120_000),
+  });
+  if (!response.ok) {
+    const detail = await providerErrorMessage(response);
+    if (response.status === 401 || response.status === 403) throw new Error(`Authentication failed (HTTP ${response.status}): ${detail}`);
+    throw new Error(detail);
+  }
+
+  const raw = await readLimitedText(response, MAX_PROVIDER_RESPONSE_BYTES);
+  let data;
+  try { data = JSON.parse(raw); } catch {
+    throw Object.assign(new Error(`Provider returned HTTP ${response.status} with a non-JSON body (${raw.length} bytes); the gateway may be serving an error or login page.`), { retryable: false });
+  }
+  let text = "";
+  if (protocol === "anthropic-messages") {
+    text = (data.content || []).filter((item) => item?.type === "text" && typeof item.text === "string").map((item) => item.text).join("\n");
+  } else if (protocol === "openai-responses") {
+    text = typeof data.output_text === "string" ? data.output_text
+      : (data.output || []).flatMap((item) => item?.content || []).filter((item) => item?.type === "output_text" && typeof item.text === "string").map((item) => item.text).join("\n");
+  } else {
+    const content = data.choices?.[0]?.message?.content;
+    text = typeof content === "string" ? content
+      : Array.isArray(content) ? content.map((item) => typeof item?.text === "string" ? item.text : "").filter(Boolean).join("\n") : "";
+  }
+  if (!String(text || "").trim()) throw new Error("Provider returned no text content.");
+  return String(text);
+}
+
+async function callServerAgentWithTools({ providerId, providerConfig, apiKey, agent, systemPrompt, objective, env, providerKeys, db, runId, taskId }) {
+  const callProvider = (nextSystemPrompt, nextObjective) => callServerAgentProvider({
+    providerId, providerConfig, apiKey, agent,
+    systemPrompt: nextSystemPrompt, objective: nextObjective, env,
+  });
+  return runServerToolLoop({
+    tools: agent.tools,
+    systemPrompt,
+    objective,
+    callProvider,
+    executeTool: (name, args) => executeServerAgentTool(name, args, { tavilyKey: providerKeys.tavily || "" }),
+    addEvent: (id, type, text, eventTaskId) => addEvent(db, id, type, text, eventTaskId),
+    runId,
+    taskId,
+  });
+}
+
 
 async function anonymousWorkspaceRoutes(request, env, url, anonymous) {
   const p = url.pathname;
@@ -575,29 +667,23 @@ async function runJob(id, env) {
 /**
  * Agent execution request handler
  */
-async function handleAgentRequest(request, env, url, method, token, isService) {
+async function handleAgentRequest(request, env, url, method, isService) {
   // Only handle agent endpoints
   if (!url.pathname.startsWith('/v1/runs') && !url.pathname.startsWith('/v1/server/config')) {
     return null;
   }
   
-  // Check authentication
-  if (url.pathname.startsWith('/v1/server/config')) {
-    if (!isService) {
-      return json({ error: 'Service access required' }, 403);
-    }
-  } else {
-    // For run endpoints, require valid token
-    if (!token || token.length < 10) {
-      return json({ error: 'Unauthorized' }, 401);
-    }
+  // Server configuration is operator-only. Agent runs require a real account
+  // session (or the trusted operator token), never an arbitrary long bearer.
+  const isConfigRoute = url.pathname.startsWith('/v1/server/config');
+  const account = !isConfigRoute && !isService ? await authenticate(request, env) : null;
+  if (isConfigRoute) {
+    if (!isService) return json({ error: 'Service access required' }, 403);
+  } else if (!isService && !account) {
+    return json({ error: 'Unauthorized' }, 401);
   }
-  
-  if (!env.DB) {
-    return json({ error: 'Database not configured' }, 503);
-  }
-  
-  const db = await env.DB.bind();
+  if (!env.DB) return json({ error: 'Database not configured' }, 503);
+  const db = env.DB;
   
   // POST /v1/runs - Submit a new run
   if (url.pathname === '/v1/runs' && method === 'POST') {
@@ -608,16 +694,55 @@ async function handleAgentRequest(request, env, url, method, token, isService) {
         return json({ error: 'projectId and objective are required' }, 400);
       }
       
-      const runId = randomUUID();
+      const runId = crypto.randomUUID();
       const now = nowIso();
       
-      // Insert run
+      // Keep task and agent primary keys unique across every run. The D1 schema
+      // uses globally unique IDs, while clients naturally reuse local IDs such as
+      // "task-1" and "agent-1" for each new run.
+      const tasks = body.tasks && Array.isArray(body.tasks) ? body.tasks : [{
+        id: "task-1",
+        agentId: "agent-1",
+        objective: body.objective,
+        description: body.description || "",
+        instructions: body.instructions || "",
+        constraints: body.constraints || "",
+        outputFormat: body.outputFormat || "Provide a clear, concise response.",
+        dependsOn: [],
+      }];
+      if (!tasks.length || tasks.length > 20) {
+        throw new HttpError(400, "A run must contain between 1 and 20 tasks.");
+      }
+
+      const agents = body.agents && typeof body.agents === "object" && !Array.isArray(body.agents)
+        ? { ...body.agents } : {};
+      if (body.agent && typeof body.agent === "object" && !Array.isArray(body.agent)) agents["agent-1"] = body.agent;
+      if (!agents["agent-1"]) {
+        agents["agent-1"] = {
+          id: "agent-1",
+          name: body.agentName || "Server Agent",
+          role: body.agentRole || "autonomous agent",
+          description: body.agentDescription || "",
+          model: body.agentModel || "gpt-4o",
+          providerId: body.agentProviderId || "miarouter",
+          tools: [],
+        };
+      }
+      for (const [localId, agent] of Object.entries(agents)) {
+        try {
+          agent.tools = validateServerAgentTools(agent.tools);
+        } catch (error) {
+          throw new HttpError(400, "Agent " + localId + ": " + String(error?.message || error));
+        }
+      }
+      // Validate the full request before inserting the durable parent row. Invalid
+      // tool grants or graph limits must never leave orphan queued runs behind.
       await db.prepare(`
         INSERT INTO runs (id, owner_id, project_id, objective, description, instructions, constraints, output_format, webhook_url, status, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)
       `).bind(
         runId,
-        body.ownerId || 'user-1',
+        account?.id || (isService ? String(body.ownerId || 'system') : ''),
         body.projectId,
         body.objective,
         body.description || '',
@@ -626,75 +751,67 @@ async function handleAgentRequest(request, env, url, method, token, isService) {
         body.outputFormat || 'Provide a clear, concise response.',
         body.webhookUrl || '',
         now
+      ).run();
+
+      const storedAgentIds = new Map(
+        Object.keys(agents).map((localId) => [localId, `${runId}:${localId.slice(0, 120)}`]),
       );
-      
-      // Insert tasks
-      const tasks = body.tasks && Array.isArray(body.tasks) ? body.tasks : [{
-        id: 'task-1',
-        agentId: 'agent-1',
-        objective: body.objective,
-        description: body.description || '',
-        instructions: body.instructions || '',
-        constraints: body.constraints || '',
-        outputFormat: body.outputFormat || 'Provide a clear, concise response.',
-        dependsOn: [],
-      }];
-      
-      for (const task of tasks) {
+      const storedTaskIds = new Map();
+      for (let index = 0; index < tasks.length; index++) {
+        const task = tasks[index] || {};
+        const localId = String(task.id || `task-${index + 1}`).slice(0, 120);
+        if (storedTaskIds.has(localId)) throw new HttpError(400, "Task IDs must be unique within a run.");
+        storedTaskIds.set(localId, `${runId}:${localId}`);
+      }
+
+      for (let index = 0; index < tasks.length; index++) {
+        const task = tasks[index] || {};
+        const localId = String(task.id || `task-${index + 1}`).slice(0, 120);
+        const localAgentId = String(task.agentId || "agent-1");
+        const dependencies = Array.isArray(task.dependsOn) ? task.dependsOn : [];
         await db.prepare(`
           INSERT INTO tasks (id, run_id, agent_id, objective, description, instructions, constraints, output_format, depends_on, status, created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)
         `).bind(
-          task.id || `task-${tasks.indexOf(task) + 1}`,
+          storedTaskIds.get(localId),
           runId,
-          task.agentId || 'agent-1',
-          task.objective || body.objective,
-          task.description || '',
-          task.instructions || '',
-          task.constraints || body.constraints || '',
-          task.outputFormat || body.outputFormat || 'Provide a clear, concise response.',
-          JSON.stringify(task.dependsOn || []),
+          storedAgentIds.get(localAgentId) || `${runId}:${localAgentId.slice(0, 120)}`,
+          String(task.objective || body.objective).slice(0, 20_000),
+          String(task.description || "").slice(0, 2_000),
+          String(task.instructions || "").slice(0, 40_000),
+          String(task.constraints || body.constraints || "").slice(0, 10_000),
+          String(task.outputFormat || body.outputFormat || "Provide a clear, concise response.").slice(0, 2_000),
+          JSON.stringify(dependencies.map((id) => storedTaskIds.get(String(id)) || `${runId}:${String(id).slice(0, 120)}`)),
           now
-        );
+        ).run();
       }
-      
-      // Insert agents
-      const agents = body.agents || {};
-      if (body.agent) agents['agent-1'] = body.agent;
-      if (!agents['agent-1']) {
-        agents['agent-1'] = {
-          id: 'agent-1',
-          name: body.agentName || 'Server Agent',
-          role: body.agentRole || 'autonomous agent',
-          description: body.agentDescription || '',
-          model: body.agentModel || 'gpt-4o',
-          providerId: body.agentProviderId || 'miarouter',
-          tools: [],
-        };
-      }
-      
+
       for (const [agentId, agent] of Object.entries(agents)) {
         await db.prepare(`
-          INSERT OR REPLACE INTO agents (id, run_id, name, role, description, model, provider_id, tools)
+          INSERT INTO agents (id, run_id, name, role, description, model, provider_id, tools)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         `).bind(
-          agentId,
+          storedAgentIds.get(agentId),
           runId,
-          agent.name || 'Agent',
-          agent.role || '',
-          agent.description || '',
-          agent.model || 'gpt-4o',
-          agent.providerId || 'miarouter',
-          JSON.stringify(agent.tools || [])
-        );
+          String(agent.name || "Agent").slice(0, 120),
+          String(agent.role || "").slice(0, 300),
+          String(agent.description || "").slice(0, 2_000),
+          String(agent.model || "gpt-4o").slice(0, 200),
+          String(agent.providerId || "miarouter").slice(0, 120),
+          JSON.stringify(validateServerAgentTools(agent.tools))
+        ).run();
       }
-      
-      // Enqueue for processing
-      if (env.AGENT_RUN_QUEUE) {
-        await env.AGENT_RUN_QUEUE.push({ type: 'run', runId });
+
+      // Cloudflare Queue producers expose send(), not Array.push().
+      // The scheduled sweep remains a durable fallback if delivery is unavailable.
+      if (env.AGENT_RUN_QUEUE?.send) {
+        try {
+          await env.AGENT_RUN_QUEUE.send({ type: 'run', runId });
+        } catch (queueError) {
+          console.error('Agent run queue delivery failed; scheduled fallback will retry:', queueError);
+        }
       } else {
-        // If no queue, process synchronously (not recommended for production)
-        console.log('No queue configured, run will not be processed');
+        console.warn('Agent run queue is not configured; scheduled fallback will process the run.');
       }
       
       return json({ id: runId, status: 'queued' }, 202);
@@ -703,12 +820,47 @@ async function handleAgentRequest(request, env, url, method, token, isService) {
     }
   }
   
+  // GET /v1/runs/:id/events - Read a durable event cursor.
+  const eventsMatch = url.pathname.match(/^\/v1\/runs\/([a-f0-9-]+)\/events$/i);
+  if (eventsMatch && method === "GET") {
+    const ownedRun = isService
+      ? await db.prepare("SELECT id FROM runs WHERE id = ?").bind(eventsMatch[1]).first()
+      : await db.prepare("SELECT id FROM runs WHERE id = ? AND owner_id = ?").bind(eventsMatch[1], account.id).first();
+    if (!ownedRun) return json({ error: "Run not found." }, 404);
+    const after = Math.max(0, Math.min(Number(url.searchParams.get("after") || 0) || 0, Number.MAX_SAFE_INTEGER));
+    const events = (await db.prepare(
+      "SELECT id,type,text,task_id,created_at FROM run_events WHERE run_id = ? AND id > ? ORDER BY id ASC LIMIT 200"
+    ).bind(eventsMatch[1], after).all()).results || [];
+    return json({
+      events: events.map((event) => ({ id: event.id, type: event.type, text: event.text, taskId: event.task_id || undefined, createdAt: event.created_at })),
+      nextCursor: events.length ? events[events.length - 1].id : after,
+    });
+  }
+
+  // DELETE /v1/runs/:id - Cancel a run. In-flight provider calls may finish,
+  // but no later task is started; completed checkpoints are kept.
+  const cancelMatch = url.pathname.match(/^\/v1\/runs\/([a-f0-9-]+)$/i);
+  if (cancelMatch && method === "DELETE") {
+    const ownedRun = isService
+      ? await db.prepare("SELECT id,status FROM runs WHERE id = ?").bind(cancelMatch[1]).first()
+      : await db.prepare("SELECT id,status FROM runs WHERE id = ? AND owner_id = ?").bind(cancelMatch[1], account.id).first();
+    if (!ownedRun) return json({ error: "Run not found." }, 404);
+    if (["completed", "partial", "failed", "cancelled"].includes(ownedRun.status)) return json({ ok: true, status: ownedRun.status });
+    await db.prepare("UPDATE runs SET status='cancelled',completed_at=?,heartbeat_at=NULL,error=NULL WHERE id=?")
+      .bind(nowIso(), cancelMatch[1]).run();
+    await db.prepare("UPDATE tasks SET status='cancelled',completed_at=? WHERE run_id=? AND status IN ('queued','running')")
+      .bind(nowIso(), cancelMatch[1]).run();
+    await addEvent(db, cancelMatch[1], "run_cancelled", "Run cancelled by the owner");
+    return json({ ok: true, status: "cancelled" });
+  }
+
   // GET /v1/runs/:id - Get run status
   const runMatch = url.pathname.match(/^\/v1\/runs\/([a-f0-9-]+)$/i);
   if (runMatch) {
-    const run = await db.prepare(`
-      SELECT * FROM runs WHERE id = ?
-    `).bind(runMatch[1]).first();
+    const runQuery = isService
+      ? db.prepare("SELECT * FROM runs WHERE id = ?").bind(runMatch[1])
+      : db.prepare("SELECT * FROM runs WHERE id = ? AND owner_id = ?").bind(runMatch[1], account.id);
+    const run = await runQuery.first();
     
     if (!run) {
       return json({ error: 'Run not found' }, 404);
@@ -733,22 +885,26 @@ async function handleAgentRequest(request, env, url, method, token, isService) {
       completedAt: run.completed_at,
       result: parseJson(run.result),
       error: run.error,
+      heartbeatAt: run.heartbeat_at || null,
       tasks: tasks.map(t => ({
-        id: t.id,
-        agentId: t.agent_id,
+        id: t.id.startsWith(`${run.id}:`) ? t.id.slice(run.id.length + 1) : t.id,
+        agentId: t.agent_id.startsWith(`${run.id}:`) ? t.agent_id.slice(run.id.length + 1) : t.agent_id,
         objective: t.objective,
         status: t.status,
         result: parseJson(t.result),
         error: t.error,
+        attempts: Number(t.attempts || 0),
+        completedAt: t.completed_at || null,
       })),
     });
   }
   
   // GET /v1/runs - List runs
   if (url.pathname === '/v1/runs' && method === 'GET') {
-    const runs = (await db.prepare(`
-      SELECT * FROM runs ORDER BY created_at DESC
-    `).all()).results || [];
+    const runsQuery = isService
+      ? db.prepare("SELECT * FROM runs ORDER BY created_at DESC")
+      : db.prepare("SELECT * FROM runs WHERE owner_id = ? ORDER BY created_at DESC").bind(account.id);
+    const runs = (await runsQuery.all()).results || [];
     
     return json({
       runs: runs.map(r => ({
@@ -774,9 +930,9 @@ async function handleAgentRequest(request, env, url, method, token, isService) {
       const newConfig = { ...config, ...body };
       
       if (configResult) {
-        await db.prepare("UPDATE server_config SET data = ? WHERE id = ?").bind(JSON.stringify(newConfig), configResult.id);
+        await db.prepare("UPDATE server_config SET data = ? WHERE id = ?").bind(JSON.stringify(newConfig), configResult.id).run();
       } else {
-        await db.prepare("INSERT INTO server_config (data) VALUES (?)").bind(JSON.stringify(newConfig));
+        await db.prepare("INSERT INTO server_config (data) VALUES (?)").bind(JSON.stringify(newConfig)).run();
       }
       
       return json({ ok: true, config: newConfig });
@@ -802,7 +958,14 @@ export default {
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
       const url = new URL(request.url);
       const method = request.method;
-      if (url.pathname === "/health" && method === "GET") return json({ ok: true, service: "aroman-cloudflare-backend" }, 200, headers);
+      if (url.pathname === "/health" && method === "GET") return json({
+        ok: !!env.DB,
+        service: "aroman-cloudflare-backend",
+        hasD1: !!env.DB,
+        hasAssets: !!env.ASSETS,
+        hasAgentQueue: !!env.AGENT_RUN_QUEUE,
+        hasJobsQueue: !!env.JOBS_QUEUE,
+      }, 200, headers);
       if ((url.pathname === "/v1/auth/register" || url.pathname === "/v1/auth/login") && request.method === "POST") return withHeaders(await registerOrLogin(request, env, url.pathname.endsWith("/register")), headers);
       if (url.pathname === "/v1/anonymous/workspace" && request.method === "POST") {
         await rateLimit(request, env);
@@ -836,23 +999,29 @@ export default {
       }
       
       // Agent execution endpoints
-      const agentResult = await handleAgentRequest(request, env, url, method, bearer(request), isOperator(request, env));
+      const agentResult = await handleAgentRequest(request, env, url, method, isOperator(request, env));
       if (agentResult) return agentResult;
       
       // Never let the SPA fallback turn a misspelled API request into index.html.
       if (url.pathname === "/v1" || url.pathname.startsWith("/v1/")) return json({ error: "Not found." }, 404, headers);
-      if (url.pathname === "/health") {
-        return json({
-          ok: true,
-          service: "aroman",
-          hasAgentQueue: !!env.AGENT_RUN_QUEUE,
-          hasD1: !!env.DB,
-        }, 200, headers);
-      }
       if (env.ASSETS && (request.method === "GET" || request.method === "HEAD")) return env.ASSETS.fetch(request);
       return json({ error: "Not found." }, 404, headers);
     } catch (error) {
-      return json({ error: error instanceof HttpError ? error.message : "Internal server error." }, error.status || 500, headers);
+      const status = error instanceof HttpError ? error.status : 500;
+      const requestId = crypto.randomUUID();
+      // Keep client errors concise, but retain safe server-side diagnostics so
+      // production-only D1/binding/crypto failures can be traced in Workers logs.
+      console.error("Aroman Worker request failed", {
+        requestId,
+        path: new URL(request.url).pathname,
+        status,
+        name: error instanceof Error ? error.name : "UnknownError",
+        message: error instanceof Error ? error.message : String(error),
+      });
+      return json({
+        error: error instanceof HttpError ? error.message : "Internal server error.",
+        requestId,
+      }, status, headers);
     }
   },
 
@@ -871,7 +1040,7 @@ export default {
             continue;
           }
           
-          const db = await env.DB.bind();
+          const db = env.DB;
           
           // Get run
           const run = await db.prepare("SELECT * FROM runs WHERE id = ?").bind(runId).first();
@@ -887,190 +1056,179 @@ export default {
             continue;
           }
           
-          // Mark as running
-          await db.prepare("UPDATE runs SET status = 'running', started_at = ? WHERE id = ?").bind(nowIso(), runId);
+          // Atomically claim this run; only one Queue/cron consumer may transition queued → running.
+          const claimTime = nowIso();
+          const claimed = await db.prepare("UPDATE runs SET status = 'running', started_at = ?, heartbeat_at = ?, error = NULL WHERE id = ? AND status = 'queued'").bind(claimTime, claimTime, runId).run();
+          if (!claimed.meta?.changes) {
+            console.log('Run already claimed:', runId);
+            message.ack();
+            continue;
+          }
           
           // Get config
           const configResult = await db.prepare("SELECT data FROM server_config LIMIT 1").first();
           const config = parseJson(configResult?.data, {});
           
-          const providerKeys = {
+          const providerKeys = Object.assign(Object.create(null), {
             miarouter: config.miarouterApiKey || env.MIAROUTER_API_KEY || '',
             coarena: config.coarenaApiKey || env.COARENA_API_KEY || '',
             openai: config.openaiApiKey || env.OPENAI_API_KEY || '',
             anthropic: config.anthropicApiKey || env.ANTHROPIC_API_KEY || '',
-          };
+          });
+          const providerConfigs = Object.assign(Object.create(null), DEFAULT_AGENT_PROVIDER_CONFIG);
+          // Prefer the signed-in account's encrypted vault keys and endpoint metadata for its own runs.
+          if (run.owner_id && run.owner_id !== 'system') {
+            const storedProviders = await db.prepare(
+              "SELECT provider_id,base_url,protocol,key_iv,key_ciphertext FROM providers WHERE account_id=?"
+            ).bind(run.owner_id).all();
+            for (const stored of storedProviders.results || []) {
+              providerKeys[stored.provider_id] = await decryptSecret(
+                { iv: stored.key_iv, ciphertext: stored.key_ciphertext }, env
+              );
+              providerConfigs[stored.provider_id] = { baseUrl: stored.base_url, protocol: stored.protocol };
+            }
+          }
           
-          if (!providerKeys.miarouter && !providerKeys.coarena && !providerKeys.openai && !providerKeys.anthropic) {
-            await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ? WHERE id = ?")
-              .bind('No provider API keys configured. Set MIAROUTER_API_KEY, COARENA_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY in Cloudflare Workers settings.', nowIso(), runId);
+          if (!Object.values(providerKeys).some(Boolean)) {
+            await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ?, heartbeat_at = NULL WHERE id = ?")
+              .bind('No provider API keys configured. Upload the provider key to the encrypted account vault in Settings.', nowIso(), runId).run();
             await addEvent(db, runId, 'run_failed', 'No provider API keys configured');
             message.ack();
             continue;
           }
           
-          // Process tasks
-          const tasks = (await db.prepare("SELECT * FROM tasks WHERE run_id = ? AND status = 'queued'").bind(runId).all()).results || [];
-          // A task dependency is satisfied when its dependency already finished, in this
-          // run or a previous one. The queued-task snapshot below never changes, so keep
-          // an explicit set instead of trusting stale row statuses.
-          const settledTaskIds = new Set(
-            (await db.prepare("SELECT id, status FROM tasks WHERE run_id = ?").bind(runId).all()).results
-              .filter((row) => row.status === "completed" || row.status === "skipped")
-              .map((row) => row.id),
-          );
+          // Process in dependency order. A dependent task is never skipped merely
+          // because its prerequisite happened to be inserted later in the payload.
+          const allTasks = (await db.prepare("SELECT * FROM tasks WHERE run_id = ?").bind(runId).all()).results || [];
+          const tasksById = new Map(allTasks.map((task) => [task.id, task]));
+          const statusById = new Map(allTasks.map((task) => [task.id, task.status]));
+          const pending = allTasks.filter((task) => task.status === "queued");
+          const orderedTasks = [];
+          const orderedTaskIds = new Set();
+          while (pending.length) {
+            const readyIndex = pending.findIndex((task) => parseJson(task.depends_on, []).every((dependencyId) => {
+              if (!statusById.has(dependencyId)) return true;
+              const state = statusById.get(dependencyId);
+              return state === "completed" || state === "failed" || state === "skipped" || state === "cancelled" || orderedTaskIds.has(dependencyId);
+            }));
+            if (readyIndex < 0) break;
+            const nextTask = pending.splice(readyIndex, 1)[0];
+            orderedTasks.push(nextTask);
+            orderedTaskIds.add(nextTask.id);
+          }
+
+          const completedResultsById = new Map(allTasks.filter((task) => task.status === "completed")
+            .map((task) => [task.id, parseJson(task.result, {})]));
           const agentsResult = (await db.prepare("SELECT * FROM agents WHERE run_id = ?").bind(runId).all()).results || [];
           const agents = {};
-          for (const a of agentsResult) {
-            agents[a.id] = {
-              ...a,
-              tools: parseJson(a.tools, []),
-            };
+          for (const agentRow of agentsResult) agents[agentRow.id] = { ...agentRow, tools: parseJson(agentRow.tools, []) };
+
+          let completedCount = allTasks.filter((task) => task.status === "completed").length;
+          let failedCount = allTasks.filter((task) => task.status === "failed").length;
+          let skippedCount = allTasks.filter((task) => task.status === "skipped").length;
+
+          // Cycles and references to unknown task IDs cannot ever become ready.
+          for (const task of pending) {
+            const errorText = "Task dependency graph contains a cycle or references a missing task.";
+            await db.prepare("UPDATE tasks SET status='failed',error=?,completed_at=? WHERE id=?")
+              .bind(errorText, nowIso(), task.id).run();
+            statusById.set(task.id, "failed");
+            await addEvent(db, runId, "task_failed", errorText, task.id);
+            failedCount++;
           }
-          
-          let completedCount = 0;
-          let failedCount = 0;
-          
-          // Process tasks with dependency handling
-          for (let i = 0; i < tasks.length; i++) {
-            const task = tasks[i];
-            
-            // Check if dependencies are met
-            const deps = parseJson(task.depends_on, []);
-            if (deps.length > 0) {
-              const depsMet = deps.every(depId => settledTaskIds.has(depId) || (tasks.find(t => t.id === depId)?.status === 'skipped'));
-              
-              if (!depsMet) {
-                // Skip this task - dependencies not met
-                await db.prepare(`
-                  UPDATE tasks SET status = 'skipped', error = ?, completed_at = ? WHERE id = ?
-                `).bind(`Dependencies not met: ${deps.join(', ')}`, nowIso(), task.id);
-                await addEvent(db, runId, 'task_skipped', `Task ${task.id} skipped: dependencies not met`, task.id);
-                settledTaskIds.add(task.id);
-                continue;
-              }
+
+          for (const task of orderedTasks) {
+            const liveRun = await db.prepare("SELECT status FROM runs WHERE id=?").bind(runId).first();
+            if (!liveRun || liveRun.status === "cancelled") break;
+
+            const dependencies = parseJson(task.depends_on, []);
+            if (!dependencies.every((dependencyId) => statusById.get(dependencyId) === "completed")) {
+              const errorText = `Dependencies did not complete successfully: ${dependencies.join(", ")}`;
+              await db.prepare("UPDATE tasks SET status='skipped',error=?,completed_at=? WHERE id=?")
+                .bind(errorText, nowIso(), task.id).run();
+              statusById.set(task.id, "skipped");
+              await addEvent(db, runId, "task_skipped", errorText, task.id);
+              skippedCount++;
+              continue;
             }
-            
-            // Skip if already processed
-            if (task.status !== 'queued') continue;
-            
-            // Try to execute task with retry
+
+            const startedAt = nowIso();
+            await db.prepare("UPDATE runs SET heartbeat_at=? WHERE id=?").bind(startedAt, runId).run();
+            await db.prepare("UPDATE tasks SET status='running',attempts=COALESCE(attempts,0)+1,error=NULL WHERE id=?")
+              .bind(task.id).run();
+            statusById.set(task.id, "running");
+            await addEvent(db, runId, "task_started", `Task ${task.id} started`, task.id);
+
+            // Dependency edges now pass real prerequisite outputs into downstream work.
+            const dependencyContext = dependencies.map((dependencyId) => {
+              const source = tasksById.get(dependencyId);
+              const saved = completedResultsById.get(dependencyId) || parseJson(source?.result, {});
+              const sourceAgent = agents[source?.agent_id]?.name || source?.agent_id || dependencyId;
+              const output = String(saved?.summary || saved?.result || "").slice(0, 12_000);
+              return output ? `### ${sourceAgent} — ${source?.objective || dependencyId}\n${output}` : "";
+            }).filter(Boolean).join("\n\n");
+
             let lastError = null;
             const maxRetries = 2;
-            
             for (let attempt = 0; attempt <= maxRetries; attempt++) {
               try {
-                const agent = agents[task.agent_id] || agents['agent-1'];
+                const agent = agents[task.agent_id] || agents[`${runId}:agent-1`];
                 if (!agent) throw new Error(`Agent not found: ${task.agent_id}`);
-                
-                const providerId = agent.provider_id || 'miarouter';
+                const providerId = agent.provider_id || "miarouter";
                 const apiKey = providerKeys[providerId];
-                if (!apiKey) throw new Error(`No API key for provider: ${providerId}. Configure it in Cloudflare Workers settings.`);
-                
-                // Build system prompt
-                const systemPrompt = `You are ${agent.name}, a ${agent.role || 'helpful assistant'}.\n\n${agent.description || ''}\n\nObjective:\n${task.objective || ''}\n\nInstructions:\n${task.instructions || ''}\n\n${task.constraints ? 'Constraints: ' + task.constraints : ''}\n\nOutput format: ${task.output_format || 'Provide a clear, concise response.'}`;
-                
-                // Call provider
-                let endpoint;
-                if (providerId === 'anthropic') {
-                  endpoint = 'https://api.anthropic.com/v1/messages';
-                } else if (providerId === 'miarouter') {
-                  endpoint = 'https://miarouter.online/v1/chat/completions';
-                } else if (providerId === 'coarena') {
-                  endpoint = 'https://coarena.ai/api/v1/chat/completions';
-                } else {
-                  endpoint = `https://${providerId}/v1/chat/completions`;
-                }
-                
-                const headers = {
-                  'content-type': 'application/json',
-                  ...(providerId === 'anthropic' 
-                    ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' } 
-                    : { authorization: `Bearer ${apiKey}` }),
-                };
-                
-                const payload = providerId === 'anthropic' ? {
-                  model: agent.model || 'claude-3-haiku',
-                  messages: [{ role: 'user', content: systemPrompt + '\n\n' + (task.objective || 'Execute this task.') }],
-                } : {
-                  model: agent.model || 'gpt-4o',
-                  messages: [
-                    { role: 'system', content: systemPrompt },
-                    { role: 'user', content: task.objective || task.description || 'Execute this task.' },
-                  ],
-                };
-                
-                const response = await fetch(endpoint, {
-                  method: 'POST',
-                  headers,
-                  body: JSON.stringify(payload),
-                });
-                
-                if (response.status === 401 || response.status === 403) {
-                  // Auth errors - don't retry
-                  const errorText = await readBoundedPrefix(response, 16384);
-                  throw new Error(`Authentication failed (HTTP ${response.status}): ${errorText}`);
-                }
-                
-                if (response.status >= 400) {
-                  const errorText = await readBoundedPrefix(response, 16384);
-                  throw new Error(`Provider error ${response.status}: ${errorText}`);
-                }
-                
-                const raw = await response.text();
-                let data;
-                try { data = JSON.parse(raw); } catch {
-                  throw Object.assign(new Error(`Provider returned HTTP ${response.status} with a non-JSON body (${raw.length} bytes); the gateway may be serving an error or login page.`), { retryable: false });
-                }
+                if (!apiKey) throw new Error(`No API key for provider: ${providerId}. Configure it in the encrypted account vault.`);
 
-                const text = providerId === 'anthropic' 
-                  ? data.content?.[0]?.text || ''
-                  : data.choices?.[0]?.message?.content || '';
-                
-                await db.prepare(`
-                  UPDATE tasks SET status = 'completed', result = ?, completed_at = ? WHERE id = ?
-                `).bind(JSON.stringify({
-                  taskId: task.id,
-                  agentId: task.agent_id,
-                  result: text,
-                  summary: text,
-                  completedAt: nowIso(),
-                  attempts: attempt + 1,
-                }), nowIso(), task.id);
-                
-                await addEvent(db, runId, 'task_complete', `Task ${task.id} completed`, task.id);
-                settledTaskIds.add(task.id);
+                const systemPrompt = `You are ${agent.name}, a ${agent.role || "helpful assistant"}.\n\n${agent.description || ""}\n\nObjective:\n${task.objective || ""}\n\nInstructions:\n${task.instructions || ""}\n\n${task.constraints ? "Constraints: " + task.constraints : ""}\n\nOutput format: ${task.output_format || "Provide a clear, concise response."}`;
+                const objective = [
+                  task.objective || task.description || "Execute this task.",
+                  dependencyContext ? `\n\n## Completed prerequisite-agent results\nUse these results as project context; verify consistency and resolve conflicts explicitly.\n\n${dependencyContext}` : "",
+                ].join("");
+
+                const resultText = await callServerAgentWithTools({
+                  providerId, providerConfig: providerConfigs[providerId], apiKey, agent, systemPrompt, objective, env,
+                  providerKeys, db, runId, taskId: task.id,
+                });
+                const completedAt = nowIso();
+                const record = JSON.stringify({
+                  taskId: task.id.startsWith(`${runId}:`) ? task.id.slice(runId.length + 1) : task.id,
+                  agentId: task.agent_id.startsWith(`${runId}:`) ? task.agent_id.slice(runId.length + 1) : task.agent_id,
+                  result: resultText, summary: resultText, completedAt, attempts: attempt + 1,
+                });
+                await db.prepare("UPDATE tasks SET status='completed',result=?,completed_at=?,error=NULL WHERE id=?")
+                  .bind(record, completedAt, task.id).run();
+                await db.prepare("UPDATE runs SET heartbeat_at=? WHERE id=?").bind(completedAt, runId).run();
+                statusById.set(task.id, "completed");
+                completedResultsById.set(task.id, parseJson(record, {}));
+                await addEvent(db, runId, "task_complete", `Task ${task.id} completed`, task.id);
                 completedCount++;
-                break; // Success - exit retry loop
-              } catch (err) {
-                lastError = err;
-                console.error(`Task ${task.id} attempt ${attempt + 1} failed:`, err.message);
-                
-                // Don't retry auth errors
-                if (err.message.includes('Authentication failed') || err.message.includes('401') || err.message.includes('403')) {
-                  break;
-                }
-                
-                // Wait before retry (exponential backoff)
-                if (attempt < maxRetries) {
-                  await new Promise(resolve => setTimeout(resolve, 1000 * Math.pow(2, attempt)));
-                }
+                lastError = null;
+                break;
+              } catch (error) {
+                lastError = error;
+                console.error(`Task ${task.id} attempt ${attempt + 1} failed:`, error?.message || error);
+                if (/Authentication failed|HTTP 401|HTTP 403|No API key/i.test(String(error?.message || error))) break;
+                if (attempt < maxRetries) await new Promise((resolve) => setTimeout(resolve, 1000 * (2 ** attempt)));
               }
             }
-            
-            // If all retries failed
             if (lastError) {
-              await db.prepare(`
-                UPDATE tasks SET status = 'failed', error = ? WHERE id = ?
-              `).bind(lastError.message, task.id);
-              await addEvent(db, runId, 'task_failed', `Task ${task.id} failed: ${lastError.message}`, task.id);
+              const errorText = String(lastError?.message || lastError).slice(0, 1000);
+              await db.prepare("UPDATE tasks SET status='failed',error=?,completed_at=? WHERE id=?")
+                .bind(errorText, nowIso(), task.id).run();
+              statusById.set(task.id, "failed");
+              await addEvent(db, runId, "task_failed", `Task ${task.id} failed: ${errorText}`, task.id);
               failedCount++;
             }
           }
-          
+
+          const latestRun = await db.prepare("SELECT status FROM runs WHERE id=?").bind(runId).first();
+          if (latestRun?.status === "cancelled") {
+            await db.prepare("UPDATE runs SET heartbeat_at=NULL WHERE id=?").bind(runId).run();
+            message.ack();
+            continue;
+          }
+
           // Update run status
-          const totalTasks = tasks.length;
-          const skippedCount = totalTasks - completedCount - failedCount;
+          const totalTasks = allTasks.length;
           
           let newStatus;
           let statusMessage;
@@ -1093,7 +1251,7 @@ export default {
           }
           
           await db.prepare("UPDATE runs SET status = ?, completed_at = ? WHERE id = ?")
-            .bind(newStatus, nowIso(), runId);
+            .bind(newStatus, nowIso(), runId).run();
           
           const completedTasks = (await db.prepare("SELECT result FROM tasks WHERE run_id = ? AND status = 'completed'").bind(runId).all()).results || [];
           const summary = completedTasks.length > 0
@@ -1114,13 +1272,13 @@ export default {
           });
           
           await db.prepare("UPDATE runs SET result = ? WHERE id = ?")
-            .bind(result, runId);
+            .bind(result, runId).run();
           
           await addEvent(db, runId, 'run_complete', statusMessage);
           
           await db.prepare(`
-            UPDATE runs SET status = ?, result = ?, completed_at = ? WHERE id = ?
-          `).bind(newStatus, result, nowIso(), runId);
+            UPDATE runs SET status = ?, result = ?, completed_at = ?, heartbeat_at = NULL WHERE id = ?
+          `).bind(newStatus, result, nowIso(), runId).run();
           
           message.ack();
           continue;
@@ -1130,11 +1288,31 @@ export default {
         await runJob(message.body?.id, env);
         message.ack();
       } catch (error) {
-        if (message.attempts >= 3) {
-          message.ack();
-        } else {
-          message.retry({ delaySeconds: Math.min(30, 5 * message.attempts) });
+        if (message.body?.type === 'run' && message.body.runId && env.DB) {
+          const terminal = message.attempts >= 3;
+          const status = terminal ? 'failed' : 'queued';
+          if (!terminal) {
+            // The run-level retry may redeliver the message after an unexpected
+            // worker error. Re-queue only in-flight tasks; completed results remain
+            // durable checkpoints and are never executed again.
+            await env.DB.prepare(
+              "UPDATE tasks SET status='queued',error=NULL,completed_at=NULL WHERE run_id=? AND status='running'"
+            ).bind(message.body.runId).run().catch((dbError) => {
+              console.error('Could not reset interrupted task state:', dbError);
+            });
+          }
+          await env.DB.prepare(
+            "UPDATE runs SET status = ?, error = ?, completed_at = ?, heartbeat_at = NULL WHERE id = ? AND status = 'running'"
+          ).bind(status, String(error?.message || error).slice(0, 1000), terminal ? nowIso() : null, message.body.runId).run().catch((dbError) => {
+            console.error('Could not persist failed agent run state:', dbError);
+          });
+          await addEvent(env.DB, message.body.runId, terminal ? "run_failed" : "run_requeued",
+            terminal ? "Run failed after all queue attempts." : "Worker error; unfinished tasks returned to the queue.").catch((dbError) => {
+            console.error('Could not persist run retry event:', dbError);
+          });
         }
+        if (message.attempts >= 3) message.ack();
+        else message.retry({ delaySeconds: Math.min(30, 5 * message.attempts) });
       }
     }
   },
@@ -1150,87 +1328,147 @@ export default {
     const cleanupOnly = event.cron === "0 3 * * *";
 
     if (!cleanupOnly) {
+      // If an isolate was terminated during a provider request, recover stale runs
+      // from their last heartbeat and retain all completed task checkpoints.
+      const staleBefore = new Date(Date.now() - 10 * 60_000).toISOString();
+      const staleRuns = (await db.prepare(
+        "SELECT id FROM runs WHERE status='running' AND COALESCE(heartbeat_at,started_at) < ? ORDER BY COALESCE(heartbeat_at,started_at) ASC LIMIT 10"
+      ).bind(staleBefore).all()).results || [];
+      for (const stale of staleRuns) {
+        const recovered = await db.prepare(
+          "UPDATE runs SET status='queued',error='Recovered after worker interruption; completed task checkpoints were preserved.',heartbeat_at=NULL WHERE id=? AND status='running' AND COALESCE(heartbeat_at,started_at) < ?"
+        ).bind(stale.id, staleBefore).run();
+        if (recovered.meta?.changes) {
+          await db.prepare("UPDATE tasks SET status='queued',error=NULL,completed_at=NULL WHERE run_id=? AND status='running'")
+            .bind(stale.id).run();
+          await addEvent(db, stale.id, "run_recovered", "Recovered after a worker interruption; resuming unfinished tasks.");
+        }
+      }
+
       const runs = (await db.prepare("SELECT id FROM runs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 10").all()).results || [];
       for (const run of runs) {
         console.log("Processing queued run via cron:", run.id);
-        await db.prepare("UPDATE runs SET status = 'running', started_at = ? WHERE id = ? AND status = 'queued'").bind(nowIso(), run.id).run();
+        const claimTime = nowIso();
+        const claimed = await db.prepare("UPDATE runs SET status = 'running', started_at = ?, heartbeat_at = ?, error = NULL WHERE id = ? AND status = 'queued'").bind(claimTime, claimTime, run.id).run();
+        if (!claimed.meta?.changes) continue;
         try {
           const runData = await db.prepare("SELECT * FROM runs WHERE id = ?").bind(run.id).first();
           if (!runData || runData.status !== "running") continue;
 
           const configResult = await db.prepare("SELECT data FROM server_config LIMIT 1").first();
           const config = parseJson(configResult?.data, {});
-          const providerKeys = {
+          const providerKeys = Object.assign(Object.create(null), {
             miarouter: config.miarouterApiKey || env.MIAROUTER_API_KEY || "",
             coarena: config.coarenaApiKey || env.COARENA_API_KEY || "",
             openai: config.openaiApiKey || env.OPENAI_API_KEY || "",
             anthropic: config.anthropicApiKey || env.ANTHROPIC_API_KEY || "",
-          };
-          if (!providerKeys.miarouter && !providerKeys.coarena && !providerKeys.openai && !providerKeys.anthropic) {
-            await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ? WHERE id = ?")
+          });
+          const providerConfigs = Object.assign(Object.create(null), DEFAULT_AGENT_PROVIDER_CONFIG);
+          // Prefer the signed-in account's encrypted vault keys and endpoint metadata for its own runs.
+          if (runData.owner_id && runData.owner_id !== 'system') {
+            const storedProviders = await db.prepare(
+              "SELECT provider_id,base_url,protocol,key_iv,key_ciphertext FROM providers WHERE account_id=?"
+            ).bind(runData.owner_id).all();
+            for (const stored of storedProviders.results || []) {
+              providerKeys[stored.provider_id] = await decryptSecret(
+                { iv: stored.key_iv, ciphertext: stored.key_ciphertext }, env
+              );
+              providerConfigs[stored.provider_id] = { baseUrl: stored.base_url, protocol: stored.protocol };
+            }
+          }
+          if (!Object.values(providerKeys).some(Boolean)) {
+            await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ?, heartbeat_at = NULL WHERE id = ?")
               .bind("No provider API keys configured", nowIso(), run.id).run();
             continue;
           }
 
-          const tasks = (await db.prepare("SELECT * FROM tasks WHERE run_id = ? AND status = 'queued'").bind(run.id).all()).results || [];
+          const allTasks = (await db.prepare("SELECT * FROM tasks WHERE run_id = ?").bind(run.id).all()).results || [];
+          const tasks = allTasks.filter((task) => task.status === 'queued');
           const agentsResult = (await db.prepare("SELECT * FROM agents WHERE run_id = ?").bind(run.id).all()).results || [];
           const agents = {};
           for (const a of agentsResult) agents[a.id] = { ...a, tools: parseJson(a.tools, []) };
 
-          let completedCount = 0;
-          let failedCount = 0;
-          for (const task of tasks) {
+          let completedCount = allTasks.filter((task) => task.status === 'completed').length;
+          let failedCount = allTasks.filter((task) => task.status === 'failed').length;
+          const taskById = new Map(allTasks.map((task) => [task.id, task]));
+          const resultById = new Map(allTasks.filter((task) => task.status === "completed")
+            .map((task) => [task.id, parseJson(task.result, {})]));
+          const stateById = new Map(allTasks.map((task) => [task.id, task.status]));
+          const pendingTasks = [...tasks];
+          const orderedTasks = [];
+          const orderedTaskIds = new Set();
+          while (pendingTasks.length) {
+            const index = pendingTasks.findIndex((task) => parseJson(task.depends_on, []).every((dependencyId) => {
+              if (!stateById.has(dependencyId)) return true;
+              return ["completed", "failed", "skipped", "cancelled"].includes(stateById.get(dependencyId)) || orderedTaskIds.has(dependencyId);
+            }));
+            if (index < 0) break;
+            const nextTask = pendingTasks.splice(index, 1)[0];
+            orderedTasks.push(nextTask);
+            orderedTaskIds.add(nextTask.id);
+          }
+          for (const task of pendingTasks) {
+            await db.prepare("UPDATE tasks SET status='failed',error=?,completed_at=? WHERE id=?")
+              .bind("Task dependency graph contains a cycle.", nowIso(), task.id).run();
+            stateById.set(task.id, "failed");
+            failedCount++;
+          }
+          for (const task of orderedTasks) {
+            const liveRun = await db.prepare("SELECT status FROM runs WHERE id=?").bind(run.id).first();
+            if (!liveRun || liveRun.status === "cancelled") break;
+            const dependencies = parseJson(task.depends_on, []);
+            if (!dependencies.every((dependencyId) => stateById.get(dependencyId) === "completed")) {
+              await db.prepare("UPDATE tasks SET status='skipped',error=?,completed_at=? WHERE id=?")
+                .bind(`Dependencies did not complete successfully: ${dependencies.join(", ")}`, nowIso(), task.id).run();
+              stateById.set(task.id, "skipped");
+              continue;
+            }
+            await db.prepare("UPDATE runs SET heartbeat_at=? WHERE id=?").bind(nowIso(), run.id).run();
+            await db.prepare("UPDATE tasks SET status='running',attempts=COALESCE(attempts,0)+1,error=NULL WHERE id=?").bind(task.id).run();
             try {
-              const agent = agents[task.agent_id] || agents["agent-1"];
+              const agent = agents[task.agent_id] || agents[`${run.id}:agent-1`];
               if (!agent) throw new Error(`Agent not found: ${task.agent_id}`);
               const providerId = agent.provider_id || "miarouter";
               const apiKey = providerKeys[providerId];
               if (!apiKey) throw new Error(`No API key for provider: ${providerId}`);
 
               const systemPrompt = `You are ${agent.name}, a ${agent.role || "helpful assistant"}.\n${agent.description || ""}\n${task.objective || ""}\n${task.instructions || ""}\n${task.constraints ? "Constraints: " + task.constraints : ""}\nOutput format: ${task.output_format || "Provide a clear, concise response."}`;
-              let endpoint;
-              if (providerId === "anthropic") endpoint = "https://api.anthropic.com/v1/messages";
-              else if (providerId === "miarouter") endpoint = "https://miarouter.online/v1/chat/completions";
-              else if (providerId === "coarena") endpoint = "https://coarena.ai/api/v1/chat/completions";
-              else endpoint = `https://${providerId}/v1/chat/completions`;
-              const headers = {
-                "content-type": "application/json",
-                ...(providerId === "anthropic" ? { "x-api-key": apiKey, "anthropic-version": "2023-06-01" } : { authorization: `Bearer ${apiKey}` }),
-              };
-              const payload = providerId === "anthropic" ? {
-                model: agent.model || "claude-3-haiku",
-                messages: [{ role: "user", content: systemPrompt + "\n\n" + (task.objective || "Execute this task.") }],
-              } : {
-                model: agent.model || "gpt-4o",
-                messages: [
-                  { role: "system", content: systemPrompt },
-                  { role: "user", content: task.objective || task.description || "Execute this task." },
-                ],
-              };
-              const response = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify(payload) });
-              if (response.status >= 400) {
-                const errorText = await readBoundedPrefix(response, 16384);
-                throw new Error(`Provider error ${response.status}: ${errorText}`);
-              }
-              const raw = await response.text();
-              let data;
-              try { data = JSON.parse(raw); } catch {
-                throw Object.assign(new Error(`Provider returned HTTP ${response.status} with a non-JSON body (${raw.length} bytes); the gateway may be serving an error or login page.`), { retryable: false });
-              }
-
-              const text = providerId === "anthropic" ? data.content?.[0]?.text || "" : data.choices?.[0]?.message?.content || "";
+              const dependencyContext = dependencies.map((dependencyId) => {
+                const source = taskById.get(dependencyId);
+                const stored = resultById.get(dependencyId) || parseJson(source?.result, {});
+                const output = String(stored?.summary || stored?.result || "").slice(0, 12_000);
+                return output ? `### ${source?.objective || dependencyId}\n${output}` : "";
+              }).filter(Boolean).join("\n\n");
+              const objective = [task.objective || task.description || "Execute this task.",
+                dependencyContext ? `\n\n## Completed prerequisite-agent results\n${dependencyContext}` : ""].join("");
+              const text = await callServerAgentWithTools({
+                providerId, providerConfig: providerConfigs[providerId], apiKey, agent, systemPrompt, objective, env,
+                providerKeys, db, runId: run.id, taskId: task.id,
+              });
+              const completedAt = nowIso();
+              const storedResult = { taskId: task.id, agentId: task.agent_id, result: text, summary: text, completedAt };
               await db.prepare("UPDATE tasks SET status = 'completed', result = ?, completed_at = ? WHERE id = ?")
-                .bind(JSON.stringify({ taskId: task.id, agentId: task.agent_id, result: text, summary: text, completedAt: nowIso() }), nowIso(), task.id).run();
+                .bind(JSON.stringify(storedResult), completedAt, task.id).run();
+              resultById.set(task.id, storedResult);
+              stateById.set(task.id, "completed");
+              await db.prepare("UPDATE runs SET heartbeat_at=? WHERE id=?").bind(nowIso(), run.id).run();
               completedCount++;
             } catch (err) {
-              await db.prepare("UPDATE tasks SET status = 'failed', error = ? WHERE id = ?")
-                .bind(err.message, task.id).run();
+              await db.prepare("UPDATE tasks SET status = 'failed', error = ?, completed_at = ? WHERE id = ?")
+                .bind(String(err.message || err).slice(0, 1000), nowIso(), task.id).run();
+              stateById.set(task.id, "failed");
               failedCount++;
             }
           }
 
-          const totalTasks = tasks.length;
-          const newStatus = totalTasks > 0 && completedCount === totalTasks && failedCount === 0
+          const latestRunStatus = await db.prepare("SELECT status FROM runs WHERE id=?").bind(run.id).first();
+          if (latestRunStatus?.status === "cancelled") {
+            await db.prepare("UPDATE runs SET heartbeat_at=NULL WHERE id=?").bind(run.id).run();
+            continue;
+          }
+          const totalTasks = allTasks.length;
+          const skippedCount = [...stateById.values()].filter((status) => status === "skipped").length;
+          const newStatus = totalTasks > 0 && completedCount + failedCount + skippedCount === totalTasks && failedCount === 0
             ? "completed"
             : completedCount > 0 ? "partial" : "failed";
           const completedTasks = (await db.prepare("SELECT result FROM tasks WHERE run_id = ? AND status = 'completed'").bind(run.id).all()).results || [];
@@ -1243,11 +1481,12 @@ export default {
             summary,
             stats: { total: totalTasks, completed: completedCount, failed: failedCount },
           });
-          await db.prepare("UPDATE runs SET status = ?, result = ?, completed_at = ? WHERE id = ?")
-            .bind(newStatus, result, nowIso(), run.id).run();
+          const finishedAt = nowIso();
+          await db.prepare("UPDATE runs SET status = ?, result = ?, completed_at = ?, heartbeat_at = NULL WHERE id = ?")
+            .bind(newStatus, result, finishedAt, run.id).run();
         } catch (err) {
           console.error("Error processing run:", err);
-          await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ? WHERE id = ?")
+          await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ?, heartbeat_at = NULL WHERE id = ?")
             .bind(err.message, nowIso(), run.id).run();
         }
       }

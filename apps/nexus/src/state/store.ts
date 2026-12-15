@@ -37,7 +37,7 @@ export interface State {
   storageError?: string;
   persistenceError?: string;
   /** Status of the optional account-backed workspace sync. */
-  backendSync?: { status: "syncing" | "synced" | "conflict" | "error" | "offline"; version: number; error?: string };
+  backendSync?: { status: "connecting" | "reconnecting" | "syncing" | "synced" | "conflict" | "error"; version: number; error?: string };
   toast?: { id: number; text: string; kind: "info" | "error" | "ok" };
 }
 
@@ -566,13 +566,30 @@ async function loadWorkspace() {
   if (!projects[settings.activeProjectId]) settings.activeProjectId = Object.keys(projects)[0];
   // recover from an interrupted session: nothing can still be running or streaming
   const runs = (loaded.runs ?? {}) as M<Run>;
-  for (const r of Object.values(runs)) if (r.status === "running") {
+  for (const r of Object.values(runs)) if (r.status === "running" && !r.serverRunId) {
+    // A browser-owned run cannot continue after the tab is destroyed.
     runs[r.id] = { ...r, status: "cancelled", endedAt: Date.now(), tasks: Object.fromEntries(Object.entries(r.tasks).map(([k, t]) => [k, ["completed", "failed", "skipped", "cancelled"].includes(t.status) ? t : { ...t, status: "cancelled" as const }])) };
     dirty.set("runs", { put: (dirty.get("runs")?.put ?? new Set()).add(r.id), del: new Set() });
   }
-  for (const c of Object.values((loaded.conversations ?? {}) as M<Conversation>)) if (c.messages.some((m) => m.streaming)) {
-    (loaded.conversations as M<Conversation>)[c.id] = { ...c, messages: c.messages.map((m) => (m.streaming ? { ...m, streaming: false, notice: "Interrupted" } : m)) };
-    dirty.set("conversations", { put: (dirty.get("conversations")?.put ?? new Set()).add(c.id), del: new Set() });
+  for (const c of Object.values((loaded.conversations ?? {}) as M<Conversation>)) {
+    const recoveredMessages = c.messages.map((m) => {
+      if (m.serverRunId) {
+        return {
+          ...m,
+          streaming: false,
+          executionMode: "server" as const,
+          serverRunStatus: m.serverRunStatus ?? "running",
+          notice: m.serverRunStatus && ["completed", "partial", "failed", "cancelled", "error"].includes(m.serverRunStatus)
+            ? m.notice
+            : "Running on the server; reconnecting…",
+        };
+      }
+      return m.streaming ? { ...m, streaming: false, notice: "Interrupted" } : m;
+    });
+    if (recoveredMessages.some((message, index) => message !== c.messages[index])) {
+      (loaded.conversations as M<Conversation>)[c.id] = { ...c, messages: recoveredMessages };
+      dirty.set("conversations", { put: (dirty.get("conversations")?.put ?? new Set()).add(c.id), del: new Set() });
+    }
   }
   // Built-in skills ship installed: they are the app's own knowledge, written here,
   // reviewed here. Imported skills are the ones that need inspecting first.

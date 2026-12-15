@@ -11,8 +11,8 @@ After the one-time dashboard setup below, every push to `main` automatically tes
 ### A. Create the Cloudflare resources in the dashboard
 
 1. In Cloudflare, create a D1 database named `aroman-backend-db`. Copy its database ID.
-2. Create two Queues named `aroman-jobs` and `aroman-jobs-dlq`.
-3. Open **Workers & Pages → aroman → Settings → Variables and Secrets**. Add these as **Secret** values: `AROMAN_BACKEND_TOKEN` and `PROVIDER_ENCRYPTION_KEY`. Use a password manager to generate each as 64 random hexadecimal characters (`0-9`, `a-f`). `PROVIDER_ENCRYPTION_KEY` protects provider keys plus workspace and job content in D1; losing it makes that encrypted data unrecoverable. Never add these values to GitHub source code or frontend variables.
+2. Create three Queues named `aroman-jobs`, `aroman-jobs-dlq`, and `agent-run-queue`. The first pair handles provider jobs and its dead-letter queue; `agent-run-queue` delivers Agent Studio runs to the Worker consumer.
+3. Open **Workers & Pages → aroman → Settings → Variables and Secrets**. Add these as **Secret** values: `AROMAN_BACKEND_TOKEN` and `PROVIDER_ENCRYPTION_KEY`. Signed-in users can store provider keys in the app's encrypted account vault; background Agent Studio runs decrypt those keys server-side, without exposing them to the browser. Use a password manager to generate each as 64 random hexadecimal characters (`0-9`, `a-f`). `PROVIDER_ENCRYPTION_KEY` protects provider keys plus workspace and job content in D1; losing it makes that encrypted data unrecoverable. Never add these values to GitHub source code or frontend variables.
 
 If the Worker is not present in the dashboard yet, first deploy it once through the existing Cloudflare flow or create the Worker named `aroman`, then add the secrets. The user already has a Worker at the intended URL, so it should be available there.
 
@@ -22,17 +22,14 @@ If the Worker is not present in the dashboard yet, first deploy it once through 
 2. In GitHub, open this repository's **Settings → Secrets and variables → Actions**.
 3. Add a repository **secret** named `CLOUDFLARE_API_TOKEN` and paste the token.
 4. Add repository **variables** named `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_D1_DATABASE_ID`. Find the account ID in Cloudflare's account overview and use the D1 database ID copied in step A.
-5. Add the MiaRouter API key as a repository **secret** named `My_API`.
 
-The deployment workflow transfers `My_API` directly into the Cloudflare Worker as `MIAROUTER_API_KEY` using Wrangler's secret API. It is never put in the frontend bundle or printed in logs. Aroman's background agent jobs already read `MIAROUTER_API_KEY` from the Worker environment. Updating `My_API` and rerunning the deployment updates the Worker secret. This server-side key is for background agent jobs; browser-direct provider calls still use the key saved in the Aroman Providers view.
-
-All credentials stay in GitHub Actions Secrets or Cloudflare Worker Secrets; never put them in source files or the website.
+The token stays in GitHub Actions Secrets; never put it in a source file or the website.
 
 ### C. Start automatic deployment
 
 Merge this workflow and configuration to `main` (or use **Actions → Deploy Aroman to Cloudflare Worker → Run workflow**). In GitHub, open **Actions** and watch **Deploy Aroman to Cloudflare Worker**. When it finishes successfully, it will update `https://aroman.altiora-ir.workers.dev` to serve both the frontend and API.
 
-Open the site and go to **Settings → Personal account & workspace**. When served from this combined Worker, the app detects the colocated `/health` endpoint and fills in its own origin as the backend URL automatically (including on a custom domain). It then creates a private anonymous workspace and syncs it to D1 without signup. If the frontend is hosted separately, set **Backend URL** to the Worker URL and add that frontend's exact origin to `CORS_ORIGINS` in `wrangler.toml`. Create an account only when you want cross-device sync. The Worker always allows its own same-origin requests; `CORS_ORIGINS` controls only additional cross-origin frontend origins.
+Open the site and go to **Settings → Personal account & workspace**. When served from this combined Worker, the app detects the colocated `/health` endpoint and fills in its own origin as the backend URL automatically (including on a custom domain). It then creates a private anonymous workspace and syncs it to D1 without signup. The GitHub Pages project at `https://mrosram.github.io/Api/` automatically discovers this Worker and uses its restricted provider relay; its origin is included in `CORS_ORIGINS`. For any other separately hosted frontend, set **Backend URL** to the Worker URL and add that frontend's exact origin (scheme + host, no path) to `CORS_ORIGINS` in `wrangler.toml`. Create an account only when you want cross-device sync. The Worker always allows its own same-origin requests; `CORS_ORIGINS` controls only additional cross-origin frontend origins.
 
 If the Action fails, open that run in GitHub **Actions** and read the first red step. The most common causes are a missing GitHub variable/secret, a wrong D1 ID, or a missing queue. No terminal is needed to correct those values; edit them in GitHub or Cloudflare dashboard and re-run the workflow.
 

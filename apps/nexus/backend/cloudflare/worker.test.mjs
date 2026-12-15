@@ -1,17 +1,14 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import worker from "./worker.mjs";
+import worker, { agentProviderEndpoint } from "./worker.mjs";
 
 class MemoryD1 {
-  bind() { return this; }
   constructor() { this.accounts = []; this.sessions = []; this.workspaces = new Map(); this.anonymousWorkspaces = new Map(); this.providers = new Map(); this.jobs = new Map(); this.runs = new Map(); this.tasks = []; this.agents = []; this.events = []; this.attempts = []; this.blobChunks = new Map(); }
   prepare(sql) {
     const db = this;
     return {
       args: [],
       bind(...args) { this.args = args; return this; },
-      // Cloudflare's D1PreparedStatement is thenable: `await db.prepare(sql)` runs it.
-      then(resolve, reject) { return this.run().then(resolve, reject); },
       async first() {
         const a = this.args;
         if (sql.includes("COUNT(*) AS n FROM auth_attempts")) return { n: db.attempts.filter((x) => x.ipHash === a[0] && x.createdAt > a[1]).length };
@@ -29,6 +26,30 @@ class MemoryD1 {
         if (sql.includes("SELECT version FROM workspaces")) return db.workspaces.has(a[0]) ? { version: db.workspaces.get(a[0]).version } : null;
         if (sql.includes("SELECT workspace_json,version FROM workspaces")) return db.workspaces.get(a[0]) || null;
         if (sql.includes("SELECT base_url,protocol,key_iv,key_ciphertext FROM providers")) return db.providers.get(`${a[0]}:${a[1]}`) || null;
+        if (sql.includes("SELECT id FROM runs WHERE id = ? AND owner_id = ?")) {
+          const row = db.runs.get(a[0]);
+          return row?.owner_id === a[1] ? { id: row.id } : null;
+        }
+        if (sql.includes("SELECT id FROM runs WHERE id = ?")) {
+          const row = db.runs.get(a[0]);
+          return row ? { id: row.id } : null;
+        }
+        if (sql.includes("SELECT id,status FROM runs WHERE id = ? AND owner_id = ?")) {
+          const row = db.runs.get(a[0]);
+          return row?.owner_id === a[1] ? { id: row.id, status: row.status } : null;
+        }
+        if (sql.includes("SELECT id,status FROM runs WHERE id = ?")) {
+          const row = db.runs.get(a[0]);
+          return row ? { id: row.id, status: row.status } : null;
+        }
+        if (sql.includes("SELECT status FROM runs WHERE id=?")) {
+          const row = db.runs.get(a[0]);
+          return row ? { status: row.status } : null;
+        }
+        if (sql.includes("SELECT * FROM runs WHERE id = ? AND owner_id = ?")) {
+          const row = db.runs.get(a[0]);
+          return row?.owner_id === a[1] ? row : null;
+        }
         if (sql.includes("SELECT * FROM runs WHERE id = ?")) return db.runs.get(a[0]) || null;
         if (sql.includes("SELECT * FROM jobs WHERE id=?")) return db.jobs.get(a[0]) || null;
         if (sql.includes("SELECT attempts FROM jobs WHERE id=?")) return db.jobs.has(a[0]) ? { attempts: db.jobs.get(a[0]).attempts } : null;
@@ -64,15 +85,46 @@ class MemoryD1 {
           db.workspaces.set(a[1], { ...old, workspace_json: a[0] });
           return { meta: { changes: 1 } };
         }
-        if (sql.includes("INSERT INTO tasks")) { db.tasks.push({ id: a[0], run_id: a[1], agent_id: a[2], objective: a[3], depends_on: a[8], status: "queued" }); return { meta: { changes: 1 } }; }
+        if (sql.includes("INSERT INTO tasks")) { db.tasks.push({ id: a[0], run_id: a[1], agent_id: a[2], objective: a[3], description: a[4], instructions: a[5], constraints: a[6], output_format: a[7], depends_on: a[8], status: "queued", attempts: 0, result: null, error: null }); return { meta: { changes: 1 } }; }
         if (sql.includes("INSERT INTO agents")) { db.agents.push({ id: a[0], run_id: a[1], name: a[2], role: a[3], description: a[4], model: a[5], provider_id: a[6], tools: a[7] }); return { meta: { changes: 1 } }; }
         if (sql.includes("INSERT INTO runs")) {
-          db.runs.set(a[0], { id: a[0], owner_id: a[1], project_id: a[2], objective: a[3], description: a[4], instructions: a[5], constraints: a[6], output_format: a[7], webhook_url: a[8], status: "queued", created_at: a[9], started_at: null, completed_at: null, result: null });
+          db.runs.set(a[0], { id: a[0], owner_id: a[1], project_id: a[2], objective: a[3], description: a[4], instructions: a[5], constraints: a[6], output_format: a[7], webhook_url: a[8], status: "queued", created_at: a[9], started_at: null, heartbeat_at: null, completed_at: null, result: null });
           return { meta: { changes: 1 } };
         }
-        if (sql.includes("UPDATE runs SET status = ?, result = ?, completed_at = ?")) { const row = db.runs.get(a[3]); if (row) { row.status = a[0]; row.result = a[1]; row.completed_at = a[2]; } return { meta: { changes: row ? 1 : 0 } }; }
+        if (sql.includes("UPDATE runs SET status = 'running'")) {
+          const runId = a.length > 2 ? a[2] : a[1];
+          const row = db.runs.get(runId);
+          if (!row || row.status !== "queued") return { meta: { changes: 0 } };
+          row.status = "running"; row.started_at = a[0];
+          if (a.length > 2) row.heartbeat_at = a[1];
+          return { meta: { changes: 1 } };
+        }
+        if (sql.includes("UPDATE runs SET heartbeat_at=?")) {
+          const row = db.runs.get(a[1]); if (row) row.heartbeat_at = a[0];
+          return { meta: { changes: row ? 1 : 0 } };
+        }
+        if (sql.includes("UPDATE runs SET status='cancelled'")) {
+          const row = db.runs.get(a[1]); if (row) { row.status = "cancelled"; row.completed_at = a[0]; row.heartbeat_at = null; }
+          return { meta: { changes: row ? 1 : 0 } };
+        }
+        if (sql.includes("UPDATE runs SET status='queued'")) {
+          const row = db.runs.get(a[0]); if (row?.status === "running") { row.status = "queued"; row.error = a[1] || null; row.heartbeat_at = null; }
+          return { meta: { changes: row?.status === "queued" ? 1 : 0 } };
+        }
+        if (sql.includes("UPDATE runs SET status = ?, error = ?, completed_at = ?, heartbeat_at = NULL")) {
+          const row = db.runs.get(a[3]);
+          if (row && row.status === "running") { row.status = a[0]; row.error = a[1]; row.completed_at = a[2]; row.heartbeat_at = null; }
+          return { meta: { changes: row ? 1 : 0 } };
+        }
+        if (sql.includes("UPDATE runs SET status = ?, result = ?, completed_at = ?")) { const row = db.runs.get(a[3]); if (row) { row.status = a[0]; row.result = a[1]; row.completed_at = a[2]; row.heartbeat_at = null; } return { meta: { changes: row ? 1 : 0 } }; }
         if (sql.includes("UPDATE runs SET status = ?")) { const row = db.runs.get(a[2]); if (row) { row.status = a[0]; row.started_at = a[1]; } return { meta: { changes: row ? 1 : 0 } }; }
         if (sql.includes("UPDATE runs SET result = ? WHERE id = ?")) { const row = db.runs.get(a[1]); if (row) row.result = a[0]; return { meta: { changes: row ? 1 : 0 } }; }
+        if (sql.includes("UPDATE tasks SET status='running'")) { const row = db.tasks.find((t) => t.id === a[0]); if (row) { row.status = "running"; row.attempts = (row.attempts || 0) + 1; row.error = null; } return { meta: { changes: row ? 1 : 0 } }; }
+        if (sql.includes("UPDATE tasks SET status='queued'")) { const rows = db.tasks.filter((t) => t.run_id === a[0] && t.status === "running"); rows.forEach((row) => { row.status = "queued"; row.error = null; }); return { meta: { changes: rows.length } }; }
+        if (sql.includes("UPDATE tasks SET status='cancelled'")) { const rows = db.tasks.filter((t) => t.run_id === a[1] && ["queued", "running"].includes(t.status)); rows.forEach((row) => { row.status = "cancelled"; }); return { meta: { changes: rows.length } }; }
+        if (sql.includes("UPDATE tasks SET status='skipped'")) { const row = db.tasks.find((t) => t.id === a[2]); if (row) { row.status = "skipped"; row.error = a[0]; row.completed_at = a[1]; } return { meta: { changes: row ? 1 : 0 } }; }
+        if (sql.includes("UPDATE tasks SET status='completed'")) { const row = db.tasks.find((t) => t.id === a[2]); if (row) { row.status = "completed"; row.result = a[0]; row.completed_at = a[1]; row.error = null; } return { meta: { changes: row ? 1 : 0 } }; }
+        if (sql.includes("UPDATE tasks SET status='failed'")) { const row = db.tasks.find((t) => t.id === a[2]); if (row) { row.status = "failed"; row.error = a[0]; row.completed_at = a[1]; } return { meta: { changes: row ? 1 : 0 } }; }
         if (sql.includes("UPDATE tasks SET status = 'skipped'")) { const row = db.tasks.find((t) => t.id === a[2]); if (row) { row.status = "skipped"; row.error = a[0]; } return { meta: { changes: row ? 1 : 0 } }; }
         if (sql.includes("UPDATE tasks SET status = 'completed'")) { const row = db.tasks.find((t) => t.id === a[2]); if (row) { row.status = "completed"; row.result = a[0]; } return { meta: { changes: row ? 1 : 0 } }; }
         if (sql.includes("UPDATE tasks SET status = 'failed'")) { const row = db.tasks.find((t) => t.id === a[2]); if (row) { row.status = "failed"; row.error = a[0]; } return { meta: { changes: row ? 1 : 0 } }; }
@@ -112,6 +164,7 @@ class MemoryD1 {
           db.accounts.push({ id: a[0], email: a[1], password_salt: a[2], password_hash: a[3], created_at: a[4] });
           return { meta: { changes: 1 } };
         }
+        if (sql.includes("INSERT INTO run_events")) { db.events.push({ id: db.events.length + 1, run_id: a[0], type: a[1], text: a[2], task_id: a[3], created_at: a[4] }); return { meta: { changes: 1 } }; }
         if (sql.includes("INSERT INTO sessions")) { db.sessions.push({ tokenHash: a[0], accountId: a[1], expiresAt: a[2] }); return { meta: { changes: 1 } }; }
         if (sql.includes("DELETE FROM sessions")) { const before = db.sessions.length; db.sessions = db.sessions.filter((x) => x.tokenHash !== a[0]); return { meta: { changes: before - db.sessions.length } }; }
         if (sql.includes("INSERT INTO providers")) {
@@ -135,10 +188,21 @@ class MemoryD1 {
         if (sql.includes("SELECT chunk_index,data FROM blob_chunks WHERE block_id=? ORDER BY chunk_index")) {
           return { results: [...db.blobChunks.entries()].filter(([key]) => key.startsWith(`${a[0]}:`)).map(([, row]) => row).sort((x, y) => x.chunk_index - y.chunk_index) };
         }
+        if (sql.includes("SELECT * FROM runs WHERE owner_id = ? ORDER BY created_at DESC")) return { results: [...db.runs.values()].filter((run) => run.owner_id === a[0]) };
+        if (sql.includes("SELECT * FROM runs ORDER BY created_at DESC")) return { results: [...db.runs.values()] };
+        if (sql.includes("SELECT id,type,text,task_id,created_at FROM run_events")) return { results: db.events.filter((event) => event.run_id === a[0] && event.id > a[1]).sort((x, y) => x.id - y.id).slice(0, 200) };
+        if (sql.includes("SELECT id FROM runs WHERE status='running'")) return { results: [...db.runs.values()].filter((run) => run.status === "running" && (run.heartbeat_at || run.started_at || "") < a[0]).map((run) => ({ id: run.id })) };
         if (sql.includes("FROM tasks WHERE run_id = ? AND status = 'queued'")) return { results: db.tasks.filter((t) => t.run_id === a[0] && t.status === "queued") };
         if (sql.includes("FROM agents WHERE run_id = ?")) return { results: db.agents.filter((x) => x.run_id === a[0]) };
         if (sql.includes("SELECT result FROM tasks WHERE run_id = ? AND status = 'completed'")) return { results: db.tasks.filter((t) => t.run_id === a[0] && t.status === "completed") };
         if (sql.includes("FROM tasks WHERE run_id = ?")) return { results: db.tasks.filter((t) => t.run_id === a[0]) };
+        if (sql.includes("SELECT provider_id,base_url,protocol,key_iv,key_ciphertext FROM providers WHERE account_id=?")) {
+          const prefix = `${a[0]}:`;
+          return { results: [...db.providers.entries()].filter(([key]) => key.startsWith(prefix)).map(([key, row]) => ({
+            provider_id: key.slice(prefix.length), base_url: row.base_url, protocol: row.protocol,
+            key_iv: row.key_iv, key_ciphertext: row.key_ciphertext,
+          })) };
+        }
         if (sql.includes("FROM providers WHERE account_id=? ORDER BY")) return { results: [...db.providers.entries()].filter(([key]) => key.startsWith(`${a[0]}:`)).map(([key, row]) => ({ id: key.split(":")[1], baseUrl: row.base_url, protocol: row.protocol, updatedAt: row.updated_at, keyHint: row.key_hint })) };
         return { results: [] };
       },
@@ -163,7 +227,10 @@ const req = (path, { method = "GET", token, body, origin = "https://aroman.altio
     const bindings = env();
     const health = await worker.fetch(req("/health"), bindings);
     assert.equal(health.status, 200);
-    assert.deepEqual(await health.json(), { ok: true, service: "aroman-cloudflare-backend" });
+    assert.deepEqual(await health.json(), {
+      ok: true, service: "aroman-cloudflare-backend", hasD1: true, hasAssets: false,
+      hasAgentQueue: false, hasJobsQueue: true,
+    });
     assert.equal(health.headers.get("access-control-allow-origin"), "https://aroman.altiora-ir.workers.dev");
     const preflight = await worker.fetch(req("/v1/workspace", { method: "OPTIONS" }), bindings);
     assert.equal(preflight.status, 204);
@@ -469,7 +536,7 @@ describe("provider bodies and malformed input", () => {
     const token = await register("corrupt@example.com");
     const runId = "11111111-1111-4111-8111-111111111111";
     await bindings.DB.prepare("INSERT INTO runs (id, owner_id, project_id, objective, description, instructions, constraints, output_format, webhook_url, status, created_at) VALUES (?,?,?,?,?,?,?,?,?, 'queued', ?)")
-      .bind(runId, "user-1", "project", "legacy run", "", "", "", "", "", new Date().toISOString()).run();
+      .bind(runId, bindings.DB.accounts[0].id, "project", "legacy run", "", "", "", "", "", new Date().toISOString()).run();
     await bindings.DB.prepare("UPDATE runs SET status = ?, result = ?, completed_at = ?").bind("completed", "{not json", new Date().toISOString(), runId).run();
     const response = await worker.fetch(req(`/v1/runs/${runId}`, { token }), bindings);
     assert.equal(response.status, 200);
@@ -478,10 +545,69 @@ describe("provider bodies and malformed input", () => {
     assert.equal(body.status, "completed");
   });
 
+  it("authenticates, scopes and queues agent runs with the production D1 and Queue APIs", async () => {
+    const bindings = env();
+    const sentMessages = [];
+    bindings.AGENT_RUN_QUEUE = { send: async (message) => { sentMessages.push(message); } };
+    const register = async (email) => {
+      const response = await worker.fetch(req("/v1/auth/register", {
+        method: "POST",
+        body: { email, password: "a-strong-personal-password" },
+      }), bindings);
+      assert.equal(response.status, 201);
+      return (await response.json()).token;
+    };
+    const ownerToken = await register("run-owner@example.com");
+    const otherToken = await register("other-owner@example.com");
+    const runInput = { projectId: "project-1", objective: "Run a durable background task", ownerId: "forged-owner" };
+
+    const unauthenticated = await worker.fetch(req("/v1/runs", { method: "POST", body: runInput }), bindings);
+    assert.equal(unauthenticated.status, 401);
+
+    const created = await worker.fetch(req("/v1/runs", { method: "POST", token: ownerToken, body: runInput }), bindings);
+    const createdBody = await created.json();
+    assert.equal(created.status, 202, JSON.stringify(createdBody));
+    const run = createdBody;
+    assert.equal(bindings.DB.runs.get(run.id).owner_id, bindings.DB.accounts[0].id);
+    assert.deepEqual(sentMessages, [{ type: "run", runId: run.id }]);
+
+    // A second run reuses the same client-local task-1/agent-1 IDs. The
+    // database primary keys must be namespaced so one run cannot overwrite another.
+    const secondCreated = await worker.fetch(req("/v1/runs", {
+      method: "POST", token: ownerToken,
+      body: { projectId: "project-1", objective: "Run the same agent again" },
+    }), bindings);
+    assert.equal(secondCreated.status, 202);
+    const secondRun = await secondCreated.json();
+    assert.notEqual(secondRun.id, run.id);
+    assert.equal(bindings.DB.tasks.filter((task) => task.run_id === run.id).length, 1);
+    assert.equal(bindings.DB.tasks.filter((task) => task.run_id === secondRun.id).length, 1);
+    assert.equal(bindings.DB.agents.filter((agent) => agent.run_id === run.id).length, 1);
+    assert.equal(bindings.DB.agents.filter((agent) => agent.run_id === secondRun.id).length, 1);
+    assert.notEqual(
+      bindings.DB.tasks.find((task) => task.run_id === run.id).id,
+      bindings.DB.tasks.find((task) => task.run_id === secondRun.id).id,
+    );
+    assert.notEqual(
+      bindings.DB.agents.find((agent) => agent.run_id === run.id).id,
+      bindings.DB.agents.find((agent) => agent.run_id === secondRun.id).id,
+    );
+
+    const ownerList = await worker.fetch(req("/v1/runs", { token: ownerToken }), bindings);
+    assert.equal((await ownerList.json()).runs.length, 2);
+    const otherList = await worker.fetch(req("/v1/runs", { token: otherToken }), bindings);
+    assert.equal((await otherList.json()).runs.length, 0);
+
+    const otherRead = await worker.fetch(req(`/v1/runs/${run.id}`, { token: otherToken }), bindings);
+    assert.equal(otherRead.status, 404);
+    const ownerRead = await worker.fetch(req(`/v1/runs/${run.id}`, { token: ownerToken }), bindings);
+    assert.equal(ownerRead.status, 200);
+  });
+
   it("counts a task skipped for an unmet dependency as skipped, not failed", async (t) => {
     const originalFetch = globalThis.fetch;
     t.after(() => { globalThis.fetch = originalFetch; });
-    const bindings = { ...env(), AGENT_RUN_QUEUE: { push: async () => {} }, MIAROUTER_API_KEY: "test-provider-key" };
+    const bindings = { ...env(), AGENT_RUN_QUEUE: { send: async () => {} }, MIAROUTER_API_KEY: "test-provider-key" };
     const runId = "22222222-2222-4222-8222-222222222222";
     await bindings.DB.prepare("INSERT INTO runs (id, owner_id, project_id, objective, description, instructions, constraints, output_format, webhook_url, status, created_at) VALUES (?,?,?,?,?,?,?,?,?, 'queued', ?)")
       .bind(runId, "user-1", "project", "dependency audit", "", "", "", "", "", new Date().toISOString()).run();
@@ -503,8 +629,353 @@ describe("provider bodies and malformed input", () => {
     assert.deepEqual(result.stats, { total: 3, completed: 2, failed: 0, skipped: 1 });
     const skipped = bindings.DB.tasks.find((task) => task.id === "task-2");
     assert.equal(skipped.status, "skipped");
-    assert.equal(skipped.error, "Dependencies not met: missing-task");
+    assert.equal(skipped.error, "Dependencies did not complete successfully: missing-task");
     const chained = bindings.DB.tasks.find((task) => task.id === "task-3");
     assert.equal(chained.status, "completed", "a task whose dependency completed in the same run is not skipped");
+  });
+});
+
+ 
+
+describe("durable background run execution", () => {
+  it("executes dependent tasks in topological order and hands prerequisite output to the next agent", async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => { globalThis.fetch = originalFetch; });
+    const bindings = { ...env(), AGENT_RUN_QUEUE: { send: async () => {} }, MIAROUTER_API_KEY: "durable-run-test-key" };
+    const register = await worker.fetch(req("/v1/auth/register", {
+      method: "POST",
+      body: { email: "durable-graph@example.com", password: "a-strong-personal-password" },
+    }), bindings);
+    const token = (await register.json()).token;
+    const created = await worker.fetch(req("/v1/runs", {
+      method: "POST",
+      token,
+      body: {
+        projectId: "project-graph",
+        objective: "Run a two-agent dependency graph",
+        agents: {
+          researcher: { name: "Researcher", role: "researcher", model: "test-model", providerId: "miarouter", tools: [] },
+          synthesizer: { name: "Synthesizer", role: "synthesizer", model: "test-model", providerId: "miarouter", tools: [] },
+        },
+        // Deliberately insert the dependent task first; the worker must sort by dependencies.
+        tasks: [
+          { id: "synthesis", agentId: "synthesizer", objective: "Synthesize the research", dependsOn: ["research"] },
+          { id: "research", agentId: "researcher", objective: "Research the topic", dependsOn: [] },
+        ],
+      },
+    }), bindings);
+    assert.equal(created.status, 202);
+    const { id: runId } = await created.json();
+
+    const prompts = [];
+    globalThis.fetch = async (_url, init) => {
+      const payload = JSON.parse(init.body);
+      prompts.push(payload.messages?.[1]?.content || payload.input || "");
+      const answer = prompts.length === 1 ? "UPSTREAM_FACT: durable queues survive refresh." : "The upstream fact confirms durable execution.";
+      return new Response(JSON.stringify({ choices: [{ message: { content: answer } }] }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    };
+    const message = {
+      body: { type: "run", runId }, attempts: 1, acked: false, retried: null,
+      ack() { this.acked = true; }, retry(options) { this.retried = options; return true; },
+    };
+    await worker.queue({ messages: [message] }, bindings);
+
+    assert.equal(message.acked, true);
+    assert.equal(message.retried, null);
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[1], /UPSTREAM_FACT: durable queues survive refresh/);
+    const storedRun = bindings.DB.runs.get(runId);
+    assert.equal(storedRun.status, "completed");
+    assert.equal(storedRun.heartbeat_at, null);
+    const storedTasks = bindings.DB.tasks.filter((task) => task.run_id === runId);
+    assert.deepEqual(storedTasks.map((task) => task.status), ["completed", "completed"]);
+    assert.ok(bindings.DB.events.some((event) => event.type === "task_started"));
+    assert.ok(bindings.DB.events.some((event) => event.type === "task_complete"));
+
+    const eventsResponse = await worker.fetch(req(`/v1/runs/${runId}/events?after=0`, { token }), bindings);
+    assert.equal(eventsResponse.status, 200);
+    const events = await eventsResponse.json();
+    assert.ok(events.events.some((event) => event.type === "task_complete"));
+    assert.ok(events.nextCursor > 0);
+  });
+
+  it("requeues an interrupted task after a transient Queue failure and resumes it", async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => { globalThis.fetch = originalFetch; });
+    const bindings = { ...env(), AGENT_RUN_QUEUE: { send: async () => {} }, MIAROUTER_API_KEY: "queue-retry-test-key" };
+    const register = await worker.fetch(req("/v1/auth/register", {
+      method: "POST",
+      body: { email: "queue-retry@example.com", password: "a-strong-personal-password" },
+    }), bindings);
+    const token = (await register.json()).token;
+    const created = await worker.fetch(req("/v1/runs", {
+      method: "POST", token, body: { projectId: "p", objective: "Resume this run after a worker error" },
+    }), bindings);
+    const { id: runId } = await created.json();
+
+    const originalPrepare = bindings.DB.prepare.bind(bindings.DB);
+    let failFirstEvent = true;
+    bindings.DB.prepare = (sql) => {
+      const statement = originalPrepare(sql);
+      if (sql.includes("INSERT INTO run_events")) {
+        const originalRun = statement.run.bind(statement);
+        statement.run = async () => {
+          if (failFirstEvent) {
+            failFirstEvent = false;
+            throw new Error("simulated worker interruption");
+          }
+          return originalRun();
+        };
+      }
+      return statement;
+    };
+    let providerCalls = 0;
+    globalThis.fetch = async () => {
+      providerCalls++;
+      return new Response(JSON.stringify({ choices: [{ message: { content: "Recovered task result." } }] }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    };
+
+    const firstDelivery = {
+      body: { type: "run", runId }, attempts: 1, acked: false, retried: null,
+      ack() { this.acked = true; }, retry(options) { this.retried = options; return true; },
+    };
+    await worker.queue({ messages: [firstDelivery] }, bindings);
+    assert.equal(firstDelivery.retried !== null, true);
+    assert.equal(firstDelivery.acked, false);
+    assert.equal(bindings.DB.runs.get(runId).status, "queued");
+    assert.equal(bindings.DB.tasks.find((task) => task.run_id === runId).status, "queued");
+    assert.equal(providerCalls, 0);
+
+    const secondDelivery = {
+      body: { type: "run", runId }, attempts: 2, acked: false, retried: null,
+      ack() { this.acked = true; }, retry(options) { this.retried = options; return true; },
+    };
+    await worker.queue({ messages: [secondDelivery] }, bindings);
+
+    assert.equal(secondDelivery.acked, true);
+    assert.equal(secondDelivery.retried, null);
+    assert.equal(providerCalls, 1);
+    assert.equal(bindings.DB.runs.get(runId).status, "completed");
+    assert.equal(bindings.DB.tasks.find((task) => task.run_id === runId).status, "completed");
+    assert.equal(bindings.DB.tasks.find((task) => task.run_id === runId).attempts, 2);
+    assert.ok(bindings.DB.events.some((event) => event.type === "run_requeued"));
+  });
+
+  it("allows only the run owner to cancel a queued execution", async () => {
+    const bindings = { ...env(), AGENT_RUN_QUEUE: { send: async () => {} } };
+    const register = async (email) => (await (await worker.fetch(req("/v1/auth/register", {
+      method: "POST", body: { email, password: "a-strong-personal-password" },
+    }), bindings)).json()).token;
+    const owner = await register("cancel-owner@example.com");
+    const other = await register("cancel-other@example.com");
+    const created = await worker.fetch(req("/v1/runs", {
+      method: "POST", token: owner, body: { projectId: "p", objective: "Cancelable run" },
+    }), bindings);
+    const { id } = await created.json();
+
+    const denied = await worker.fetch(req(`/v1/runs/${id}`, { method: "DELETE", token: other }), bindings);
+    assert.equal(denied.status, 404);
+    const cancelled = await worker.fetch(req(`/v1/runs/${id}`, { method: "DELETE", token: owner }), bindings);
+    assert.equal(cancelled.status, 200);
+    assert.equal((await cancelled.json()).status, "cancelled");
+    assert.equal(bindings.DB.runs.get(id).status, "cancelled");
+  });
+});
+
+describe("durable server-agent web tools", () => {
+  it("executes web search and public-page reading from the authenticated Queue worker", async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => { globalThis.fetch = originalFetch; });
+    const bindings = { ...env(), AGENT_RUN_QUEUE: { send: async () => {} }, MIAROUTER_API_KEY: "durable-tool-test-key" };
+    const register = await worker.fetch(req("/v1/auth/register", {
+      method: "POST",
+      body: { email: "durable-tools@example.com", password: "a-strong-personal-password" },
+    }), bindings);
+    const token = (await register.json()).token;
+
+    const tavilyUpload = await worker.fetch(req("/v1/account/providers/tavily", {
+      method: "PUT", token,
+      body: { apiKey: "tavily-vault-secret", baseUrl: "", protocol: "openai-chat" },
+    }), bindings);
+    assert.equal(tavilyUpload.status, 200);
+
+    const created = await worker.fetch(req("/v1/runs", {
+      method: "POST", token,
+      body: {
+        projectId: "tool-project",
+        objective: "Research Cloudflare D1 and read the official guide",
+        agents: {
+          "agent-1": {
+            name: "Web researcher", role: "researcher", description: "Research using public web sources",
+            model: "test-model", providerId: "miarouter", tools: ["web_search", "fetch_url"],
+          },
+        },
+      },
+    }), bindings);
+    assert.equal(created.status, 202);
+    const { id: runId } = await created.json();
+
+    let providerCalls = 0, searchCalls = 0, pageCalls = 0;
+    const providerPrompts = [];
+    globalThis.fetch = async (input, init = {}) => {
+      const url = String(input);
+      if (url === "https://miarouter.online/v1/chat/completions") {
+        providerCalls++;
+        const body = JSON.parse(init.body);
+        providerPrompts.push(body.messages?.[1]?.content || "");
+        const content = providerCalls === 1
+          ? '<tool_call>{"name":"web_search","arguments":{"query":"Cloudflare D1","limit":2}}</tool_call>'
+          : providerCalls === 2
+            ? '<tool_call>{"name":"fetch_url","arguments":{"url":"https://docs.example.com/d1"}}</tool_call>'
+            : "The official D1 guide confirms durable SQLite storage.";
+        return new Response(JSON.stringify({ choices: [{ message: { content } }] }), {
+          status: 200, headers: { "content-type": "application/json" },
+        });
+      }
+      if (url === "https://api.tavily.com/search") {
+        searchCalls++;
+        assert.equal(init.headers.authorization, "Bearer tavily-vault-secret");
+        const search = JSON.parse(init.body);
+        assert.equal(search.query, "Cloudflare D1");
+        return new Response(JSON.stringify({ results: [
+          { title: "D1 guide", url: "https://docs.example.com/d1", content: "D1 is a SQLite database at the edge." },
+        ] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (url === "https://docs.example.com/d1") {
+        pageCalls++;
+        assert.equal(init.redirect, "manual");
+        return new Response("<html><head><title>D1 documentation</title><script>leakSecret()</script></head><body><main>Durable SQLite storage on the edge.</main></body></html>", {
+          status: 200, headers: { "content-type": "text/html; charset=utf-8" },
+        });
+      }
+      throw new Error("Unexpected outbound URL: " + url);
+    };
+
+    const message = {
+      body: { type: "run", runId }, attempts: 1, acked: false, retried: null,
+      ack() { this.acked = true; }, retry(options) { this.retried = options; return true; },
+    };
+    await worker.queue({ messages: [message] }, bindings);
+
+    assert.equal(message.acked, true);
+    assert.equal(message.retried, null);
+    assert.equal(providerCalls, 3);
+    assert.equal(searchCalls, 1);
+    assert.equal(pageCalls, 1);
+    assert.match(providerPrompts[1], /D1 is a SQLite database at the edge/);
+    assert.match(providerPrompts[2], /Durable SQLite storage on the edge/);
+    assert.doesNotMatch(providerPrompts[2], /leakSecret/);
+    const run = bindings.DB.runs.get(runId);
+    assert.equal(run.status, "completed");
+    assert.match(run.result, /official D1 guide confirms durable SQLite storage/);
+    const toolEvents = bindings.DB.events.filter((event) => event.run_id === runId && event.type.startsWith("tool_"));
+    assert.deepEqual(toolEvents.map((event) => event.type), [
+      "tool_started", "tool_complete", "tool_started", "tool_complete",
+    ]);
+  });
+
+  it("rejects local and write-capable tools before creating a queued run", async () => {
+    const bindings = { ...env(), AGENT_RUN_QUEUE: { send: async () => {} } };
+    const register = await worker.fetch(req("/v1/auth/register", {
+      method: "POST",
+      body: { email: "unsupported-tools@example.com", password: "a-strong-personal-password" },
+    }), bindings);
+    const token = (await register.json()).token;
+    const response = await worker.fetch(req("/v1/runs", {
+      method: "POST", token,
+      body: {
+        projectId: "tool-project",
+        objective: "Must not run repository writes in the worker",
+        agent: { name: "Unsafe", model: "test-model", providerId: "miarouter", tools: ["repo_commit_file"] },
+      },
+    }), bindings);
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /only web_search and fetch_url/i);
+    assert.equal(bindings.DB.runs.size, 0, "invalid tool grants must not leave orphan runs");
+  });
+});
+
+describe("server-agent provider connection resolution", () => {
+  it("uses saved provider URLs for generated connection IDs and protocol-specific routes", () => {
+    assert.deepEqual(agentProviderEndpoint("provider-random-123", {
+      baseUrl: "https://miarouter.online/v1/", protocol: "openai-chat",
+    }), { url: "https://miarouter.online/v1/chat/completions", protocol: "openai-chat" });
+    assert.equal(agentProviderEndpoint("openai-generated-id", {
+      baseUrl: "https://api.openai.com/v1", protocol: "openai-responses",
+    }).url, "https://api.openai.com/v1/responses");
+    assert.equal(agentProviderEndpoint("anthropic-generated-id", {
+      baseUrl: "https://api.anthropic.com", protocol: "anthropic-messages",
+    }).url, "https://api.anthropic.com/v1/messages");
+    assert.equal(agentProviderEndpoint("gemini-generated-id", {
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", protocol: "openai-chat",
+    }).url, "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
+    assert.equal(agentProviderEndpoint("deepseek-generated-id", {
+      baseUrl: "https://api.deepseek.com", protocol: "openai-chat",
+    }).url, "https://api.deepseek.com/chat/completions");
+    assert.equal(agentProviderEndpoint("openrouter-generated-id", {
+      baseUrl: "https://openrouter.ai/api/v1", protocol: "openai-chat",
+    }).url, "https://openrouter.ai/api/v1/chat/completions");
+  });
+
+  it("rejects unconfigured, disallowed, and nonstandard-port server endpoints", () => {
+    assert.throws(() => agentProviderEndpoint("unknown-connection"), /Unsupported or unconfigured/);
+    assert.throws(() => agentProviderEndpoint("evil", {
+      baseUrl: "https://attacker.example/v1", protocol: "openai-chat",
+    }), /not approved/);
+    assert.throws(() => agentProviderEndpoint("port", {
+      baseUrl: "https://miarouter.online:8443/v1", protocol: "openai-chat",
+    }), /standard HTTPS port/);
+    assert.equal(agentProviderEndpoint("custom", {
+      baseUrl: "https://gateway.example/v1", protocol: "openai-chat",
+    }, { PROVIDER_HOST_ALLOWLIST: "gateway.example" }).url, "https://gateway.example/v1/chat/completions");
+  });
+
+  it("runs a queued task with the signed-in account's encrypted key and saved endpoint", async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => { globalThis.fetch = originalFetch; });
+    const connectionId = "provider-connection-generated-7f4a";
+    const bindings = { ...env(), AGENT_RUN_QUEUE: { send: async () => {} } };
+    const register = await worker.fetch(req("/v1/auth/register", {
+      method: "POST",
+      body: { email: "background-provider@example.com", password: "a-strong-personal-password" },
+    }), bindings);
+    assert.equal(register.status, 201);
+    const sessionToken = (await register.json()).token;
+    const upload = await worker.fetch(req(`/v1/account/providers/${connectionId}`, {
+      method: "PUT", token: sessionToken,
+      body: { apiKey: "account-vault-provider-secret", baseUrl: "https://miarouter.online/v1", protocol: "openai-chat" },
+    }), bindings);
+    assert.equal(upload.status, 200);
+    const ownerId = bindings.DB.accounts[0].id;
+    const runId = "33333333-3333-4333-8333-333333333333";
+    await bindings.DB.prepare("INSERT INTO runs (id, owner_id, project_id, objective, description, instructions, constraints, output_format, webhook_url, status, created_at) VALUES (?,?,?,?,?,?,?,?,?, 'queued', ?)")
+      .bind(runId, ownerId, "project-1", "run while phone is closed", "", "", "", "", "", new Date().toISOString()).run();
+    await bindings.DB.prepare("INSERT INTO tasks (id, run_id, agent_id, objective, description, instructions, constraints, output_format, depends_on, status, created_at) VALUES (?,?,?,?,?,?,?,?,?, 'queued', ?)")
+      .bind("task-background-1", runId, "agent-1", "answer from the remote provider", "", "", "", "", "[]", new Date().toISOString()).run();
+    await bindings.DB.prepare("INSERT INTO agents (id, run_id, name, role, description, model, provider_id, tools) VALUES (?,?,?,?,?,?,?,?)")
+      .bind("agent-1", runId, "Remote worker", "assistant", "Text-only background agent", "gpt-6.3-astra", connectionId, "[]").run();
+
+    let captured;
+    globalThis.fetch = async (url, init) => {
+      captured = { url: String(url), headers: init?.headers, redirect: init?.redirect, signal: init?.signal, body: JSON.parse(init?.body || "{}") };
+      return new Response(JSON.stringify({ choices: [{ message: { content: "Background result is complete." } }] }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    };
+    const message = { body: { type: "run", runId }, attempts: 1, acked: false, retried: null, ack() { this.acked = true; }, retry(options) { this.retried = options; return true; } };
+    await worker.queue({ messages: [message] }, bindings);
+
+    assert.equal(message.acked, true);
+    assert.equal(message.retried, null);
+    assert.equal(captured.url, "https://miarouter.online/v1/chat/completions");
+    assert.equal(captured.headers.authorization, "Bearer account-vault-provider-secret");
+    assert.equal(captured.redirect, "error");
+    assert.equal(captured.body.model, "gpt-6.3-astra");
+    assert.equal(bindings.DB.runs.get(runId).status, "completed");
+    assert.match(bindings.DB.runs.get(runId).result, /Background result is complete/);
   });
 });

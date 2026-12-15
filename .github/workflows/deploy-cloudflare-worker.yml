@@ -83,16 +83,67 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: npx --yes wrangler@4 deploy --config apps/nexus/backend/cloudflare/wrangler.toml
 
-      - name: Connect the MiaRouter Actions secret to Aroman agent jobs
+      - name: Verify deployed Worker health
         if: steps.prepare.outputs.ready == 'true'
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          MIA_API_KEY: ${{ secrets.My_API }}
+          WORKER_HEALTH_URL: https://aroman.altiora-ir.workers.dev/health
         run: |
-          if [ -z "$MIA_API_KEY" ]; then
-            echo "::notice::Repository secret My_API is empty; leaving the existing Cloudflare MIAROUTER_API_KEY unchanged."
-            exit 0
-          fi
-          printf '%s' "$MIA_API_KEY" | npx --yes wrangler@4 secret put MIAROUTER_API_KEY --config apps/nexus/backend/cloudflare/wrangler.toml
-          echo "MiaRouter secret synced to the Cloudflare Worker (value not logged)."
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 12 --retry-delay 5 --retry-connrefused "$WORKER_HEALTH_URL" -o /tmp/aroman-health.json
+          cat /tmp/aroman-health.json
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const health = JSON.parse(fs.readFileSync("/tmp/aroman-health.json", "utf8"));
+            const required = ["ok", "hasD1", "hasAssets", "hasAgentQueue", "hasJobsQueue"];
+            const missing = required.filter((key) => health[key] !== true);
+            if (health.service !== "aroman-cloudflare-backend" || missing.length) {
+              console.error("Worker health check failed:", { service: health.service, missing });
+              process.exit(1);
+            }
+            console.log("Cloudflare Worker health check passed.");
+          '
+      - name: Verify anonymous workspace bootstrap and encrypted sync
+        if: steps.prepare.outputs.ready == 'true'
+        env:
+          WORKER_URL: https://aroman.altiora-ir.workers.dev
+        run: |
+          node --input-type=module <<'NODE'
+          const base = process.env.WORKER_URL;
+          const fail = (stage, response, body) => {
+            console.error("Anonymous workspace smoke test failed at " + stage + ": HTTP " + response.status, body);
+            process.exit(1);
+          };
+          const createdResponse = await fetch(base + "/v1/anonymous/workspace", {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json" },
+            body: "{}",
+            signal: AbortSignal.timeout(15000),
+          });
+          const created = await createdResponse.json().catch(() => ({}));
+          if (!createdResponse.ok || typeof created.token !== "string" || !created.token) fail("create", createdResponse, created);
+          const headers = {
+            authorization: "Bearer " + created.token,
+            "content-type": "application/json",
+            accept: "application/json",
+          };
+          const readResponse = await fetch(base + "/v1/workspace", { headers, signal: AbortSignal.timeout(15000) });
+          const initial = await readResponse.json().catch(() => ({}));
+          if (!readResponse.ok || initial.workspace !== null || initial.version !== 0) fail("initial read", readResponse, initial);
+          const marker = "deploy-smoke-" + crypto.randomUUID();
+          const writeResponse = await fetch(base + "/v1/workspace", {
+            method: "PUT",
+            headers,
+            body: JSON.stringify({ workspace: { _deploymentSmokeTest: marker }, version: 0 }),
+            signal: AbortSignal.timeout(15000),
+          });
+          const written = await writeResponse.json().catch(() => ({}));
+          if (!writeResponse.ok || written.version !== 1) fail("encrypted write", writeResponse, written);
+          const verifyResponse = await fetch(base + "/v1/workspace", { headers, signal: AbortSignal.timeout(15000) });
+          const verified = await verifyResponse.json().catch(() => ({}));
+          if (!verifyResponse.ok || verified.workspace?._deploymentSmokeTest !== marker || verified.version !== 1) fail("read-after-write", verifyResponse, verified);
+          console.log("Anonymous workspace create/read/encrypted-write/read-after-write passed.");
+          NODE
+          {
+            echo "## Anonymous workspace integration"
+            echo "Anonymous capability creation, D1 read, encrypted write, and read-after-write verification all passed."
+          } >> "$GITHUB_STEP_SUMMARY"

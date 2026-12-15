@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { patchSettings, useStore } from "../state/store";
 import { collectSupervisorFindings } from "../core/supervisor";
 import { Badge, Card, useT } from "../ui/kit";
+import { BackgroundRunsPanel } from "./BackgroundRunsPanel";
 
 function money(n: number) { return new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 4 }).format(n); }
 function number(n: number) { return new Intl.NumberFormat().format(Math.round(n)); }
@@ -32,10 +33,11 @@ export function CommanderView() {
   }, [usage, runs, agents, logs]);
   const statusLabel = (status: string) => t(status === "running" || status === "tool" ? "Working" : status === "waiting_approval" ? "Waiting for approval" : status === "queued" ? "Queued" : status === "completed" ? "Completed" : status === "failed" ? "Failed" : status);
   return <div className="h-full overflow-y-auto"><div className="mx-auto max-w-6xl space-y-5 page-gutter">
-    <header className="flex flex-wrap items-end justify-between gap-3"><div><div className="text-xs font-semibold uppercase tracking-widest text-accent">Aroman · {t("Operations")}</div><h1 className="mt-1 text-2xl font-semibold tracking-tight">{t("COMMANDER")}</h1><p className="mt-1 max-w-2xl text-sm text-muted">{t("Local supervisor · reads real run and provider telemetry; no background model calls")}</p></div><Badge tone={data.active.length ? "warn" : "ok"}>{data.active.length ? t("Agents active") : t("Monitoring")}</Badge></header>
+    <header className="flex flex-wrap items-end justify-between gap-3"><div><div className="text-xs font-semibold uppercase tracking-widest text-accent">Aroman · {t("Operations")}</div><h1 className="mt-1 text-2xl font-semibold tracking-tight">{t("COMMANDER")}</h1><p className="mt-1 max-w-2xl text-sm text-muted">{t("Local supervisor · local telemetry; server tasks are tracked separately")}</p></div><Badge tone={data.active.length ? "warn" : "ok"}>{data.active.length ? t("Agents active") : t("Monitoring")}</Badge></header>
     <section aria-label={t("Global metrics")} className="grid gap-3 grid-cols-2 xl:grid-cols-4">
       {[[t("Input tokens"), number(data.input)], [t("Output tokens"), number(data.output)], [t("Metered model calls"), number(data.calls)], [t("Estimated provider cost"), money(data.cost)]].map(([label, value]) => <Card key={label} className="space-y-1"><div className="text-xs text-muted">{label}</div><div className="text-xl font-semibold tabular-nums">{value}</div></Card>)}
     </section>
+    <BackgroundRunsPanel />
     <section className="grid gap-4 xl:grid-cols-[minmax(0,1.4fr)_minmax(18rem,1fr)]">
       <Card className="space-y-3"><div className="flex items-center justify-between gap-3"><h2 className="font-semibold">{t("Agent fleet")}</h2><span className="text-xs text-muted">{data.byAgent.length} {t("configured agents")}</span></div>
         {data.byAgent.length ? <div className="divide-y divide-line">{data.byAgent.map(({ agent, input, output, cost, calls, tools, failed, active }) => <article key={agent.id} data-spider-surface="" data-spider-agent={agent.id} className="grid gap-2 py-3 sm:grid-cols-[minmax(8rem,1fr)_repeat(4,minmax(4rem,auto))] sm:items-center"><div className="min-w-0"><div className="truncate text-sm font-medium">{agent.avatar} {agent.name}</div><div className="truncate text-xs text-muted">{active ? statusLabel(active.status) : agent.modelKey || t("Model not selected")}</div>{active && <div className="line-clamp-2 text-xs text-muted">{active.feedback || active.result?.objective || t("Task in progress")}</div>}</div><Metric label={t("Tokens")} value={number(input + output)} /><Metric label={t("Requests")} value={number(calls)} /><Metric label={t("Tool calls")} value={number(tools)} /><Metric label={t("Cost")} value={money(cost)} />{failed > 0 && <div className="sm:col-span-5"><Badge tone="err">{failed} {t("failed tasks")}</Badge></div>}</article>)}</div> : <p className="text-sm text-muted">{t("No agents configured yet")}</p>}
