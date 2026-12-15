@@ -3,17 +3,17 @@ import type { ServerRun } from "../core/backgroundRuns";
 import { buildBackgroundRunPayload, isServerRunnableProvider, serverRequest } from "../core/backgroundRuns";
 import { translate } from "../core/i18n";
 import { accountSessionEventName, backendUrlEventName } from "../state/AnonymousWorkspaceSync";
+import { readAccountSessionToken } from "../state/session";
 import { patchSettings, useStore } from "../state/store";
 import { Badge, Btn, Card, Field, Select, Textarea, useT } from "../ui/kit";
 
 const BACKEND_KEY = "aroman.backend.url";
-const ACCOUNT_TOKEN_KEY = "aroman.account.token";
 
 function readConnection() {
   try {
     return {
       backend: localStorage.getItem(BACKEND_KEY) || "",
-      token: sessionStorage.getItem(ACCOUNT_TOKEN_KEY) || "",
+      token: readAccountSessionToken(),
     };
   } catch {
     return { backend: "", token: "" };
