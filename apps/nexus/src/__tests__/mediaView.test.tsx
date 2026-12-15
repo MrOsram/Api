@@ -39,13 +39,13 @@ describe("audio transcription in the Library", () => {
     await act(async () => { root.render(createElement(MediaView)); });
 
     // Audio tab → speech-to-text picker → the seeded whisper model
-    const audioTab = [...el.querySelectorAll('[role="tab"]')].find((b) => b.textContent === "Audio");
+    const audioTab = [...el.querySelectorAll<HTMLElement>('[role="tab"]')].find((b) => b.textContent === "Audio");
     expect(audioTab).toBeTruthy();
     await act(async () => { audioTab!.click(); });
-    const trigger = document.querySelectorAll('button[aria-label="Select model"]')[0];
+    const trigger = document.querySelectorAll<HTMLButtonElement>('button[aria-label="Select model"]')[0];
     expect(trigger).toBeTruthy();
     await act(async () => { trigger.click(); });
-    const option = document.body.querySelector('[role="option"]');
+    const option = document.body.querySelector<HTMLElement>('[role="option"]');
     expect(option?.textContent).toContain("whisper-1");
     await act(async () => { option!.click(); });
 
