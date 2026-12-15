@@ -273,7 +273,7 @@ async function registerOrLogin(request, env, registering) {
   return json({ account, token: session, expiresAt: new Date(expiresAt).toISOString() }, registering ? 201 : 200);
 }
 
-const DEFAULT_PROVIDER_HOSTS = new Set(["miarouter.online", "coarena.ai", "api.openai.com", "api.anthropic.com"]);
+const DEFAULT_PROVIDER_HOSTS = new Set(["miarouter.online", "coarena.ai", "api.openai.com", "api.anthropic.com", "generativelanguage.googleapis.com", "api.deepseek.com", "api.mistral.ai", "api.x.ai", "dashscope-intl.aliyuncs.com", "openrouter.ai"]);
 function validateProviderUrl(value, dev = false, env = {}) {
   let url;
   try { url = new URL(value); } catch { throw new HttpError(400, "Provider endpoint must be an absolute HTTPS URL."); }
@@ -289,6 +289,79 @@ function validateProviderUrl(value, dev = false, env = {}) {
   const allowedHosts = configuredHosts.length ? new Set(configuredHosts) : DEFAULT_PROVIDER_HOSTS;
   if (!localHttp && !allowedHosts.has(hostname)) throw new HttpError(400, "Provider hostname is not approved for this Cloudflare deployment. Ask its operator to add the exact hostname to PROVIDER_HOST_ALLOWLIST.");
   return url;
+}
+
+const DEFAULT_AGENT_PROVIDER_CONFIG = Object.freeze({
+  miarouter: { baseUrl: "https://miarouter.online/v1", protocol: "openai-chat" },
+  coarena: { baseUrl: "https://coarena.ai/api/v1", protocol: "openai-chat" },
+  openai: { baseUrl: "https://api.openai.com/v1", protocol: "openai-responses" },
+  anthropic: { baseUrl: "https://api.anthropic.com", protocol: "anthropic-messages" },
+});
+
+/** Resolve a saved provider connection to an allowlisted endpoint without trusting its ID as a hostname. */
+export function agentProviderEndpoint(providerId, providerConfig, env = {}) {
+  const config = providerConfig || (Object.prototype.hasOwnProperty.call(DEFAULT_AGENT_PROVIDER_CONFIG, providerId)
+    ? DEFAULT_AGENT_PROVIDER_CONFIG[providerId] : undefined);
+  if (!config || !allowedProtocols.has(config.protocol)) throw new Error(`Unsupported or unconfigured server provider: ${providerId}`);
+  const base = validateProviderUrl(config.baseUrl, false, env);
+  if (base.port && base.port !== "443") throw new Error("Server provider endpoints must use the standard HTTPS port.");
+  const route = config.protocol === "anthropic-messages" ? "/v1/messages"
+    : config.protocol === "openai-responses" ? "/responses" : "/chat/completions";
+  const endpoint = new URL(base.toString());
+  endpoint.pathname = `${endpoint.pathname.replace(/[/]+$/, "")}${route}`;
+  endpoint.search = "";
+  endpoint.hash = "";
+  return { url: endpoint.toString(), protocol: config.protocol };
+}
+
+async function callServerAgentProvider({ providerId, providerConfig, apiKey, agent, systemPrompt, objective, env }) {
+  if (!apiKey) throw new Error(`No API key for provider: ${providerId}. Upload its key to the encrypted account vault.`);
+  const { url, protocol } = agentProviderEndpoint(providerId, providerConfig, env);
+  const model = agent.model || (protocol === "anthropic-messages" ? "claude-3-haiku" : "gpt-4o");
+  const headers = {
+    "content-type": "application/json",
+    ...(protocol === "anthropic-messages"
+      ? { "x-api-key": apiKey, "anthropic-version": "2023-06-01" }
+      : { authorization: `Bearer ${apiKey}` }),
+  };
+  const prompt = objective || "Execute this task.";
+  const payload = protocol === "anthropic-messages"
+    ? { model, max_tokens: 4096, system: systemPrompt, messages: [{ role: "user", content: prompt }] }
+    : protocol === "openai-responses"
+      ? { model, instructions: systemPrompt, input: prompt, max_output_tokens: 4096 }
+      : { model, messages: [{ role: "system", content: systemPrompt }, { role: "user", content: prompt }], max_tokens: 4096 };
+
+  const response = await fetch(url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+    redirect: "error",
+    signal: AbortSignal.timeout(120_000),
+  });
+  if (!response.ok) {
+    const detail = await providerErrorMessage(response);
+    if (response.status === 401 || response.status === 403) throw new Error(`Authentication failed (HTTP ${response.status}): ${detail}`);
+    throw new Error(detail);
+  }
+
+  const raw = await readLimitedText(response, MAX_PROVIDER_RESPONSE_BYTES);
+  let data;
+  try { data = JSON.parse(raw); } catch {
+    throw Object.assign(new Error(`Provider returned HTTP ${response.status} with a non-JSON body (${raw.length} bytes); the gateway may be serving an error or login page.`), { retryable: false });
+  }
+  let text = "";
+  if (protocol === "anthropic-messages") {
+    text = (data.content || []).filter((item) => item?.type === "text" && typeof item.text === "string").map((item) => item.text).join("\n");
+  } else if (protocol === "openai-responses") {
+    text = typeof data.output_text === "string" ? data.output_text
+      : (data.output || []).flatMap((item) => item?.content || []).filter((item) => item?.type === "output_text" && typeof item.text === "string").map((item) => item.text).join("\n");
+  } else {
+    const content = data.choices?.[0]?.message?.content;
+    text = typeof content === "string" ? content
+      : Array.isArray(content) ? content.map((item) => typeof item?.text === "string" ? item.text : "").filter(Boolean).join("\n") : "";
+  }
+  if (!String(text || "").trim()) throw new Error("Provider returned no text content.");
+  return String(text);
 }
 
 async function anonymousWorkspaceRoutes(request, env, url, anonymous) {
@@ -898,25 +971,27 @@ export default {
           const configResult = await db.prepare("SELECT data FROM server_config LIMIT 1").first();
           const config = parseJson(configResult?.data, {});
           
-          const providerKeys = {
+          const providerKeys = Object.assign(Object.create(null), {
             miarouter: config.miarouterApiKey || env.MIAROUTER_API_KEY || '',
             coarena: config.coarenaApiKey || env.COARENA_API_KEY || '',
             openai: config.openaiApiKey || env.OPENAI_API_KEY || '',
             anthropic: config.anthropicApiKey || env.ANTHROPIC_API_KEY || '',
-          };
-          // Prefer the signed-in account's encrypted vault keys for its own runs.
+          });
+          const providerConfigs = Object.assign(Object.create(null), DEFAULT_AGENT_PROVIDER_CONFIG);
+          // Prefer the signed-in account's encrypted vault keys and endpoint metadata for its own runs.
           if (run.owner_id && run.owner_id !== 'system') {
             const storedProviders = await db.prepare(
-              "SELECT provider_id,key_iv,key_ciphertext FROM providers WHERE account_id=?"
+              "SELECT provider_id,base_url,protocol,key_iv,key_ciphertext FROM providers WHERE account_id=?"
             ).bind(run.owner_id).all();
             for (const stored of storedProviders.results || []) {
               providerKeys[stored.provider_id] = await decryptSecret(
                 { iv: stored.key_iv, ciphertext: stored.key_ciphertext }, env
               );
+              providerConfigs[stored.provider_id] = { baseUrl: stored.base_url, protocol: stored.protocol };
             }
           }
           
-          if (!providerKeys.miarouter && !providerKeys.coarena && !providerKeys.openai && !providerKeys.anthropic) {
+          if (!Object.values(providerKeys).some(Boolean)) {
             await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ? WHERE id = ?")
               .bind('No provider API keys configured. Set MIAROUTER_API_KEY, COARENA_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY in Cloudflare Workers settings.', nowIso(), runId).run();
             await addEvent(db, runId, 'run_failed', 'No provider API keys configured');
@@ -987,62 +1062,10 @@ export default {
                 // Build system prompt
                 const systemPrompt = `You are ${agent.name}, a ${agent.role || 'helpful assistant'}.\n\n${agent.description || ''}\n\nObjective:\n${task.objective || ''}\n\nInstructions:\n${task.instructions || ''}\n\n${task.constraints ? 'Constraints: ' + task.constraints : ''}\n\nOutput format: ${task.output_format || 'Provide a clear, concise response.'}`;
                 
-                // Call provider
-                let endpoint;
-                if (providerId === 'anthropic') {
-                  endpoint = 'https://api.anthropic.com/v1/messages';
-                } else if (providerId === 'miarouter') {
-                  endpoint = 'https://miarouter.online/v1/chat/completions';
-                } else if (providerId === 'coarena') {
-                  endpoint = 'https://coarena.ai/api/v1/chat/completions';
-                } else {
-                  endpoint = `https://${providerId}/v1/chat/completions`;
-                }
-                
-                const headers = {
-                  'content-type': 'application/json',
-                  ...(providerId === 'anthropic' 
-                    ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' } 
-                    : { authorization: `Bearer ${apiKey}` }),
-                };
-                
-                const payload = providerId === 'anthropic' ? {
-                  model: agent.model || 'claude-3-haiku',
-                  messages: [{ role: 'user', content: systemPrompt + '\n\n' + (task.objective || 'Execute this task.') }],
-                } : {
-                  model: agent.model || 'gpt-4o',
-                  messages: [
-                    { role: 'system', content: systemPrompt },
-                    { role: 'user', content: task.objective || task.description || 'Execute this task.' },
-                  ],
-                };
-                
-                const response = await fetch(endpoint, {
-                  method: 'POST',
-                  headers,
-                  body: JSON.stringify(payload),
+                const text = await callServerAgentProvider({
+                  providerId, providerConfig: providerConfigs[providerId], apiKey, agent, systemPrompt,
+                  objective: task.objective || task.description || "Execute this task.", env,
                 });
-                
-                if (response.status === 401 || response.status === 403) {
-                  // Auth errors - don't retry
-                  const errorText = await readBoundedPrefix(response, 16384);
-                  throw new Error(`Authentication failed (HTTP ${response.status}): ${errorText}`);
-                }
-                
-                if (response.status >= 400) {
-                  const errorText = await readBoundedPrefix(response, 16384);
-                  throw new Error(`Provider error ${response.status}: ${errorText}`);
-                }
-                
-                const raw = await response.text();
-                let data;
-                try { data = JSON.parse(raw); } catch {
-                  throw Object.assign(new Error(`Provider returned HTTP ${response.status} with a non-JSON body (${raw.length} bytes); the gateway may be serving an error or login page.`), { retryable: false });
-                }
-
-                const text = providerId === 'anthropic' 
-                  ? data.content?.[0]?.text || ''
-                  : data.choices?.[0]?.message?.content || '';
                 
                 await db.prepare(`
                   UPDATE tasks SET status = 'completed', result = ?, completed_at = ? WHERE id = ?
@@ -1183,24 +1206,26 @@ export default {
 
           const configResult = await db.prepare("SELECT data FROM server_config LIMIT 1").first();
           const config = parseJson(configResult?.data, {});
-          const providerKeys = {
+          const providerKeys = Object.assign(Object.create(null), {
             miarouter: config.miarouterApiKey || env.MIAROUTER_API_KEY || "",
             coarena: config.coarenaApiKey || env.COARENA_API_KEY || "",
             openai: config.openaiApiKey || env.OPENAI_API_KEY || "",
             anthropic: config.anthropicApiKey || env.ANTHROPIC_API_KEY || "",
-          };
-          // Prefer the signed-in account's encrypted vault keys for its own runs.
+          });
+          const providerConfigs = Object.assign(Object.create(null), DEFAULT_AGENT_PROVIDER_CONFIG);
+          // Prefer the signed-in account's encrypted vault keys and endpoint metadata for its own runs.
           if (runData.owner_id && runData.owner_id !== 'system') {
             const storedProviders = await db.prepare(
-              "SELECT provider_id,key_iv,key_ciphertext FROM providers WHERE account_id=?"
+              "SELECT provider_id,base_url,protocol,key_iv,key_ciphertext FROM providers WHERE account_id=?"
             ).bind(runData.owner_id).all();
             for (const stored of storedProviders.results || []) {
               providerKeys[stored.provider_id] = await decryptSecret(
                 { iv: stored.key_iv, ciphertext: stored.key_ciphertext }, env
               );
+              providerConfigs[stored.provider_id] = { baseUrl: stored.base_url, protocol: stored.protocol };
             }
           }
-          if (!providerKeys.miarouter && !providerKeys.coarena && !providerKeys.openai && !providerKeys.anthropic) {
+          if (!Object.values(providerKeys).some(Boolean)) {
             await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ? WHERE id = ?")
               .bind("No provider API keys configured", nowIso(), run.id).run();
             continue;
@@ -1223,37 +1248,10 @@ export default {
               if (!apiKey) throw new Error(`No API key for provider: ${providerId}`);
 
               const systemPrompt = `You are ${agent.name}, a ${agent.role || "helpful assistant"}.\n${agent.description || ""}\n${task.objective || ""}\n${task.instructions || ""}\n${task.constraints ? "Constraints: " + task.constraints : ""}\nOutput format: ${task.output_format || "Provide a clear, concise response."}`;
-              let endpoint;
-              if (providerId === "anthropic") endpoint = "https://api.anthropic.com/v1/messages";
-              else if (providerId === "miarouter") endpoint = "https://miarouter.online/v1/chat/completions";
-              else if (providerId === "coarena") endpoint = "https://coarena.ai/api/v1/chat/completions";
-              else endpoint = `https://${providerId}/v1/chat/completions`;
-              const headers = {
-                "content-type": "application/json",
-                ...(providerId === "anthropic" ? { "x-api-key": apiKey, "anthropic-version": "2023-06-01" } : { authorization: `Bearer ${apiKey}` }),
-              };
-              const payload = providerId === "anthropic" ? {
-                model: agent.model || "claude-3-haiku",
-                messages: [{ role: "user", content: systemPrompt + "\n\n" + (task.objective || "Execute this task.") }],
-              } : {
-                model: agent.model || "gpt-4o",
-                messages: [
-                  { role: "system", content: systemPrompt },
-                  { role: "user", content: task.objective || task.description || "Execute this task." },
-                ],
-              };
-              const response = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify(payload) });
-              if (response.status >= 400) {
-                const errorText = await readBoundedPrefix(response, 16384);
-                throw new Error(`Provider error ${response.status}: ${errorText}`);
-              }
-              const raw = await response.text();
-              let data;
-              try { data = JSON.parse(raw); } catch {
-                throw Object.assign(new Error(`Provider returned HTTP ${response.status} with a non-JSON body (${raw.length} bytes); the gateway may be serving an error or login page.`), { retryable: false });
-              }
-
-              const text = providerId === "anthropic" ? data.content?.[0]?.text || "" : data.choices?.[0]?.message?.content || "";
+              const text = await callServerAgentProvider({
+                providerId, providerConfig: providerConfigs[providerId], apiKey, agent, systemPrompt,
+                objective: task.objective || task.description || "Execute this task.", env,
+              });
               await db.prepare("UPDATE tasks SET status = 'completed', result = ?, completed_at = ? WHERE id = ?")
                 .bind(JSON.stringify({ taskId: task.id, agentId: task.agent_id, result: text, summary: text, completedAt: nowIso() }), nowIso(), task.id).run();
               completedCount++;

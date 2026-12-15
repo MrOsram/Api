@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import worker from "./worker.mjs";
+import worker, { agentProviderEndpoint } from "./worker.mjs";
 
 class MemoryD1 {
   constructor() { this.accounts = []; this.sessions = []; this.workspaces = new Map(); this.anonymousWorkspaces = new Map(); this.providers = new Map(); this.jobs = new Map(); this.runs = new Map(); this.tasks = []; this.agents = []; this.events = []; this.attempts = []; this.blobChunks = new Map(); }
@@ -148,6 +148,13 @@ class MemoryD1 {
         if (sql.includes("FROM agents WHERE run_id = ?")) return { results: db.agents.filter((x) => x.run_id === a[0]) };
         if (sql.includes("SELECT result FROM tasks WHERE run_id = ? AND status = 'completed'")) return { results: db.tasks.filter((t) => t.run_id === a[0] && t.status === "completed") };
         if (sql.includes("FROM tasks WHERE run_id = ?")) return { results: db.tasks.filter((t) => t.run_id === a[0]) };
+        if (sql.includes("SELECT provider_id,base_url,protocol,key_iv,key_ciphertext FROM providers WHERE account_id=?")) {
+          const prefix = `${a[0]}:`;
+          return { results: [...db.providers.entries()].filter(([key]) => key.startsWith(prefix)).map(([key, row]) => ({
+            provider_id: key.slice(prefix.length), base_url: row.base_url, protocol: row.protocol,
+            key_iv: row.key_iv, key_ciphertext: row.key_ciphertext,
+          })) };
+        }
         if (sql.includes("FROM providers WHERE account_id=? ORDER BY")) return { results: [...db.providers.entries()].filter(([key]) => key.startsWith(`${a[0]}:`)).map(([key, row]) => ({ id: key.split(":")[1], baseUrl: row.base_url, protocol: row.protocol, updatedAt: row.updated_at, keyHint: row.key_hint })) };
         return { results: [] };
       },
@@ -555,5 +562,87 @@ describe("provider bodies and malformed input", () => {
     assert.equal(skipped.error, "Dependencies not met: missing-task");
     const chained = bindings.DB.tasks.find((task) => task.id === "task-3");
     assert.equal(chained.status, "completed", "a task whose dependency completed in the same run is not skipped");
+  });
+});
+
+ 
+describe("server-agent provider connection resolution", () => {
+  it("uses saved provider URLs for generated connection IDs and protocol-specific routes", () => {
+    assert.deepEqual(agentProviderEndpoint("provider-random-123", {
+      baseUrl: "https://miarouter.online/v1/", protocol: "openai-chat",
+    }), { url: "https://miarouter.online/v1/chat/completions", protocol: "openai-chat" });
+    assert.equal(agentProviderEndpoint("openai-generated-id", {
+      baseUrl: "https://api.openai.com/v1", protocol: "openai-responses",
+    }).url, "https://api.openai.com/v1/responses");
+    assert.equal(agentProviderEndpoint("anthropic-generated-id", {
+      baseUrl: "https://api.anthropic.com", protocol: "anthropic-messages",
+    }).url, "https://api.anthropic.com/v1/messages");
+    assert.equal(agentProviderEndpoint("gemini-generated-id", {
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", protocol: "openai-chat",
+    }).url, "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
+    assert.equal(agentProviderEndpoint("deepseek-generated-id", {
+      baseUrl: "https://api.deepseek.com", protocol: "openai-chat",
+    }).url, "https://api.deepseek.com/chat/completions");
+    assert.equal(agentProviderEndpoint("openrouter-generated-id", {
+      baseUrl: "https://openrouter.ai/api/v1", protocol: "openai-chat",
+    }).url, "https://openrouter.ai/api/v1/chat/completions");
+  });
+
+  it("rejects unconfigured, disallowed, and nonstandard-port server endpoints", () => {
+    assert.throws(() => agentProviderEndpoint("unknown-connection"), /Unsupported or unconfigured/);
+    assert.throws(() => agentProviderEndpoint("evil", {
+      baseUrl: "https://attacker.example/v1", protocol: "openai-chat",
+    }), /not approved/);
+    assert.throws(() => agentProviderEndpoint("port", {
+      baseUrl: "https://miarouter.online:8443/v1", protocol: "openai-chat",
+    }), /standard HTTPS port/);
+    assert.equal(agentProviderEndpoint("custom", {
+      baseUrl: "https://gateway.example/v1", protocol: "openai-chat",
+    }, { PROVIDER_HOST_ALLOWLIST: "gateway.example" }).url, "https://gateway.example/v1/chat/completions");
+  });
+
+  it("runs a queued task with the signed-in account's encrypted key and saved endpoint", async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => { globalThis.fetch = originalFetch; });
+    const connectionId = "provider-connection-generated-7f4a";
+    const bindings = { ...env(), AGENT_RUN_QUEUE: { send: async () => {} } };
+    const register = await worker.fetch(req("/v1/auth/register", {
+      method: "POST",
+      body: { email: "background-provider@example.com", password: "a-strong-personal-password" },
+    }), bindings);
+    assert.equal(register.status, 201);
+    const sessionToken = (await register.json()).token;
+    const upload = await worker.fetch(req(`/v1/account/providers/${connectionId}`, {
+      method: "PUT", token: sessionToken,
+      body: { apiKey: "account-vault-provider-secret", baseUrl: "https://miarouter.online/v1", protocol: "openai-chat" },
+    }), bindings);
+    assert.equal(upload.status, 200);
+    const ownerId = bindings.DB.accounts[0].id;
+    const runId = "33333333-3333-4333-8333-333333333333";
+    await bindings.DB.prepare("INSERT INTO runs (id, owner_id, project_id, objective, description, instructions, constraints, output_format, webhook_url, status, created_at) VALUES (?,?,?,?,?,?,?,?,?, 'queued', ?)")
+      .bind(runId, ownerId, "project-1", "run while phone is closed", "", "", "", "", "", new Date().toISOString()).run();
+    await bindings.DB.prepare("INSERT INTO tasks (id, run_id, agent_id, objective, description, instructions, constraints, output_format, depends_on, status, created_at) VALUES (?,?,?,?,?,?,?,?,?, 'queued', ?)")
+      .bind("task-background-1", runId, "agent-1", "answer from the remote provider", "", "", "", "", "[]", new Date().toISOString()).run();
+    await bindings.DB.prepare("INSERT INTO agents (id, run_id, name, role, description, model, provider_id, tools) VALUES (?,?,?,?,?,?,?,?)")
+      .bind("agent-1", runId, "Remote worker", "assistant", "Text-only background agent", "gpt-6.3-astra", connectionId, "[]").run();
+
+    let captured;
+    globalThis.fetch = async (url, init) => {
+      captured = { url: String(url), headers: init?.headers, redirect: init?.redirect, signal: init?.signal, body: JSON.parse(init?.body || "{}") };
+      return new Response(JSON.stringify({ choices: [{ message: { content: "Background result is complete." } }] }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    };
+    const message = { body: { type: "run", runId }, attempts: 1, acked: false, retried: null, ack() { this.acked = true; }, retry(options) { this.retried = options; return true; } };
+    await worker.queue({ messages: [message] }, bindings);
+
+    assert.equal(message.acked, true);
+    assert.equal(message.retried, null);
+    assert.equal(captured.url, "https://miarouter.online/v1/chat/completions");
+    assert.equal(captured.headers.authorization, "Bearer account-vault-provider-secret");
+    assert.equal(captured.redirect, "error");
+    assert.equal(captured.body.model, "gpt-6.3-astra");
+    assert.equal(bindings.DB.runs.get(runId).status, "completed");
+    assert.match(bindings.DB.runs.get(runId).result, /Background result is complete/);
   });
 });
