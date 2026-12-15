@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { beginWorkspaceSync, stopWorkspaceSync } from "../backendSync";
 import { getState, setSecret, setState } from "../store";
