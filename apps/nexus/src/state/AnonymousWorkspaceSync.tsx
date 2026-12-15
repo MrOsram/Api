@@ -142,6 +142,7 @@ export function AnonymousWorkspaceSync() {
     let timer: number | undefined;
     stopWorkspaceSync();
 
+    let connect: () => Promise<void>;
     const scheduleReconnect = () => {
       if (!active || timer !== undefined) return;
       timer = window.setTimeout(() => {
@@ -150,7 +151,7 @@ export function AnonymousWorkspaceSync() {
       }, backendRetryDelay(attempt++));
     };
 
-    const connect = async () => {
+    connect = async () => {
       if (!active || inFlight) return;
       inFlight = true;
       try {
