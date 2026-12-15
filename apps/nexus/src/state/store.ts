@@ -577,6 +577,7 @@ async function loadWorkspace() {
         return {
           ...m,
           streaming: false,
+          executionMode: "server" as const,
           serverRunStatus: m.serverRunStatus ?? "running",
           notice: m.serverRunStatus && ["completed", "partial", "failed", "cancelled", "error"].includes(m.serverRunStatus)
             ? m.notice
