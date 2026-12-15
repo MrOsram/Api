@@ -111,6 +111,11 @@ class MemoryD1 {
           const row = db.runs.get(a[0]); if (row?.status === "running") { row.status = "queued"; row.error = a[1] || null; row.heartbeat_at = null; }
           return { meta: { changes: row?.status === "queued" ? 1 : 0 } };
         }
+        if (sql.includes("UPDATE runs SET status = ?, error = ?, completed_at = ?, heartbeat_at = NULL")) {
+          const row = db.runs.get(a[3]);
+          if (row && row.status === "running") { row.status = a[0]; row.error = a[1]; row.completed_at = a[2]; row.heartbeat_at = null; }
+          return { meta: { changes: row ? 1 : 0 } };
+        }
         if (sql.includes("UPDATE runs SET status = ?, result = ?, completed_at = ?")) { const row = db.runs.get(a[3]); if (row) { row.status = a[0]; row.result = a[1]; row.completed_at = a[2]; row.heartbeat_at = null; } return { meta: { changes: row ? 1 : 0 } }; }
         if (sql.includes("UPDATE runs SET status = ?")) { const row = db.runs.get(a[2]); if (row) { row.status = a[0]; row.started_at = a[1]; } return { meta: { changes: row ? 1 : 0 } }; }
         if (sql.includes("UPDATE runs SET result = ? WHERE id = ?")) { const row = db.runs.get(a[1]); if (row) row.result = a[0]; return { meta: { changes: row ? 1 : 0 } }; }
@@ -694,6 +699,70 @@ describe("durable background run execution", () => {
     const events = await eventsResponse.json();
     assert.ok(events.events.some((event) => event.type === "task_complete"));
     assert.ok(events.nextCursor > 0);
+  });
+
+  it("requeues an interrupted task after a transient Queue failure and resumes it", async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => { globalThis.fetch = originalFetch; });
+    const bindings = { ...env(), AGENT_RUN_QUEUE: { send: async () => {} }, MIAROUTER_API_KEY: "queue-retry-test-key" };
+    const register = await worker.fetch(req("/v1/auth/register", {
+      method: "POST",
+      body: { email: "queue-retry@example.com", password: "a-strong-personal-password" },
+    }), bindings);
+    const token = (await register.json()).token;
+    const created = await worker.fetch(req("/v1/runs", {
+      method: "POST", token, body: { projectId: "p", objective: "Resume this run after a worker error" },
+    }), bindings);
+    const { id: runId } = await created.json();
+
+    const originalPrepare = bindings.DB.prepare.bind(bindings.DB);
+    let failFirstEvent = true;
+    bindings.DB.prepare = (sql) => {
+      const statement = originalPrepare(sql);
+      if (sql.includes("INSERT INTO run_events")) {
+        const originalRun = statement.run.bind(statement);
+        statement.run = async () => {
+          if (failFirstEvent) {
+            failFirstEvent = false;
+            throw new Error("simulated worker interruption");
+          }
+          return originalRun();
+        };
+      }
+      return statement;
+    };
+    let providerCalls = 0;
+    globalThis.fetch = async () => {
+      providerCalls++;
+      return new Response(JSON.stringify({ choices: [{ message: { content: "Recovered task result." } }] }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    };
+
+    const firstDelivery = {
+      body: { type: "run", runId }, attempts: 1, acked: false, retried: null,
+      ack() { this.acked = true; }, retry(options) { this.retried = options; return true; },
+    };
+    await worker.queue({ messages: [firstDelivery] }, bindings);
+    assert.equal(firstDelivery.retried !== null, true);
+    assert.equal(firstDelivery.acked, false);
+    assert.equal(bindings.DB.runs.get(runId).status, "queued");
+    assert.equal(bindings.DB.tasks.find((task) => task.run_id === runId).status, "queued");
+    assert.equal(providerCalls, 0);
+
+    const secondDelivery = {
+      body: { type: "run", runId }, attempts: 2, acked: false, retried: null,
+      ack() { this.acked = true; }, retry(options) { this.retried = options; return true; },
+    };
+    await worker.queue({ messages: [secondDelivery] }, bindings);
+
+    assert.equal(secondDelivery.acked, true);
+    assert.equal(secondDelivery.retried, null);
+    assert.equal(providerCalls, 1);
+    assert.equal(bindings.DB.runs.get(runId).status, "completed");
+    assert.equal(bindings.DB.tasks.find((task) => task.run_id === runId).status, "completed");
+    assert.equal(bindings.DB.tasks.find((task) => task.run_id === runId).attempts, 2);
+    assert.ok(bindings.DB.events.some((event) => event.type === "run_requeued"));
   });
 
   it("allows only the run owner to cancel a queued execution", async () => {
