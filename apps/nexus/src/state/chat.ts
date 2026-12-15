@@ -263,8 +263,6 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
         cached: total.cached + result.usage.cached, reasoning: (total.reasoning ?? 0) + (result.usage.reasoning ?? 0),
         estimated: total.estimated || result.usage.estimated,
       }), { ...planned.usage });
-      const finalIndex = runnablePlan.agents.reduce((last, spec, index) => spec.final ? index : last, -1);
-      const finalAgent = team[finalIndex < 0 ? team.length - 1 : finalIndex];
       const content = run.finalText?.trim() || (s.settings.lang === "fa" ? "تیم ساخته شد، اما نتوانست پاسخ نهایی را کامل کند. جزئیات اجرا در بخش فعالیت‌ها موجود است." : "The team was created but could not complete a final answer. See the run details in Activity.");
       patchMsg(convId, asstId, {
         content, streaming: false, usage, cost: planned.cost + results.reduce((total, result) => total + result.cost, 0),
@@ -403,6 +401,7 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
           ...blankAgent(),
           id: `chat-${convId}`,
           projectId: conv.projectId,
+          createdAt: Date.now(),
           name: "Aroman Assistant",
           role: "AI assistant",
           modelKey: model.key,
