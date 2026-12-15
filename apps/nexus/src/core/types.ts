@@ -81,6 +81,7 @@ export interface Message {
   citations?: Citation[]; error?: string; streaming?: boolean; media?: MediaRef[]; mode?: string; runId?: string; notice?: string;
   /** Durable Cloudflare execution; survives a reload and is reattached on workspace boot. */
   serverRunId?: string; serverRunStatus?: "queued" | "running" | "completed" | "partial" | "failed" | "cancelled" | "error"; serverEventCursor?: number;
+  executionMode?: "browser" | "server";
   /** Persisted execution trace: routing, model, tool, error and info steps. */
   trace?: TraceEvent[];
   /** Verification verdict recorded by the runtime after the run. */
