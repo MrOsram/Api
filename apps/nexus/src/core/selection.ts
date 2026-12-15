@@ -239,31 +239,38 @@ export function toCandidate(tool: ToolDef): Candidate {
 export function selectTools(text: string, available: ToolDef[], o: SelectOpts & { mode?: ModeId; hasAttachment?: boolean } = {}): SelectionPlan {
   const analysis = classify(text, { mode: o.mode, hasAttachment: o.hasAttachment });
   const candidates = available.map(toCandidate);
+  // Tools the user named in the request. An explicit instruction is honoured beyond
+  // the score ranking and the maxTools cap: a ceiling shapes the default, never
+  // refuses an instruction. Only missing credentials / availability still stand.
+  const explicitIds = new Set(available.filter((t) => new RegExp(`\\b${t.id}\\b`, "i").test(text)).map((t) => t.id));
   const rejected: { id: string; reason: string }[] = [];
   const usable: Candidate[] = [];
   for (const c of candidates) {
     // Hide a tool the current workspace cannot execute (missing key, repo, or host capability).
     if (o.hasTool && !o.hasTool(c.tool)) { rejected.push({ id: c.tool.id, reason: "required credential or capability is not available" }); continue; }
     if (c.requiresKey && o.hasKey === false) { rejected.push({ id: c.tool.id, reason: `requires the ${c.requiresKey} key` }); continue; }
-    // freshness: an offline/local tool cannot answer "what happened today"
-    if (analysis.needsFreshness && c.costTier === 0 && (["repository", "coding"] as TaskClass[]).some((k) => c.suits.includes(k))) {
+    const named = explicitIds.has(c.tool.id);
+    // freshness: an offline/local tool cannot answer "what happened today" — but a
+    // tool the user named explicitly is still honoured (it will run and be verified).
+    if (!named && analysis.needsFreshness && c.costTier === 0 && (["repository", "coding"] as TaskClass[]).some((k) => c.suits.includes(k))) {
       rejected.push({ id: c.tool.id, reason: "cannot provide fresh information" }); continue;
     }
-    const bad = constraints(c, analysis, o.hasKey !== false);
+    let bad = constraints(c, analysis, o.hasKey !== false);
+    // A named tool is not rejected for mere task-fit mismatch; it was asked for.
+    if (bad && named && bad.startsWith("not a ")) bad = null;
     if (bad) { rejected.push({ id: c.tool.id, reason: bad }); continue; }
     usable.push(c);
   }
   const scored = rank(usable, analysis, { weights: o.weights, stats: o.stats }).sort((a, b) => b.score - a.score);
-  // The ceiling is the user's setting; complexity only orders the candidates. An
-  // explicit request that names a tool is honoured beyond it, because a cap should
-  // shape the default, never refuse an instruction.
-  const explicit = available.filter((t) => new RegExp(`\\b${t.id}\\b`, "i").test(text));
-  // 0 or omitted means no artificial ceiling: every relevant tool is available.
-  const cap = o.maxTools && o.maxTools > 0 ? Math.max(explicit.length, o.maxTools) : Infinity;
-  // a tool must beat a plain answer: with no task fit, the model answers alone
-  const relevant = scored.filter((s) => s.candidate.suits.length === 0 || analysis.classes.some((k) => s.candidate.suits.includes(k)));
-  const chosen = relevant.slice(0, cap).map((s) => s.candidate);
-  for (const s of relevant.slice(cap)) rejected.push({ id: s.candidate.tool.id, reason: "lower score than the selected set" });
+  // 0 or omitted means no artificial ceiling on the default (non-explicit) tools.
+  const cap = o.maxTools && o.maxTools > 0 ? o.maxTools : Infinity;
+  // A named or task-fit tool is eligible; a tool with no fit is skipped unless named.
+  const relevant = scored.filter((s) => explicitIds.has(s.candidate.tool.id) || s.candidate.suits.length === 0 || analysis.classes.some((k) => s.candidate.suits.includes(k)));
+  // Explicitly named tools are always chosen; the cap applies only to the rest.
+  const named = relevant.filter((s) => explicitIds.has(s.candidate.tool.id));
+  const others = relevant.filter((s) => !explicitIds.has(s.candidate.tool.id));
+  const chosen = [...named, ...others.slice(0, cap)].map((s) => s.candidate);
+  for (const s of others.slice(cap)) rejected.push({ id: s.candidate.tool.id, reason: "lower score than the selected set" });
   const rationale = !chosen.length
     ? analysis.classes.includes("conversation")
       ? "answered from the model alone — no tool needed"
