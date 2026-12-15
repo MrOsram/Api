@@ -32,7 +32,8 @@ export function normalizeBackendRoot(value: string): string {
 
 export function isServerRunnableProvider(provider: ProviderConn | undefined): provider is ProviderConn {
   if (!provider || !provider.enabled || !SERVER_AGENT_PROTOCOLS.includes(provider.protocol)) return false;
-  if (provider.auth !== "bearer" && provider.auth !== "x-api-key") return false;
+  const expectedAuth = provider.protocol === "anthropic-messages" ? "x-api-key" : "bearer";
+  if (provider.auth !== expectedAuth) return false;
   try {
     const url = new URL(provider.baseUrl);
     const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
