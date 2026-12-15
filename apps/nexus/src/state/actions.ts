@@ -10,7 +10,7 @@ import { createRun, executeRun, prepareResume, prepareRetry } from "../core/orch
 import { getRepo, getTree, parseRepo } from "../core/github";
 import { buildPlan } from "../core/graph";
 import { isServerRunnableProvider } from "../core/backgroundRuns";
-import { backgroundConnection, resumeBackgroundRuns, submitBackgroundRun } from "./backgroundExecution";
+import { backgroundConnection, flushBackgroundLink, registerBackgroundRun, resumeBackgroundRuns, submitBackgroundRun } from "./backgroundExecution";
 import { serverRequest } from "../core/backgroundRuns";
 
 // ---------- projects ----------
@@ -285,8 +285,12 @@ async function enqueueRemoteGraph(run: Run, graph: Graph): Promise<Run | null> {
     tasks,
     agents: remoteAgents,
   }, providerIds);
-  if (!created) return null;
+  if (!created.ok) {
+    toast(created.reason, "info");
+    return null;
+  }
 
+  registerBackgroundRun({ remoteRunId: created.id, localRunId: run.id });
   const queued: Run = {
     ...run,
     status: "queued",
@@ -295,6 +299,7 @@ async function enqueueRemoteGraph(run: Run, graph: Graph): Promise<Run | null> {
     events: [...run.events, { ts: Date.now(), type: "info", text: "Queued for durable server execution; it continues after this page closes." }],
   };
   update("runs", run.id, queued);
+  await flushBackgroundLink();
   resumeBackgroundRuns();
   return queued;
 }
