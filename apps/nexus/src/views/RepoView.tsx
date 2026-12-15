@@ -99,7 +99,6 @@ export function RepoView() {
               <Select aria-label={t("Branch")} className="w-48" value={repo.branch} onFocus={() => !branches.length && void listBranches(repo.owner, repo.name, token).then((b) => setBranches(b.map((x) => x.name))).catch(() => {})} onChange={(e) => void go("branch", () => loadBranch(repo.id, e.target.value))}>{[...new Set([repo.branch, ...branches])].map((b) => <option key={b}>{b}</option>)}</Select>
               <Badge>{(repo.tree ?? []).filter((t) => t.type === "blob").length} files{repo.truncated ? " (tree truncated)" : ""}</Badge>
               <Btn s="sm" icon="zap" disabled={busy === "index"} onClick={() => void index(0)}>{busy === "index" ? <Spinner /> : null}Index all files</Btn>
-              <Btn s="sm" v="ghost" disabled={busy === "index"} onClick={() => void index(0)}>{t("Index more")}</Btn>
               {prog && <span className="text-xs text-muted">{prog}</span>}
             </div>
             {stats && <div className="text-xs text-muted">{stats}</div>}

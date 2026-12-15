@@ -130,3 +130,47 @@ describe("Cloudflare same-origin setup", () => {
     expect(localStorage.getItem("aroman.backend.url")).toBe(window.location.origin);
   });
 });
+
+describe("backend URL edits", () => {
+  it("settles before re-validating the session instead of one request per keystroke", async () => {
+    const backend = "https://api.example.test";
+    localStorage.setItem("aroman.backend.url", backend);
+    sessionStorage.setItem("aroman.account.token", "personal-session-token");
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/v1/auth/session")) return new Response(JSON.stringify({ id: "user-1", email: "u@example.test" }), { status: 200, headers: { "content-type": "application/json" } });
+      if (url.endsWith("/v1/workspace") && init?.method === "PUT") return new Response(JSON.stringify({ version: 2 }), { status: 200, headers: { "content-type": "application/json" } });
+      if (url.endsWith("/v1/workspace")) return new Response(JSON.stringify({ workspace: null, version: 1 }), { status: 200, headers: { "content-type": "application/json" } });
+      return new Response("Not found", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    const sessionCalls = () => fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/v1/auth/session")).length;
+
+    await act(async () => {
+      root!.render(createElement(PersonalAccountCard));
+      await new Promise((r) => setTimeout(r, 700));
+    });
+    expect(sessionCalls()).toBe(1); // the first restore after load is immediate
+
+    const input = host!.querySelector<HTMLInputElement>('input[placeholder="https://api.example.com"]');
+    expect(input).not.toBeNull();
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      for (let i = 1; i <= 5; i++) {
+        setter.call(input!, `${backend}/v1${"x".repeat(i)}`);
+        input!.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    // the field still commits per keystroke, but typing must not re-check the
+    // session (and stop the workspace sync) for every character
+    expect(sessionCalls()).toBe(1);
+
+    await act(async () => { await new Promise((r) => setTimeout(r, 700)); });
+    // exactly one settled check after the edit
+    expect(sessionCalls()).toBe(2);
+  });
+});

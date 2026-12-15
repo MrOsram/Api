@@ -91,15 +91,30 @@ type Req = { id: number; op: "add" | "remove" | "search" | "stats" | "clear"; a?
 export class IndexClient {
   private w?: Worker;
   private local?: Indexer;
-  private pending = new Map<number, (v: any) => void>();
+  private pending = new Map<number, { res: (v: any) => void; fallback: any }>();
   private n = 0;
   constructor() {
     try {
       const src = `const ix=(${createIndexer.toString()})();onmessage=(e)=>{const{id,op,a,b}=e.data;let r;try{r=op==='add'?ix.add(a):op==='remove'?ix.remove(a):op==='search'?ix.search(a,b):op==='stats'?ix.stats():ix.clear()}catch(err){r=null}postMessage({id,r})}`;
       const url = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
       this.w = new Worker(url);
-      this.w.onmessage = (e) => { this.pending.get(e.data.id)?.(e.data.r); this.pending.delete(e.data.id); };
-      this.w.onerror = () => { this.w = undefined; this.local = createIndexer(); this.pending.forEach((f) => f(null)); this.pending.clear(); };
+      this.w.onmessage = (e) => {
+        const p = this.pending.get(e.data.id);
+        if (!p) return;
+        // The worker posts r=null when its try/catch swallowed an error — hand
+        // the caller the op's empty value instead: search hits and stats are
+        // read straight into render paths, where null crashes the view.
+        p.res(e.data.r ?? p.fallback);
+        this.pending.delete(e.data.id);
+      };
+      this.w.onerror = () => {
+        // A dead worker must not hang its callers either: answer every
+        // in-flight op with its empty value, then use the local index.
+        this.w = undefined;
+        this.local = createIndexer();
+        this.pending.forEach(({ res, fallback }) => res(fallback));
+        this.pending.clear();
+      };
     } catch { this.local = createIndexer(); }
   }
   get usesWorker() { return !!this.w; }
@@ -109,7 +124,8 @@ export class IndexClient {
       const ix = this.local;
       return Promise.resolve((op === "add" ? ix.add(a) : op === "remove" ? ix.remove(a) : op === "search" ? ix.search(a, b) : op === "stats" ? ix.stats() : ix.clear()) as T);
     }
-    return new Promise((res) => { const id = ++this.n; this.pending.set(id, res); this.w!.postMessage({ id, op, a, b }); });
+    const fallback = op === "add" ? 0 : op === "search" ? [] : op === "stats" ? { files: 0, chunks: 0 } : undefined;
+    return new Promise((res) => { const id = ++this.n; this.pending.set(id, { res, fallback }); this.w!.postMessage({ id, op, a, b }); });
   }
   add = (files: { path: string; text: string }[]) => this.call<number>("add", files);
   remove = (paths: string[]) => this.call<void>("remove", paths);

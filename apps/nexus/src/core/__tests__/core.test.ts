@@ -11,7 +11,7 @@ import { diffLines, unifiedDiff } from "../diff";
 import { getAll, putMany } from "../storage";
 import { parseToolCall, stripToolCalls } from "../tools";
 import { parseHandoff } from "../runtime";
-import { createIndexer } from "../indexer";
+import { createIndexer, IndexClient } from "../indexer";
 import { acquire } from "../limiter";
 import { listUserRepos, parseRepo } from "../github";
 import { defaultLimits, blankAgent, TEMPLATES } from "../templates";
@@ -447,6 +447,49 @@ describe("repo index", () => {
     expect(parseRepo("https://github.com/facebook/react")).toEqual({ owner: "facebook", name: "react" });
     expect(parseRepo("a/b")).toEqual({ owner: "a", name: "b" });
     expect(parseRepo("nonsense")).toBeNull();
+  });
+});
+
+describe("index client resilience", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  class NullWorker {
+    onmessage: ((e: { data: { id: number; r: unknown } }) => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(_url: string) {}
+    postMessage(m: { id: number }) { queueMicrotask(() => this.onmessage?.({ data: { id: m.id, r: null } })); }
+  }
+  class DyingWorker {
+    onmessage: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(_url: string) {}
+    postMessage(_m: unknown) { queueMicrotask(() => this.onerror?.()); }
+  }
+  const stubWorker = (WorkerImpl: unknown) => {
+    vi.stubGlobal("URL", class extends URL { static createObjectURL() { return "blob:fake-index"; } });
+    vi.stubGlobal("Worker", WorkerImpl);
+  };
+
+  it("hands search and stats their empty values when the worker answers null", async () => {
+    // The worker's own try/catch posts r=null on an internal error; resolving
+    // that null would crash the search and stats read paths in RepoView.
+    stubWorker(NullWorker);
+    const client = new IndexClient();
+    expect(client.usesWorker).toBe(true);
+    await expect(client.search("anything")).resolves.toEqual([]);
+    await expect(client.add([{ path: "a.ts", text: "export const alpha = 1" }])).resolves.toBe(0);
+    await expect(client.stats()).resolves.toEqual({ files: 0, chunks: 0 });
+  });
+
+  it("drops to the local index when the worker dies mid-flight", async () => {
+    stubWorker(DyingWorker);
+    const client = new IndexClient();
+    // in-flight op: answered with its empty value instead of hanging or null
+    await expect(client.search("anything")).resolves.toEqual([]);
+    // later ops fall back to a working main-thread index
+    await client.add([{ path: "src/a.ts", text: "export const alpha = 1" }]);
+    const hits = await client.search("alpha");
+    expect(hits.length).toBe(1);
+    expect(hits[0].path).toBe("src/a.ts");
   });
 });
 

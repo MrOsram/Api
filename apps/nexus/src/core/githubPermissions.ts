@@ -58,10 +58,14 @@ export interface Preset {
 }
 
 /**
- * Two presets, and the second one is genuinely complete: every write tool the
- * library ships with is covered, including the ones GitHub will not put in a
- * URL (gists) and the ones that need a scope a fine-grained token does not even
- * have (classic `repo` — offered explicitly, never silently).
+ * Two presets. `tools` is not decoration: the grant dialog shows its length,
+ * and connecting installs exactly that set on the project's agents
+ * (`installGithubTools` in state/store.ts) — a test pins the two together, so
+ * the list the user reads cannot drift from what actually lands on the agents.
+ * `branch_delete` ships in the registry but is not part of connect-time
+ * installation, so it is deliberately absent from both presets. The classic
+ * scopes a fine-grained token does not even have (`repo`) stay offered
+ * explicitly, never silently.
  */
 export const PRESETS: Preset[] = [
   {
@@ -76,7 +80,14 @@ export const PRESETS: Preset[] = [
       { id: "actions", level: "read" },
     ],
     manual: [],
-    tools: ["repo_read_file", "repo_list", "repo_search_code", "repo_commits", "repo_compare", "repo_create_branch"],
+    // Exactly what installGithubTools(projectId, "read") puts on agents.
+    // repo_create_branch used to sit here, but it is a write: a read-only
+    // connection refuses it before any request leaves the page, and connect
+    // never installs it for read.
+    tools: [
+      "repo_read_file", "repo_list", "repo_search_code", "repo_commits", "repo_compare",
+      "pr_list", "action_status", "repo_read_with_sha",
+    ],
   },
   {
     id: "write",
@@ -92,17 +103,23 @@ export const PRESETS: Preset[] = [
       { id: "commit_statuses", level: "read" },
     ],
     manual: [MANUAL_PERMISSIONS[0]],
+    // Exactly what installGithubTools(projectId, "write") puts on agents: the
+    // eight reads plus every write it installs (pr_review included — it used to
+    // be missing here while connect installed it). repo_write_file is the
+    // legacy alias of repo_commit_file and ships as its own id.
     tools: [
-      "repo_create_branch", "repo_commit_file", "repo_delete_file", "repo_open_pr", "pr_merge",
-      "issue_create", "issue_comment", "issue_close", "action_dispatch", "action_status",
-      "release_create", "tag_create", "gist_create",
+      "repo_read_file", "repo_list", "repo_search_code", "repo_commits", "repo_compare",
+      "pr_list", "action_status", "repo_read_with_sha",
+      "repo_create_branch", "repo_commit_file", "repo_write_file", "repo_delete_file", "repo_open_pr",
+      "pr_merge", "pr_review", "issue_create", "issue_comment", "issue_close",
+      "action_dispatch", "release_create", "tag_create", "gist_create",
     ],
   },
 ];
 
 export const presetOf = (id: ConnectionAccess) => PRESETS.find((p) => p.id === id) ?? PRESETS[0];
 
-/** Every tool id that writes to GitHub, so the guidance and tests share one list. */
+/** Every tool id the write preset grants (reads and writes), so the guidance and tests share one list. */
 export const FULL_ACCESS_TOOLS = PRESETS.find((p) => p.id === "write")!.tools;
 
 /**

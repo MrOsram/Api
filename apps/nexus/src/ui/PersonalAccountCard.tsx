@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { COLLS, getState, saveSecret, type State, useStore } from "../state/store";
 import { translate } from "../core/i18n";
 import { applyWorkspace, beginWorkspaceSync, normalizedWorkspace, sameWorkspace, stopWorkspaceSync, workspaceSnapshot } from "../state/backendSync";
@@ -114,30 +114,42 @@ export function PersonalAccountCard() {
   };
 
 
+  const restored = useRef(false);
   useEffect(() => {
     if (!base || !token) return;
     let active = true;
-    stopWorkspaceSync();
-    callApi<Account>(base, token, "/v1/auth/session").then(async (current) => {
-      if (!active) return;
-      setAccount(current);
-      try { await bootstrapRemote(base, token); }
-      catch (error) { if (active) setMessage(error instanceof Error ? error.message : t("Could not connect to the backend.")); }
-    }).catch((error: unknown) => {
-      if (!active) return;
-      const status = (error as { status?: number })?.status;
-      if (status === 401) {
-        stopWorkspaceSync();
-        setAccount(null); setToken("");
-        try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* best effort */ }
-        window.dispatchEvent(new Event(accountSessionEventName));
-      } else {
-        // A missing route or offline backend is not proof that the user's
-        // credentials are invalid; keep the session so it can be retried.
-        setMessage(error instanceof Error ? error.message : t("Could not connect to the backend."));
-      }
-    });
-    return () => { active = false; };
+    const restore = () => {
+      stopWorkspaceSync();
+      callApi<Account>(base, token, "/v1/auth/session").then(async (current) => {
+        if (!active) return;
+        setAccount(current);
+        try { await bootstrapRemote(base, token); }
+        catch (error) { if (active) setMessage(error instanceof Error ? error.message : t("Could not connect to the backend.")); }
+      }).catch((error: unknown) => {
+        if (!active) return;
+        const status = (error as { status?: number })?.status;
+        if (status === 401) {
+          stopWorkspaceSync();
+          setAccount(null); setToken("");
+          try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* best effort */ }
+          window.dispatchEvent(new Event(accountSessionEventName));
+        } else {
+          // A missing route or offline backend is not proof that the user's
+          // credentials are invalid; keep the session so it can be retried.
+          setMessage(error instanceof Error ? error.message : t("Could not connect to the backend."));
+        }
+      });
+    };
+    // The first run restores the account right after load: immediate. Later runs
+    // are URL edits — the field commits on every keystroke — so settle first:
+    // one edit must not stop the sync and re-check the session per character.
+    if (!restored.current) {
+      restored.current = true;
+      restore();
+      return () => { active = false; };
+    }
+    const timer = setTimeout(restore, 500);
+    return () => { active = false; clearTimeout(timer); };
   }, [base]); // restore the account and cloud workspace after the backend URL is loaded
 
   const rememberBase = (value: string) => {
