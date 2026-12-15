@@ -9,7 +9,7 @@ import { blankAgent, TEMPLATES } from "../core/templates";
 import { createRun, executeRun, prepareResume, prepareRetry } from "../core/orchestrator";
 import { getRepo, getTree, parseRepo } from "../core/github";
 import { buildPlan } from "../core/graph";
-import { isServerRunnableProvider } from "../core/backgroundRuns";
+import { isServerRunnableProvider, isServerRunnableTool } from "../core/backgroundRuns";
 import { backgroundConnection, flushBackgroundLink, registerBackgroundRun, resumeBackgroundRuns, submitBackgroundRun } from "./backgroundExecution";
 import { serverRequest } from "../core/backgroundRuns";
 
@@ -214,9 +214,9 @@ export async function loadBranch(repoId: string, branch: string) {
 const controllers = new Map<string, AbortController>();
 
 /**
- * Serialize a tool-free graph into a durable server run. Graphs that need browser,
- * device, approval, feedback-loop or custom local tools deliberately remain local:
- * those capabilities cannot truthfully execute after the browser is closed.
+ * Serialize a server-compatible graph into a durable cloud run. Only explicitly
+ * allowlisted web research/page-reading tools can cross this boundary. Browser,
+ * device, local files, write-capable tools and approval flows stay local.
  */
 async function enqueueRemoteGraph(run: Run, graph: Graph): Promise<Run | null> {
   const snapshot = getState();
@@ -231,7 +231,7 @@ async function enqueueRemoteGraph(run: Run, graph: Graph): Promise<Run | null> {
   for (const agentId of agentIds) {
     const agent = snapshot.agents[agentId];
     if (!agent || agent.projectId !== run.projectId) return browserOnly("An agent in this graph is missing or belongs to another project; cloud execution was not started.");
-    if (agent.tools.length) return browserOnly(`Agent "${agent.name}" uses local tools. This graph will run in the browser and stop if the page is refreshed or closed.`);
+    if (!agent.tools.every(isServerRunnableTool)) return browserOnly(`Agent "${agent.name}" uses local tools. This graph will run in the browser and stop if the page is refreshed or closed.`);
     let model = agent.modelKey ? snapshot.models[agent.modelKey] : undefined;
     if (!model || model.kind !== "chat") {
       try { model = pickModel(undefined, run.objective, { auto: true, providerIds: project?.preferredProviders }).model; }
@@ -247,7 +247,7 @@ async function enqueueRemoteGraph(run: Run, graph: Graph): Promise<Run | null> {
       description: agent.description || "",
       model: model.id,
       providerId: provider.id,
-      tools: [],
+      tools: agent.tools,
     };
   }
 
@@ -264,7 +264,7 @@ async function enqueueRemoteGraph(run: Run, graph: Graph): Promise<Run | null> {
       agent.systemPrompt, agent.customInstructions, agent.objectives,
       projectContext,
       task.phase === "synth" ? "This is the synthesis stage. Reconcile all prerequisite-agent outputs and return the final integrated answer." : "",
-      "Cloud execution boundary: no browser, device, local filesystem, or local tool adapters are available. Do not claim to have used tools or performed external actions.",
+      "Cloud execution boundary: only explicitly granted web_search and fetch_url server tools are available. No browser interaction, device access, local filesystem, repository writes, shell, or approval UI exists in this worker. Do not claim to have used unavailable capabilities.",
     ].map((part) => String(part || "").trim()).filter(Boolean).join("\n\n");
     return {
       id: task.id,
