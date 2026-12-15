@@ -37,7 +37,7 @@ export interface State {
   storageError?: string;
   persistenceError?: string;
   /** Status of the optional account-backed workspace sync. */
-  backendSync?: { status: "syncing" | "synced" | "conflict" | "error" | "offline"; version: number; error?: string };
+  backendSync?: { status: "connecting" | "reconnecting" | "syncing" | "synced" | "conflict" | "error"; version: number; error?: string };
   toast?: { id: number; text: string; kind: "info" | "error" | "ok" };
 }
 

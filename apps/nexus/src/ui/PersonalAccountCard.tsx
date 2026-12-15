@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { COLLS, getState, saveSecret, type State, useStore } from "../state/store";
+import { getState, saveSecret, type State, useStore } from "../state/store";
 import { translate } from "../core/i18n";
-import { applyWorkspace, beginWorkspaceSync, normalizedWorkspace, sameWorkspace, stopWorkspaceSync, workspaceSnapshot } from "../state/backendSync";
+import { applyWorkspace, beginWorkspaceSync, stopWorkspaceSync, workspaceSnapshot } from "../state/backendSync";
 import { Btn, Card, Field, Input, useT } from "./kit";
 import { accountSessionEventName, anonymousTokenForBackend, backendUrlEventName } from "../state/AnonymousWorkspaceSync";
 import { clearAccountSessionToken, readAccountSessionToken, writeAccountSessionToken } from "../state/session";
@@ -31,15 +31,6 @@ async function callApi<T>(base: string, token: string | undefined, route: string
   return data as T;
 }
 
-function hasLocalUserData(workspace: WorkspaceSnapshot) {
-  const collections = workspace.collections;
-  const contentCollections = COLLS.filter((name) => name !== "skills" && name !== "projects");
-  if (contentCollections.some((name) => Object.keys((collections[name] || {}) as object).length > 0)) return true;
-  const skills = (collections.skills || {}) as Record<string, { origin?: string }>;
-  if (Object.entries(skills).some(([id, skill]) => !id.startsWith("builtin-") && skill.origin !== "built-in")) return true;
-  const projects = Object.values((collections.projects || {}) as Record<string, { name?: string; instructions?: string; memory?: unknown[] }>);
-  return projects.length > 1 || projects.some((project) => project.name !== "Personal" || !!project.instructions || !!project.memory?.length);
-}
 
 export function PersonalAccountCard() {
   const t = useT();
@@ -60,34 +51,6 @@ export function PersonalAccountCard() {
     return () => window.removeEventListener(backendUrlEventName, onBackendUrl);
   }, []);
 
-  const bootstrapRemote = async (backend: string, personalToken: string) => {
-    const remote = await callApi<{ workspace: WorkspaceSnapshot | null; version: number }>(backend, personalToken, "/v1/workspace");
-    if (!remote.workspace) {
-      const current = workspaceSnapshot();
-      const saved = await callApi<{ version: number }>(backend, personalToken, "/v1/workspace", {
-        method: "PUT", body: JSON.stringify({ workspace: current, version: remote.version }),
-      });
-      beginWorkspaceSync(backend, personalToken, saved.version);
-      setMessage(t("Cloud backup created. Automatic workspace sync is active."));
-      return;
-    }
-    const incoming = normalizedWorkspace(remote.workspace);
-    const local = workspaceSnapshot();
-    if (sameWorkspace(local, incoming)) {
-      beginWorkspaceSync(backend, personalToken, remote.version);
-      setMessage(t("Automatic workspace sync is active."));
-      return;
-    }
-    if (!hasLocalUserData(local)) {
-      applyWorkspace(incoming);
-      beginWorkspaceSync(backend, personalToken, remote.version);
-      setMessage(t("Cloud workspace restored. Automatic workspace sync is active."));
-      return;
-    }
-    // Both sides have data: don't silently replace either copy. The user can
-    // choose Load (cloud wins) or Save (this device wins) to start syncing.
-    setMessage(t("This device and the cloud have different workspace data. Choose which copy to use to enable automatic sync."));
-  };
 
   const chooseGuestWorkspace = async (useBackend: boolean) => {
     const guestToken = base ? anonymousTokenForBackend(base) : "";
@@ -117,12 +80,17 @@ export function PersonalAccountCard() {
   useEffect(() => {
     if (!base || !token) return;
     let active = true;
-    stopWorkspaceSync();
     callApi<Account>(base, token, "/v1/auth/session").then(async (current) => {
       if (!active) return;
       setAccount(current);
-      try { await bootstrapRemote(base, token); }
-      catch (error) { if (active) setMessage(error instanceof Error ? error.message : t("Could not connect to the backend.")); }
+      const sync = getState().backendSync;
+      if (sync?.status === "conflict") {
+        setMessage(t("This device and the cloud have different workspace data. Choose which copy to use to enable automatic sync."));
+      } else if (sync?.status === "synced" || sync?.status === "syncing") {
+        setMessage(t("Automatic workspace sync is active."));
+      } else {
+        setMessage(t("Cloud workspace is reconnecting automatically."));
+      }
     }).catch((error: unknown) => {
       if (!active) return;
       const status = (error as { status?: number })?.status;
@@ -152,11 +120,10 @@ export function PersonalAccountCard() {
       const result = await callApi<{ account: Account; token: string }>(base, undefined, `/v1/auth/${register ? "register" : "login"}`, {
         method: "POST", body: JSON.stringify({ email, password }),
       });
-      stopWorkspaceSync();
       setToken(result.token); setAccount(result.account); setPassword("");
       writeAccountSessionToken(result.token);
       window.dispatchEvent(new Event(accountSessionEventName));
-      await bootstrapRemote(base, result.token);
+      setMessage(t("Connecting to cloud workspace…"));
     } catch (error) { setMessage(error instanceof Error ? error.message : t("Could not connect to the backend.")); }
     finally { setBusy(false); }
   };
@@ -241,7 +208,7 @@ export function PersonalAccountCard() {
         <h2 className="font-semibold">{t("Backend workspace")}</h2>
         <p className="mt-1 text-xs text-muted">{t("No account is needed. Your workspace is stored on the backend and linked to this browser by a private access token; create an account only for syncing across devices.")}</p>
       </div>
-      {!account && syncState && <p className="text-xs text-muted" role="status">{t(syncState.status === "syncing" ? "Syncing workspace…" : syncState.status === "synced" ? "Backend workspace sync is active." : syncState.status === "conflict" ? "Sync paused because the workspace copies differ." : syncState.status === "offline" ? "Backend is offline; local changes will sync when it reconnects." : "Backend workspace sync needs attention.")}{syncState.error ? ` ${syncState.error}` : ""}</p>}
+      {!account && syncState && <p className="text-xs text-muted" role="status">{t(syncState.status === "connecting" ? "Connecting to cloud workspace…" : syncState.status === "reconnecting" ? "Cloud workspace is reconnecting automatically." : syncState.status === "syncing" ? "Syncing workspace…" : syncState.status === "synced" ? "Backend workspace sync is active." : syncState.status === "conflict" ? "Sync paused because the workspace copies differ." : "Backend workspace sync needs attention.")}{syncState.error ? ` ${syncState.error}` : ""}</p>}
       {!account && syncState?.status === "conflict" && <div className="flex flex-wrap gap-2"><Btn v="primary" disabled={busy} onClick={() => void chooseGuestWorkspace(false)}>{t("Save this browser's workspace to backend")}</Btn><Btn disabled={busy} onClick={() => void chooseGuestWorkspace(true)}>{t("Load backend workspace")}</Btn></div>}
       {!account && !expanded ? (
         <Btn v="ghost" onClick={() => setExpanded(true)}>{t("Configure backend or optional account")}</Btn>
@@ -251,11 +218,11 @@ export function PersonalAccountCard() {
         <div className="space-y-3">
           <div className="text-sm">{t("Signed in as")} <span className="font-medium">{account.email}</span></div>
           <div className="flex flex-wrap gap-2">
-            <Btn v="primary" disabled={busy || !base || syncState?.status === "syncing"} onClick={saveWorkspace}>{t("Use this browser's workspace & enable sync")}</Btn>
-            <Btn disabled={busy || !base || syncState?.status === "syncing"} onClick={loadWorkspace}>{t("Use cloud workspace & enable sync")}</Btn>
+            <Btn v="primary" disabled={busy || !base || ["connecting", "reconnecting", "syncing"].includes(syncState?.status ?? "")} onClick={saveWorkspace}>{t("Use this browser's workspace & enable sync")}</Btn>
+            <Btn disabled={busy || !base || ["connecting", "reconnecting", "syncing"].includes(syncState?.status ?? "")} onClick={loadWorkspace}>{t("Use cloud workspace & enable sync")}</Btn>
             <Btn v="ghost" disabled={busy} onClick={signOut}>{t("Sign out")}</Btn>
           </div>
-          {syncState && <p className="text-xs text-muted" role="status">{t(syncState.status === "syncing" ? "Syncing workspace…" : syncState.status === "synced" ? "Automatic workspace sync is active." : syncState.status === "conflict" ? "Sync paused because this workspace changed on another device." : syncState.status === "offline" ? "Backend is offline; workspace sync will retry." : "Workspace sync needs attention.")}{syncState.error ? ` ${syncState.error}` : ""}</p>}
+          {syncState && <p className="text-xs text-muted" role="status">{t(syncState.status === "connecting" ? "Connecting to cloud workspace…" : syncState.status === "reconnecting" ? "Cloud workspace is reconnecting automatically." : syncState.status === "syncing" ? "Syncing workspace…" : syncState.status === "synced" ? "Automatic workspace sync is active." : syncState.status === "conflict" ? "Sync paused because this workspace changed on another device." : "Workspace sync needs attention.")}{syncState.error ? ` ${syncState.error}` : ""}</p>}
           <p className="text-[11px] text-muted">{t("All workspace collections and settings sync automatically. API credentials are excluded unless you explicitly store provider keys in the encrypted account vault.")}</p>
           <p className="text-[11px] text-muted">{t("The optional Tavily search key is also included in the encrypted vault, so web research can continue in background runs after this device is closed.")}</p>
           <div className="flex flex-wrap gap-2 border-t border-line pt-3">

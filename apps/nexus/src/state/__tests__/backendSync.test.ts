@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { beginWorkspaceSync, stopWorkspaceSync } from "../backendSync";
 import { getState, setSecret, setState } from "../store";
@@ -40,6 +41,32 @@ describe("account-backed workspace sync", () => {
     expect(body.workspace).not.toHaveProperty("secrets");
     expect(body.workspace.collections).not.toHaveProperty("secrets");
     expect(getState().backendSync).toMatchObject({ status: "synced", version: 12 });
+  });
+
+
+  it("recovers automatically when the backend returns after a transient network failure", async () => {
+    let unavailable = true;
+    const fetchMock = vi.fn(async () => {
+      if (unavailable) throw new TypeError("Failed to fetch");
+      return new Response(JSON.stringify({ workspace: null, version: 3 }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    beginWorkspaceSync("https://api.example", "account-token", 3);
+
+    window.dispatchEvent(new Event("online"));
+    await vi.waitFor(() => {
+      expect(getState().backendSync?.status).toBe("reconnecting");
+    });
+
+    unavailable = false;
+    window.dispatchEvent(new Event("online"));
+    await vi.waitFor(() => {
+      expect(getState().backendSync).toMatchObject({ status: "synced", version: 3 });
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("pauses rather than overwriting a newer workspace on a version conflict", async () => {
