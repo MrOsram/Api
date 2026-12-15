@@ -129,7 +129,7 @@ const fa: Record<string, string> = {
  "Loading server runs…": "در حال بارگیری اجراهای سرور…",
  "No server runs yet.": "هنوز اجرایی در سرور ثبت نشده است.",
  "Partially completed": "تا حدی تکمیل‌شده",
- "Cancelled": "لغوشده",
+ 
 
  "Local supervisor · reads real run and provider telemetry; no background model calls": "ناظر محلی؛ داده‌های واقعی اجرا و ارائه‌دهنده را می‌خواند و در پس‌زمینه مدل فراخوانی نمی‌کند",
  Monitoring: "پایش فعال",
