@@ -3,7 +3,6 @@ import { D } from "./deps";
 import { buildPlan, loopSegment, synthId, type PlanTask } from "./graph";
 import { AgentInput, runAgent } from "./runtime";
 import { describeError } from "./providers/adapters";
-import { clipText } from "./context";
 import { isFullAutonomy } from "./permissions";
 
 const TERMINAL = new Set(["completed", "failed", "cancelled", "skipped"]);
@@ -38,7 +37,7 @@ export async function executeRun(input: Run, o: ExecOpts): Promise<Run> {
   const run: Run = { ...input, tasks: { ...input.tasks }, events: [...input.events] };
   const plan = buildPlan(o.graph);
   const planById = new Map<string, PlanTask>(plan.map((t) => [t.id, t]));
-  const emit = () => o.onChange({ ...run, tasks: { ...run.tasks }, events: run.events.slice(-400) });
+  const emit = () => o.onChange({ ...run, tasks: { ...run.tasks }, events: [...run.events] });
   const ev = (type: TraceEvent["type"], text: string, t?: TaskState) => { run.events.push({ ts: Date.now(), type, text, taskId: t?.id, agentId: t?.agentId }); };
   const set = (id: string, p: Partial<TaskState>) => { run.tasks[id] = { ...run.tasks[id], ...p }; emit(); };
   const nameOf = (agentId: string) => o.agents[agentId]?.name ?? agentId;
@@ -92,6 +91,14 @@ export async function executeRun(input: Run, o: ExecOpts): Promise<Run> {
         onStatus: (s) => { if (run.tasks[t.id].status !== s) set(t.id, { status: s }); },
         onEvent: (type, text) => { ev(type, text, t); emit(); },
       });
+      // A run that returns no text is not a success: record it honestly as failed.
+      // "Completed" with an empty result would otherwise count toward the run's
+      // success rate and hand an empty final answer to the run's output.
+      if (!result.result?.trim()) {
+        set(t.id, { status: "failed", error: "The agent produced no text", endedAt: Date.now(), result });
+        ev("error", `${agent.name} failed — the agent produced no text`, t);
+        return;
+      }
       set(t.id, { status: "completed", result, endedAt: Date.now(), modelKey: result.modelKey, feedback: undefined });
       ev("status", `${agent.name} completed (${result.usage.input + result.usage.output} tokens)`, t);
       // feedback loops
@@ -100,7 +107,7 @@ export async function executeRun(input: Run, o: ExecOpts): Promise<Run> {
         const target = run.tasks[fe.to];
         if (needs && target && target.loop < o.graph.maxLoops && starts < budgetStarts) {
           const seg = loopSegment(plan, fe.to, t.id);
-          seg.forEach((id) => { const st = run.tasks[id]; if (st) run.tasks[id] = { ...st, status: "queued", result: id === t.id ? undefined : st.result, loop: id === fe.to ? st.loop + 1 : st.loop, feedback: id === fe.to ? clipText(result.result, 1200) : undefined }; });
+          seg.forEach((id) => { const st = run.tasks[id]; if (st) run.tasks[id] = { ...st, status: "queued", result: id === t.id ? undefined : st.result, loop: id === fe.to ? st.loop + 1 : st.loop, feedback: id === fe.to ? result.result : undefined }; });
           ev("info", `Feedback loop ${nameOf(fe.from)} → ${nameOf(fe.to)} (iteration ${target.loop + 1}/${o.graph.maxLoops})`, t); emit();
         } else if (needs) ev("info", `Feedback loop limit reached (${o.graph.maxLoops}); continuing with current result`, t);
       }
@@ -147,7 +154,10 @@ export async function executeRun(input: Run, o: ExecOpts): Promise<Run> {
   run.status = o.signal.aborted ? "cancelled" : all.every((t) => t.status === "completed" || t.status === "skipped") && done.length ? "completed" : done.length ? "partial" : "failed";
   const hasDownstream = new Set(all.flatMap((t) => t.deps));
   const sinks = done.filter((t) => !hasDownstream.has(t.id));
-  run.finalText = (sinks.length ? sinks : done.slice(-1)).map((t) => (sinks.length > 1 ? `## ${nameOf(t.agentId)}\n` : "") + (t.result?.result ?? "")).join("\n\n");
+  // A task with no downstream is the run's deliverable. When no sink exists — the
+  // chain failed or was skipped — do not present an intermediate task's raw output as
+  // the final answer: leave the text empty so callers can say honestly that there is none.
+  run.finalText = sinks.length ? sinks.map((t) => (sinks.length > 1 ? `## ${nameOf(t.agentId)}\n` : "") + (t.result?.result ?? "")).join("\n\n") : "";
   run.endedAt = Date.now();
   ev("info", `Run ${run.status}`); emit();
   return run;

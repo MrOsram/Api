@@ -4,7 +4,7 @@ import worker from "./worker.mjs";
 
 class MemoryD1 {
   bind() { return this; }
-  constructor() { this.accounts = []; this.sessions = []; this.workspaces = new Map(); this.anonymousWorkspaces = new Map(); this.providers = new Map(); this.jobs = new Map(); this.runs = new Map(); this.tasks = []; this.agents = []; this.events = []; this.attempts = []; }
+  constructor() { this.accounts = []; this.sessions = []; this.workspaces = new Map(); this.anonymousWorkspaces = new Map(); this.providers = new Map(); this.jobs = new Map(); this.runs = new Map(); this.tasks = []; this.agents = []; this.events = []; this.attempts = []; this.blobChunks = new Map(); }
   prepare(sql) {
     const db = this;
     return {
@@ -24,8 +24,10 @@ class MemoryD1 {
         if (sql.includes("SELECT token_hash FROM anonymous_workspaces")) return db.anonymousWorkspaces.has(a[0]) ? { token_hash: a[0] } : null;
         if (sql.includes("SELECT workspace_json,version,updated_at FROM anonymous_workspaces")) return db.anonymousWorkspaces.get(a[0]) || null;
         if (sql.includes("SELECT version FROM anonymous_workspaces")) return db.anonymousWorkspaces.has(a[0]) ? { version: db.anonymousWorkspaces.get(a[0]).version } : null;
+        if (sql.includes("SELECT version,workspace_json FROM anonymous_workspaces")) return db.anonymousWorkspaces.get(a[0]) || null;
         if (sql.includes("SELECT workspace_json,version,updated_at FROM workspaces")) return db.workspaces.get(a[0]) || null;
         if (sql.includes("SELECT version FROM workspaces")) return db.workspaces.has(a[0]) ? { version: db.workspaces.get(a[0]).version } : null;
+        if (sql.includes("SELECT workspace_json,version FROM workspaces")) return db.workspaces.get(a[0]) || null;
         if (sql.includes("SELECT base_url,protocol,key_iv,key_ciphertext FROM providers")) return db.providers.get(`${a[0]}:${a[1]}`) || null;
         if (sql.includes("SELECT * FROM runs WHERE id = ?")) return db.runs.get(a[0]) || null;
         if (sql.includes("SELECT * FROM jobs WHERE id=?")) return db.jobs.get(a[0]) || null;
@@ -117,10 +119,22 @@ class MemoryD1 {
           return { meta: { changes: 1 } };
         }
         if (sql.includes("DELETE FROM providers")) { const existed = db.providers.delete(`${a[0]}:${a[1]}`); return { meta: { changes: Number(existed) } }; }
+        if (sql.includes("DELETE FROM blob_chunks WHERE block_id=?")) {
+          let changed = 0;
+          for (const key of [...db.blobChunks.keys()]) if (key.startsWith(`${a[0]}:`)) { db.blobChunks.delete(key); changed++; }
+          return { meta: { changes: changed } };
+        }
+        if (sql.includes("INSERT INTO blob_chunks")) {
+          db.blobChunks.set(`${a[0]}:${a[1]}`, { chunk_index: a[1], kind: a[2], owner_id: a[3], data: a[4] });
+          return { meta: { changes: 1 } };
+        }
         return { meta: { changes: 0 } };
       },
       async all() {
         const a = this.args;
+        if (sql.includes("SELECT chunk_index,data FROM blob_chunks WHERE block_id=? ORDER BY chunk_index")) {
+          return { results: [...db.blobChunks.entries()].filter(([key]) => key.startsWith(`${a[0]}:`)).map(([, row]) => row).sort((x, y) => x.chunk_index - y.chunk_index) };
+        }
         if (sql.includes("FROM tasks WHERE run_id = ? AND status = 'queued'")) return { results: db.tasks.filter((t) => t.run_id === a[0] && t.status === "queued") };
         if (sql.includes("FROM agents WHERE run_id = ?")) return { results: db.agents.filter((x) => x.run_id === a[0]) };
         if (sql.includes("SELECT result FROM tasks WHERE run_id = ? AND status = 'completed'")) return { results: db.tasks.filter((t) => t.run_id === a[0] && t.status === "completed") };
@@ -320,6 +334,32 @@ const req = (path, { method = "GET", token, body, origin = "https://aroman.altio
     assert.equal(fatalRow.error, "Provider returned HTTP 401: Invalid API key");
   });
 
+  it("stores workspaces larger than a D1 row as encrypted chunks and reassembles them", async () => {
+    const bindings = env();
+    const register = async (email) => {
+      const response = await worker.fetch(req("/v1/auth/register", { method: "POST", body: { email, password: "a-strong-personal-password" } }), bindings);
+      return (await response.json()).token;
+    };
+    const token = await register("chunks@example.com");
+    const big = { projects: { one: { name: "big", notes: "x".repeat(2_400_000) } }, tail: "canary-end" };
+    const saved = await worker.fetch(req("/v1/workspace", { method: "PUT", token, body: { workspace: big, version: 0 } }), bindings);
+    assert.equal(saved.status, 200);
+    assert.equal((await saved.json()).version, 1);
+    const stored = bindings.DB.workspaces.get(bindings.DB.accounts.find((x) => x.email === "chunks@example.com").id);
+    assert.ok(stored.workspace_json.startsWith("aroman-chunked:v1:"), "large snapshots use a chunk pointer");
+    assert.ok(bindings.DB.blobChunks.size >= 2, "snapshot is split across multiple chunk rows");
+    for (const row of bindings.DB.blobChunks.values()) {
+      assert.ok(row.data.length < 1_500_000, "each chunk stays well below the D1 row limit");
+      assert.equal(row.data.includes("canary-end"), false, "chunks are encrypted at rest");
+    }
+    const loaded = await worker.fetch(req("/v1/workspace", { token }), bindings);
+    assert.deepEqual((await loaded.json()).workspace, big);
+    const replaced = await worker.fetch(req("/v1/workspace", { method: "PUT", token, body: { workspace: { small: true }, version: 1 } }), bindings);
+    assert.equal(replaced.status, 200);
+    assert.equal(bindings.DB.blobChunks.size, 0, "replacing the snapshot removes the old chunks");
+    assert.deepEqual((await (await worker.fetch(req("/v1/workspace", { token }), bindings)).json()).workspace, { small: true });
+  });
+
   it("relays CORS-blocked provider calls through the narrow allowlist", async (t) => {
     const originalFetch = globalThis.fetch;
     t.after(() => { globalThis.fetch = originalFetch; });
@@ -353,7 +393,9 @@ const req = (path, { method = "GET", token, body, origin = "https://aroman.altio
     assert.equal(localHost.status, 400, "private loopback endpoints are rejected by default");
 
     const large = await relay({ ...valid, payload: { padding: "x".repeat(600_000) } });
-    assert.equal(large.status, 413);
+    assert.equal(large.status, 200, "large context payloads are relayed, not rejected at 500 KB");
+    assert.equal(upstream[0].body.length > 600_000, true);
+    upstream.length = 0;
 
     const oversized = await relay({ ...valid, apiKey: "k".repeat(4097) });
     assert.equal(oversized.status, 400);

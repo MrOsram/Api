@@ -4,7 +4,11 @@ const json = (value, status = 200, headers = {}) => new Response(JSON.stringify(
 });
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-const MAX_PROVIDER_RESPONSE_BYTES = 1_500_000;
+const MAX_PROVIDER_RESPONSE_BYTES = 16 * 1024 * 1024;
+const MAX_REQUEST_BYTES = 32 * 1024 * 1024;
+// Snapshots larger than one D1 row (2,000,000 B) are split into encrypted chunks.
+const BLOB_CHUNK_CHARS = 1_000_000;
+const CHUNKED_PREFIX = "aroman-chunked:v1:";
 const MAX_PROVIDER_ERROR_BYTES = 16_384;
 const PROVIDER_REQUEST_ID = /request[ _-]?id\s*[:=]\s*([A-Za-z0-9._-]{4,})/i;
 const nowIso = () => new Date().toISOString();
@@ -46,7 +50,7 @@ async function providerErrorMessage(response) {
 }
 async function readLimitedText(response, maxBytes = MAX_PROVIDER_RESPONSE_BYTES) {
   const declared = Number(response.headers.get("content-length") || 0);
-  if (declared > maxBytes) { await response.body?.cancel(); throw new Error("Provider response exceeded the 1.5 MB result limit."); }
+  if (declared > maxBytes) { await response.body?.cancel(); throw new Error(`Provider response exceeded the ${maxBytes} byte limit.`); }
   if (!response.body) return "";
   const reader = response.body.getReader(), chunks = [];
   let size = 0;
@@ -54,7 +58,7 @@ async function readLimitedText(response, maxBytes = MAX_PROVIDER_RESPONSE_BYTES)
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > maxBytes) { await reader.cancel(); throw new Error("Provider response exceeded the 1.5 MB result limit."); }
+    if (size > maxBytes) { await reader.cancel(); throw new Error(`Provider response exceeded the ${maxBytes} byte limit.`); }
     chunks.push(value);
   }
   const bytes = new Uint8Array(size);
@@ -65,7 +69,7 @@ async function readLimitedText(response, maxBytes = MAX_PROVIDER_RESPONSE_BYTES)
 const randomBytes = (length) => crypto.getRandomValues(new Uint8Array(length));
 const toHex = (bytes) => [...bytes].map((x) => x.toString(16).padStart(2, "0")).join("");
 const toB64 = (bytes) => {
-  // Chunked: spreading a multi-MB array into fromCharCode overflows the call stack (workspaces are up to 5 MB).
+  // Chunked: spreading a multi-MB array into fromCharCode overflows the call stack (snapshots can be many MB).
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   return btoa(binary);
@@ -89,7 +93,7 @@ class HttpError extends Error {
 }
 const requireInput = (condition, message) => { if (!condition) throw new HttpError(400, message); };
 
-async function readJson(request, maxBytes = 1024 * 1024) {
+async function readJson(request, maxBytes = MAX_REQUEST_BYTES) {
   const length = Number(request.headers.get("content-length") || 0);
   if (length > maxBytes) throw new HttpError(413, "Request too large.");
   const text = await request.text();
@@ -176,6 +180,33 @@ async function decryptJson(value, env) {
   if (typeof value !== "string" || !value.startsWith(SEALED_JSON_PREFIX)) return JSON.parse(value);
   const encrypted = JSON.parse(value.slice(SEALED_JSON_PREFIX.length));
   return JSON.parse(await decryptSecret(encrypted, env));
+}
+const newBlobBlockId = (kind) => `${kind}:${crypto.randomUUID()}`;
+/** Persist an encrypted JSON snapshot, splitting it across chunk rows when it would exceed a D1 row. */
+async function writeJsonBlob(db, blockId, kind, ownerId, value, env) {
+  const sealed = await encryptJson(value, env);
+  if (sealed.length <= BLOB_CHUNK_CHARS) return sealed;
+  let chunkIndex = 0;
+  for (let offset = 0; offset < sealed.length; offset += BLOB_CHUNK_CHARS, chunkIndex++) {
+    await db.prepare("INSERT INTO blob_chunks (block_id,chunk_index,kind,owner_id,data) VALUES (?,?,?,?,?)")
+      .bind(blockId, chunkIndex, kind, ownerId || "", sealed.slice(offset, offset + BLOB_CHUNK_CHARS)).run();
+  }
+  return CHUNKED_PREFIX + blockId;
+}
+async function readJsonBlob(db, stored, env) {
+  if (typeof stored !== "string") return stored ?? null;
+  if (stored.startsWith(CHUNKED_PREFIX)) {
+    const blockId = stored.slice(CHUNKED_PREFIX.length);
+    const rows = await db.prepare("SELECT chunk_index,data FROM blob_chunks WHERE block_id=? ORDER BY chunk_index").bind(blockId).all();
+    return decryptJson((rows.results || []).map((row) => row.data).join(""), env);
+  }
+  return decryptJson(stored, env);
+}
+/** Remove chunk rows referenced by a stored blob pointer (no-op for inline blobs). */
+async function deleteStoredBlob(db, stored) {
+  if (typeof stored === "string" && stored.startsWith(CHUNKED_PREFIX)) {
+    await db.prepare("DELETE FROM blob_chunks WHERE block_id=?").bind(stored.slice(CHUNKED_PREFIX.length)).run();
+  }
 }
 
 async function authenticate(request, env) {
@@ -264,20 +295,24 @@ async function anonymousWorkspaceRoutes(request, env, url, anonymous) {
   const p = url.pathname;
   if (p === "/v1/workspace" && request.method === "GET") {
     const row = await env.DB.prepare("SELECT workspace_json,version,updated_at FROM anonymous_workspaces WHERE token_hash=?").bind(anonymous.tokenHash).first();
-    const workspace = row?.workspace_json ? await decryptJson(row.workspace_json, env) : null;
+    const workspace = row?.workspace_json ? await readJsonBlob(env.DB, row.workspace_json, env) : null;
     return json({ workspace, version: Number(row?.version || 0), updatedAt: row?.updated_at || null });
   }
   if (p === "/v1/workspace" && request.method === "PUT") {
-    const input = await readJson(request, 6 * 1024 * 1024);
+    const input = await readJson(request);
     requireInput(input.workspace && typeof input.workspace === "object" && !Array.isArray(input.workspace), "Workspace must be a JSON object.");
-    const serialized = JSON.stringify(input.workspace);
-    requireInput(encoder.encode(serialized).byteLength <= 5 * 1024 * 1024, "Workspace exceeds the 5 MB limit.");
-    const current = await env.DB.prepare("SELECT version FROM anonymous_workspaces WHERE token_hash=?").bind(anonymous.tokenHash).first();
+    const current = await env.DB.prepare("SELECT version,workspace_json FROM anonymous_workspaces WHERE token_hash=?").bind(anonymous.tokenHash).first();
     const expectedVersion = input.version === undefined ? Number(current?.version || 0) : Number(input.version);
     requireInput(Number.isInteger(expectedVersion) && expectedVersion >= 0, "Workspace version must be a non-negative integer.");
     const nextVersion = expectedVersion + 1, updatedAt = nowIso();
-    const saved = await env.DB.prepare("UPDATE anonymous_workspaces SET workspace_json=?,version=?,updated_at=? WHERE token_hash=? AND version=?").bind(await encryptJson(input.workspace, env), nextVersion, updatedAt, anonymous.tokenHash, expectedVersion).run();
-    if (!saved.meta?.changes) throw new HttpError(409, "Workspace changed in another session; fetch the latest copy before saving.");
+    const blockId = newBlobBlockId("aws");
+    const stored = await writeJsonBlob(env.DB, blockId, "workspace", anonymous.tokenHash, input.workspace, env);
+    const saved = await env.DB.prepare("UPDATE anonymous_workspaces SET workspace_json=?,version=?,updated_at=? WHERE token_hash=? AND version=?").bind(stored, nextVersion, updatedAt, anonymous.tokenHash, expectedVersion).run();
+    if (!saved.meta?.changes) {
+      await deleteStoredBlob(env.DB, stored);
+      throw new HttpError(409, "Workspace changed in another session; fetch the latest copy before saving.");
+    }
+    if (current?.workspace_json && current.workspace_json !== stored) await deleteStoredBlob(env.DB, current.workspace_json);
     return json({ workspace: input.workspace, version: nextVersion, updatedAt });
   }
   throw new HttpError(404, "Not found.");
@@ -292,28 +327,30 @@ async function accountRoutes(request, env, url, account) {
   }
   if (p === "/v1/workspace" && request.method === "GET") {
     const row = await env.DB.prepare("SELECT workspace_json,version,updated_at FROM workspaces WHERE account_id=?").bind(account.id).first();
-    const workspace = row ? await decryptJson(row.workspace_json, env) : null;
-    if (row && !row.workspace_json.startsWith(SEALED_JSON_PREFIX)) {
-      const sealed = await encryptJson(workspace, env);
-      await env.DB.prepare("UPDATE workspaces SET workspace_json=? WHERE account_id=? AND version=?").bind(sealed, account.id, row.version).run();
+    const workspace = row ? await readJsonBlob(env.DB, row.workspace_json, env) : null;
+    if (row && !row.workspace_json.startsWith(SEALED_JSON_PREFIX) && !row.workspace_json.startsWith(CHUNKED_PREFIX)) {
+      const stored = await writeJsonBlob(env.DB, newBlobBlockId("ws"), "workspace", account.id, workspace, env);
+      const migrated = await env.DB.prepare("UPDATE workspaces SET workspace_json=? WHERE account_id=? AND version=?").bind(stored, account.id, row.version).run();
+      if (!migrated.meta?.changes) await deleteStoredBlob(env.DB, stored);
     }
     return json({ workspace, version: Number(row?.version || 0), updatedAt: row?.updated_at || null });
   }
   if (p === "/v1/workspace" && request.method === "PUT") {
-    const input = await readJson(request, 6 * 1024 * 1024);
+    const input = await readJson(request);
     requireInput(input.workspace && typeof input.workspace === "object" && !Array.isArray(input.workspace), "Workspace must be a JSON object.");
-    const serialized = JSON.stringify(input.workspace);
-    requireInput(encoder.encode(serialized).byteLength <= 5 * 1024 * 1024, "Workspace exceeds the 5 MB limit.");
+    const currentRow = await env.DB.prepare("SELECT workspace_json,version FROM workspaces WHERE account_id=?").bind(account.id).first();
     let expectedVersion = input.version;
-    if (expectedVersion === undefined) {
-      const current = await env.DB.prepare("SELECT version FROM workspaces WHERE account_id=?").bind(account.id).first();
-      expectedVersion = Number(current?.version || 0);
-    }
+    if (expectedVersion === undefined) expectedVersion = Number(currentRow?.version || 0);
     requireInput(Number.isInteger(Number(expectedVersion)) && Number(expectedVersion) >= 0, "Workspace version must be a non-negative integer.");
     expectedVersion = Number(expectedVersion);
     const nextVersion = expectedVersion + 1, updatedAt = nowIso();
-    const saved = await env.DB.prepare("INSERT INTO workspaces (account_id,workspace_json,version,updated_at) VALUES (?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET workspace_json=excluded.workspace_json, version=excluded.version, updated_at=excluded.updated_at WHERE workspaces.version=? RETURNING version").bind(account.id, await encryptJson(input.workspace, env), nextVersion, updatedAt, expectedVersion).first();
-    if (!saved) throw new HttpError(409, "Workspace changed on another device; fetch the latest copy before saving.");
+    const stored = await writeJsonBlob(env.DB, newBlobBlockId("ws"), "workspace", account.id, input.workspace, env);
+    const saved = await env.DB.prepare("INSERT INTO workspaces (account_id,workspace_json,version,updated_at) VALUES (?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET workspace_json=excluded.workspace_json, version=excluded.version, updated_at=excluded.updated_at WHERE workspaces.version=? RETURNING version").bind(account.id, stored, nextVersion, updatedAt, expectedVersion).first();
+    if (!saved) {
+      await deleteStoredBlob(env.DB, stored);
+      throw new HttpError(409, "Workspace changed on another device; fetch the latest copy before saving.");
+    }
+    if (currentRow?.workspace_json && currentRow.workspace_json !== stored) await deleteStoredBlob(env.DB, currentRow.workspace_json);
     return json({ workspace: input.workspace, version: nextVersion, updatedAt });
   }
   const providerMatch = p.match(/^\/v1\/account\/providers\/([a-zA-Z0-9._-]{1,80})(\/key)?$/);
@@ -362,7 +399,7 @@ function cleanHeaders(input) {
 
 
 const RELAY_ALLOWED_PATHS = new Set(["/chat/completions", "/responses", "/v1/messages", "/models"]);
-const RELAY_MAX_PAYLOAD_BYTES = 500_000;
+const RELAY_MAX_PAYLOAD_BYTES = 30 * 1024 * 1024;
 const RELAY_ALLOWED_METHODS = new Set(["POST", "GET"]);
 const RELAY_AUTH_SCHEMES = new Set(["bearer", "x-api-key", "custom-header", "none"]);
 
@@ -375,7 +412,7 @@ const RELAY_AUTH_SCHEMES = new Set(["bearer", "x-api-key", "custom-header", "non
  */
 async function providerChat(request, env) {
   if (request.method !== "POST") throw new HttpError(405, "Method not allowed.");
-  const input = await readJson(request, 700_000);
+  const input = await readJson(request);
   const method = input.method === undefined ? "POST" : input.method;
   if (!RELAY_ALLOWED_METHODS.has(method)) throw new HttpError(400, "Unsupported relay method.");
   const path = typeof input.path === "string" ? input.path : "";
@@ -419,15 +456,14 @@ async function createJob(request, env, account) {
 
   const input = await readJson(request);
   const preset = jobPresets[input.provider];
-  requireInput((typeof input.apiUrl === "string" || preset) && typeof input.apiKey === "string" && input.apiKey.length > 0 && input.apiKey.length <= 4096 && typeof input.model === "string" && input.model.length > 0 && input.model.length <= 200 && Array.isArray(input.messages) && input.messages.length >= 1 && input.messages.length <= 100, "Expected apiUrl (or supported provider), apiKey, model, and 1–100 messages.");
+  requireInput((typeof input.apiUrl === "string" || preset) && typeof input.apiKey === "string" && input.apiKey.length > 0 && input.apiKey.length <= 4096 && typeof input.model === "string" && input.model.length > 0 && input.model.length <= 200 && Array.isArray(input.messages) && input.messages.length >= 1, "Expected apiUrl (or supported provider), apiKey, model, and at least one message.");
   const protocol = input.protocol || preset?.protocol || "openai-chat";
   requireInput(allowedProtocols.has(protocol), "Unsupported protocol.");
   const endpoint = validateProviderUrl(input.apiUrl || preset.apiUrl, env.ALLOW_LOCAL_PROVIDER_URLS === "true", env);
-  const serializedMessages = JSON.stringify(input.messages);
-  requireInput(encoder.encode(serializedMessages).byteLength <= 500_000 && input.messages.every((m) => m && ["system", "user", "assistant", "tool"].includes(m.role) && typeof m.content === "string"), "Messages are invalid or exceed the 500 KB limit.");
+  requireInput(input.messages.every((m) => m && ["system", "user", "assistant", "tool"].includes(m.role) && typeof m.content === "string"), "Messages are invalid.");
   const id = crypto.randomUUID(), secret = await encryptSecret(input.apiKey, env);
-  const safeInput = { apiUrl: endpoint.toString(), model: preset?.modelStyle === "dash" ? input.model.replace(/[._]/g, "-") : input.model, protocol, maxOutput: Math.min(8192, Math.max(1, Number(input.maxOutput) || 2048)), messages: input.messages, headers: cleanHeaders(input.headers) };
-  await env.DB.prepare("INSERT INTO jobs (id,owner_id,status,attempts,created_at,run_at,input_json,key_iv,key_ciphertext) VALUES (?,?,?,?,?,?,?,?,?)").bind(id, account?.id || null, "queued", 0, nowIso(), Date.now(), await encryptJson(safeInput, env), secret.iv, secret.ciphertext).run();
+  const safeInput = { apiUrl: endpoint.toString(), model: preset?.modelStyle === "dash" ? input.model.replace(/[._]/g, "-") : input.model, protocol, maxOutput: Number(input.maxOutput) > 0 ? Math.floor(Number(input.maxOutput)) : undefined, messages: input.messages, headers: cleanHeaders(input.headers) };
+  await env.DB.prepare("INSERT INTO jobs (id,owner_id,status,attempts,created_at,run_at,input_json,key_iv,key_ciphertext) VALUES (?,?,?,?,?,?,?,?,?)").bind(id, account?.id || null, "queued", 0, nowIso(), Date.now(), await writeJsonBlob(env.DB, newBlobBlockId("job-input"), "job_input", account?.id || "", safeInput, env), secret.iv, secret.ciphertext).run();
   try { await env.JOBS_QUEUE.send({ id }); }
   catch (error) {
     await env.DB.prepare("UPDATE jobs SET status='failed',error=?,key_iv=NULL,key_ciphertext=NULL WHERE id=?").bind("The background queue is unavailable.", id).run();
@@ -439,10 +475,11 @@ async function createJob(request, env, account) {
 async function publicJob(row, env) {
   let result;
   if (row.result_json) {
-    result = await decryptJson(row.result_json, env);
-    if (!row.result_json.startsWith(SEALED_JSON_PREFIX)) {
-      const sealed = await encryptJson(result, env);
-      await env.DB.prepare("UPDATE jobs SET result_json=? WHERE id=? AND result_json=?").bind(sealed, row.id, row.result_json).run();
+    result = await readJsonBlob(env.DB, row.result_json, env);
+    if (!row.result_json.startsWith(SEALED_JSON_PREFIX) && !row.result_json.startsWith(CHUNKED_PREFIX)) {
+      const stored = await writeJsonBlob(env.DB, newBlobBlockId("job-result"), "job_result", row.owner_id || "", result, env);
+      const migrated = await env.DB.prepare("UPDATE jobs SET result_json=? WHERE id=? AND result_json=?").bind(stored, row.id, row.result_json).run();
+      if (!migrated.meta?.changes) await deleteStoredBlob(env.DB, stored);
     }
   }
   return { id: row.id, status: row.status, attempts: row.attempts, createdAt: row.created_at, startedAt: row.started_at, completedAt: row.completed_at, result, error: row.error || undefined };
@@ -451,8 +488,8 @@ async function jobsRoute(request, env, url, account, operator) {
   if (url.pathname === "/v1/jobs" && request.method === "POST") return createJob(request, env, account);
   if (url.pathname === "/v1/jobs" && request.method === "GET") {
     const rows = operator
-      ? await env.DB.prepare("SELECT * FROM jobs ORDER BY created_at DESC LIMIT 100").all()
-      : await env.DB.prepare("SELECT * FROM jobs WHERE owner_id=? ORDER BY created_at DESC LIMIT 100").bind(account.id).all();
+      ? await env.DB.prepare("SELECT * FROM jobs ORDER BY created_at DESC").all()
+      : await env.DB.prepare("SELECT * FROM jobs WHERE owner_id=? ORDER BY created_at DESC").bind(account.id).all();
     return json({ jobs: await Promise.all(rows.results.map((row) => publicJob(row, env))) });
   }
   const match = url.pathname.match(/^\/v1\/jobs\/([0-9a-f-]{36})$/i);
@@ -466,7 +503,11 @@ async function jobsRoute(request, env, url, account, operator) {
         return json({ id: row.id, status: "cancelled" });
       }
       if (row.status === "running") throw new HttpError(409, "A running job cannot be cancelled yet.");
-      await env.DB.prepare("DELETE FROM jobs WHERE id=? AND status IN ('completed','failed','cancelled')").bind(row.id).run();
+      const removed = await env.DB.prepare("DELETE FROM jobs WHERE id=? AND status IN ('completed','failed','cancelled')").bind(row.id).run();
+      if (removed.meta?.changes) {
+        await deleteStoredBlob(env.DB, row.input_json);
+        await deleteStoredBlob(env.DB, row.result_json);
+      }
       return json({ id: row.id, deleted: true });
     }
   }
@@ -481,9 +522,11 @@ async function runJob(id, env) {
   if (!claimed) return;
   const current = await env.DB.prepare("SELECT * FROM jobs WHERE id=?").bind(id).first();
   try {
-    const input = await decryptJson(current.input_json, env);
-    if (!current.input_json.startsWith(SEALED_JSON_PREFIX)) {
-      await env.DB.prepare("UPDATE jobs SET input_json=? WHERE id=? AND status='running'").bind(await encryptJson(input, env), id).run();
+    const input = await readJsonBlob(env.DB, current.input_json, env);
+    if (!current.input_json.startsWith(SEALED_JSON_PREFIX) && !current.input_json.startsWith(CHUNKED_PREFIX)) {
+      const stored = await writeJsonBlob(env.DB, newBlobBlockId("job-input"), "job_input", current.owner_id || "", input, env);
+      const migrated = await env.DB.prepare("UPDATE jobs SET input_json=? WHERE id=? AND status='running'").bind(stored, id).run();
+      if (!migrated.meta?.changes) await deleteStoredBlob(env.DB, stored);
     }
     const apiKey = await decryptSecret({ iv: current.key_iv, ciphertext: current.key_ciphertext }, env);
     const headers = { "content-type": "application/json", ...input.headers };
@@ -492,12 +535,12 @@ async function runJob(id, env) {
       headers["x-api-key"] = apiKey;
       headers["anthropic-version"] ||= "2023-06-01";
       const system = input.messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
-      payload = { model: input.model, max_tokens: input.maxOutput, messages: input.messages.filter((m) => m.role !== "system"), ...(system ? { system } : {}) };
+      payload = { model: input.model, max_tokens: input.maxOutput > 0 ? input.maxOutput : 4096, messages: input.messages.filter((m) => m.role !== "system"), ...(system ? { system } : {}) };
     } else {
       headers.authorization = `Bearer ${apiKey}`;
       payload = input.protocol === "openai-responses"
-        ? { model: input.model, input: input.messages.filter((m) => m.role !== "system"), ...(input.messages.some((m) => m.role === "system") ? { instructions: input.messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n") } : {}), max_output_tokens: input.maxOutput }
-        : { model: input.model, messages: input.messages, max_tokens: input.maxOutput };
+        ? { model: input.model, input: input.messages.filter((m) => m.role !== "system"), ...(input.messages.some((m) => m.role === "system") ? { instructions: input.messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n") } : {}), ...(input.maxOutput > 0 ? { max_output_tokens: input.maxOutput } : {}) }
+        : { model: input.model, messages: input.messages, ...(input.maxOutput > 0 ? { max_tokens: input.maxOutput } : {}) };
     }
     const response = await fetch(input.apiUrl, { method: "POST", headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(120_000), redirect: "error" });
     if (!response.ok) {
@@ -516,11 +559,11 @@ async function runJob(id, env) {
       const contentType = response.headers.get("content-type") || "unknown";
       throw Object.assign(new Error(`Provider returned HTTP ${response.status} with a non-JSON body (${text.length} bytes, content-type: ${contentType}); the gateway may be serving an error or login page.`), { retryable: false });
     }
-    await env.DB.prepare("UPDATE jobs SET status='completed',result_json=?,completed_at=?,key_iv=NULL,key_ciphertext=NULL,error=NULL WHERE id=?").bind(await encryptJson(result, env), nowIso(), id).run();
+    await env.DB.prepare("UPDATE jobs SET status='completed',result_json=?,completed_at=?,key_iv=NULL,key_ciphertext=NULL,error=NULL WHERE id=?").bind(await writeJsonBlob(env.DB, newBlobBlockId("job-result"), "job_result", current.owner_id || "", result, env), nowIso(), id).run();
   } catch (error) {
     const latest = await env.DB.prepare("SELECT attempts FROM jobs WHERE id=?").bind(id).first();
     const retry = Number(latest?.attempts || 1) < 3 && error?.retryable !== false;
-    const message = String(error?.message || error).slice(0, 1000);
+    const message = String(error?.message || error);
     if (retry) {
       await env.DB.prepare("UPDATE jobs SET status='queued',error=? WHERE id=?").bind(message, id).run();
       throw error;
@@ -704,7 +747,7 @@ async function handleAgentRequest(request, env, url, method, token, isService) {
   // GET /v1/runs - List runs
   if (url.pathname === '/v1/runs' && method === 'GET') {
     const runs = (await db.prepare(`
-      SELECT * FROM runs ORDER BY created_at DESC LIMIT 50
+      SELECT * FROM runs ORDER BY created_at DESC
     `).all()).results || [];
     
     return json({
@@ -948,7 +991,6 @@ export default {
                 
                 const payload = providerId === 'anthropic' ? {
                   model: agent.model || 'claude-3-haiku',
-                  max_tokens: 4096,
                   messages: [{ role: 'user', content: systemPrompt + '\n\n' + (task.objective || 'Execute this task.') }],
                 } : {
                   model: agent.model || 'gpt-4o',
@@ -956,7 +998,6 @@ export default {
                     { role: 'system', content: systemPrompt },
                     { role: 'user', content: task.objective || task.description || 'Execute this task.' },
                   ],
-                  max_tokens: 4096,
                 };
                 
                 const response = await fetch(endpoint, {
@@ -992,7 +1033,7 @@ export default {
                   taskId: task.id,
                   agentId: task.agent_id,
                   result: text,
-                  summary: text.slice(0, 500),
+                  summary: text,
                   completedAt: nowIso(),
                   attempts: attempt + 1,
                 }), nowIso(), task.id);
@@ -1021,8 +1062,8 @@ export default {
             if (lastError) {
               await db.prepare(`
                 UPDATE tasks SET status = 'failed', error = ? WHERE id = ?
-              `).bind(lastError.message.slice(0, 500), task.id);
-              await addEvent(db, runId, 'task_failed', `Task ${task.id} failed: ${lastError.message.slice(0, 200)}`, task.id);
+              `).bind(lastError.message, task.id);
+              await addEvent(db, runId, 'task_failed', `Task ${task.id} failed: ${lastError.message}`, task.id);
               failedCount++;
             }
           }
@@ -1158,7 +1199,6 @@ export default {
               };
               const payload = providerId === "anthropic" ? {
                 model: agent.model || "claude-3-haiku",
-                max_tokens: 4096,
                 messages: [{ role: "user", content: systemPrompt + "\n\n" + (task.objective || "Execute this task.") }],
               } : {
                 model: agent.model || "gpt-4o",
@@ -1166,7 +1206,6 @@ export default {
                   { role: "system", content: systemPrompt },
                   { role: "user", content: task.objective || task.description || "Execute this task." },
                 ],
-                max_tokens: 4096,
               };
               const response = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify(payload) });
               if (response.status >= 400) {
@@ -1181,23 +1220,26 @@ export default {
 
               const text = providerId === "anthropic" ? data.content?.[0]?.text || "" : data.choices?.[0]?.message?.content || "";
               await db.prepare("UPDATE tasks SET status = 'completed', result = ?, completed_at = ? WHERE id = ?")
-                .bind(JSON.stringify({ taskId: task.id, agentId: task.agent_id, result: text, summary: text.slice(0, 500), completedAt: nowIso() }), nowIso(), task.id).run();
+                .bind(JSON.stringify({ taskId: task.id, agentId: task.agent_id, result: text, summary: text, completedAt: nowIso() }), nowIso(), task.id).run();
               completedCount++;
             } catch (err) {
               await db.prepare("UPDATE tasks SET status = 'failed', error = ? WHERE id = ?")
-                .bind(err.message.slice(0, 500), task.id).run();
+                .bind(err.message, task.id).run();
               failedCount++;
             }
           }
 
           const totalTasks = tasks.length;
-          const newStatus = failedCount > 0 && completedCount === 0 ? "failed" : completedCount > 0 ? "partial" : "failed";
+          const newStatus = totalTasks > 0 && completedCount === totalTasks && failedCount === 0
+            ? "completed"
+            : completedCount > 0 ? "partial" : "failed";
           const completedTasks = (await db.prepare("SELECT result FROM tasks WHERE run_id = ? AND status = 'completed'").bind(run.id).all()).results || [];
           const summary = completedCount > 0
             ? completedTasks.map((t) => parseJson(t.result, {}).summary).filter(Boolean).join("\n\n") || "Execution completed"
             : "Execution completed";
           const result = JSON.stringify({
             ok: completedCount > 0,
+            status: newStatus,
             summary,
             stats: { total: totalTasks, completed: completedCount, failed: failedCount },
           });
@@ -1206,7 +1248,7 @@ export default {
         } catch (err) {
           console.error("Error processing run:", err);
           await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ? WHERE id = ?")
-            .bind(err.message.slice(0, 500), nowIso(), run.id).run();
+            .bind(err.message, nowIso(), run.id).run();
         }
       }
     }
@@ -1214,7 +1256,7 @@ export default {
     if (cleanupOnly || !event.cron) {
       // Cleanup old completed/failed runs (older than 7 days)
       const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
-      const deleted = await db.prepare("DELETE FROM runs WHERE status IN ('completed', 'failed', 'cancelled') AND completed_at < ?").bind(sevenDaysAgo).run();
+      const deleted = await db.prepare("DELETE FROM runs WHERE status IN ('completed', 'partial', 'failed', 'cancelled') AND completed_at < ?").bind(sevenDaysAgo).run();
       console.log(`Cleaned up ${deleted?.meta?.changes ?? 0} old runs`);
     }
   },

@@ -18,7 +18,7 @@ import type { Attachment } from "./types";
  */
 
 const s = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
-const num = (v: unknown, d: number, max = 100) => Math.max(1, Math.min(max, Number(v) || d));
+const num = (v: unknown, d: number, max = Infinity) => Math.max(1, Math.min(max, Number(v) || d));
 const need = (name: string, value: string | undefined): string => {
   if (!value) throw new ApiError("invalid_config", `${name} is required for this tool. Add it in Providers → Keys.`);
   return value;
@@ -277,9 +277,9 @@ export function libraryToolDefs(): ToolDef[] {
         if (typeof document === "undefined") throw new ApiError("invalid_config", "No document is available in this context.");
         const sel = typeof window !== "undefined" ? window.getSelection()?.toString() ?? "" : "";
         const main = document.querySelector("main, article, [role=main]") ?? document.body;
-        const text = ((main as HTMLElement | null)?.innerText ?? main?.textContent ?? "").replace(/\s+\n/g, "\n").trim().slice(0, 12_000);
-        const heads = [...document.querySelectorAll("h1,h2,h3")].slice(0, 40).map((h) => `${h.tagName.toLowerCase()}: ${h.textContent?.trim().slice(0, 120)}`);
-        return `Title: ${document.title}\nURL: ${location?.href ?? ""}\n\nHeadings:\n${heads.join("\n") || "(none)"}\n\nText:\n${text}${sel ? `\n\nSelected text:\n${sel.slice(0, 2000)}` : ""}`;
+        const text = ((main as HTMLElement | null)?.innerText ?? main?.textContent ?? "").replace(/\s+\n/g, "\n").trim();
+        const heads = [...document.querySelectorAll("h1,h2,h3")].slice(0, 40).map((h) => `${h.tagName.toLowerCase()}: ${h.textContent?.trim()}`);
+        return `Title: ${document.title}\nURL: ${location?.href ?? ""}\n\nHeadings:\n${heads.join("\n") || "(none)"}\n\nText:\n${text}${sel ? `\n\nSelected text:\n${sel}` : ""}`;
       },
     },
     {
@@ -291,8 +291,8 @@ export function libraryToolDefs(): ToolDef[] {
         if (!sel) throw new ApiError("invalid_config", "A CSS selector is required, e.g. main article h2.");
         let nodes: Element[] = [];
         try { nodes = [...document.querySelectorAll(sel)]; } catch { throw new ApiError("invalid_config", `“${sel}” is not a valid CSS selector.`); }
-        const limit = num(a.limit, 20, 200);
-        const rows = nodes.slice(0, limit).map((n, i) => `${i + 1}. <${n.tagName.toLowerCase()}> ${(n.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 240)}`);
+        const limit = num(a.limit, 20);
+        const rows = nodes.slice(0, limit).map((n, i) => `${i + 1}. <${n.tagName.toLowerCase()}> ${(n.textContent ?? "").trim().replace(/\s+/g, " ")}`);
         return `Selector “${sel}” matched ${nodes.length} element(s).\n\n${rows.join("\n")}`;
       },
     },
@@ -309,7 +309,7 @@ export function libraryToolDefs(): ToolDef[] {
         });
         const body = res.data?.content ?? "";
         if (!body) throw new ApiError("network", "The reader returned no content for that URL.");
-        return `Title: ${res.data?.title ?? ""}\n\n${body.slice(0, 12_000)}`;
+        return `Title: ${res.data?.title ?? ""}\n\n${body}`;
       },
     },
 
@@ -322,10 +322,10 @@ export function libraryToolDefs(): ToolDef[] {
         const res = await getJson<{ results?: { title?: string; url?: string; text?: string; publishedDate?: string }[] }>("https://api.exa.ai/search", {
           method: "POST",
           headers: { "Content-Type": "application/json", "x-api-key": key },
-          body: JSON.stringify({ query: s(a.query), numResults: num(a.limit, 5, 20), contents: { text: { maxCharacters: 1200 } } }),
+          body: JSON.stringify({ query: s(a.query), numResults: num(a.limit, 5) }),
           signal: c.signal,
         });
-        return (res.results ?? []).map((r, i) => `[${i + 1}] ${r.title ?? ""}\n${r.url ?? ""}\n${(r.text ?? "").slice(0, 600)}${r.publishedDate ? `\n(published ${r.publishedDate.slice(0, 10)})` : ""}`).join("\n\n") || "No results.";
+        return (res.results ?? []).map((r, i) => `[${i + 1}] ${r.title ?? ""}\n${r.url ?? ""}\n${r.text ?? ""}${r.publishedDate ? `\n(published ${r.publishedDate.slice(0, 10)})` : ""}`).join("\n\n") || "No results.";
       },
     },
     {
@@ -339,7 +339,7 @@ export function libraryToolDefs(): ToolDef[] {
         });
         const md = res.data?.markdown ?? "";
         if (!md) throw new ApiError("network", "Firecrawl returned no markdown for that URL.");
-        return `Title: ${res.data?.metadata?.title ?? ""}\n\n${md.slice(0, 12_000)}`;
+        return `Title: ${res.data?.metadata?.title ?? ""}\n\n${md}`;
       },
     },
     {
@@ -349,13 +349,13 @@ export function libraryToolDefs(): ToolDef[] {
         const key = need("A Firecrawl API key", d().secret("firecrawl"));
         const start = await getJson<{ id?: string }>("https://api.firecrawl.dev/v1/crawl", {
           method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-          body: JSON.stringify({ url: s(a.url), limit: num(a.limit, 5, 20) }), signal: c.signal,
+          body: JSON.stringify({ url: s(a.url), limit: num(a.limit, 5) }), signal: c.signal,
         });
         if (!start.id) throw new ApiError("network", "Firecrawl did not accept the crawl job.");
         for (let i = 0; i < 20; i++) {
           await new Promise((r) => setTimeout(r, 1500));
           const st = await getJson<{ status?: string; data?: { markdown?: string; metadata?: { sourceURL?: string; title?: string } }[] }>(`https://api.firecrawl.dev/v1/crawl/${start.id}`, { headers: { Authorization: `Bearer ${key}` }, signal: c.signal });
-          if (st.status === "completed") return (st.data ?? []).map((p) => `## ${p.metadata?.title ?? p.metadata?.sourceURL ?? ""}\n${p.metadata?.sourceURL ?? ""}\n${(p.markdown ?? "").slice(0, 1500)}`).join("\n\n") || "Crawl finished with no pages.";
+          if (st.status === "completed") return (st.data ?? []).map((p) => `## ${p.metadata?.title ?? p.metadata?.sourceURL ?? ""}\n${p.metadata?.sourceURL ?? ""}\n${p.markdown ?? ""}`).join("\n\n") || "Crawl finished with no pages.";
           if (st.status === "failed") throw new ApiError("network", "The crawl job failed on Firecrawl's side.");
         }
         throw new ApiError("timeout", "The crawl is still running. Try a smaller limit, or map the site first.");
@@ -371,7 +371,7 @@ export function libraryToolDefs(): ToolDef[] {
           body: JSON.stringify({ url: s(a.url) }), signal: c.signal,
         });
         const links = res.links ?? [];
-        return `${links.length} URL(s):\n${links.slice(0, 200).join("\n")}`;
+        return `${links.length} URL(s):\n${links.join("\n")}`;
       },
     },
     {
@@ -379,7 +379,7 @@ export function libraryToolDefs(): ToolDef[] {
       description: "Find DOI and citation metadata through Crossref.", params: { query: "bibliographic query", limit: "max results (default 5)" },
       async run(a, c) {
         const res = await getJson<{ message?: { items?: { title?: string[]; DOI?: string; author?: { family?: string }[]; issued?: { "date-parts"?: number[][] } }[] } }>(
-          `https://api.crossref.org/works?rows=${num(a.limit, 5, 20)}&query=${encodeURIComponent(s(a.query))}`, { signal: c.signal });
+          `https://api.crossref.org/works?rows=${num(a.limit, 5)}&query=${encodeURIComponent(s(a.query))}`, { signal: c.signal });
         return (res.message?.items ?? []).map((it, i) => `[${i + 1}] ${it.title?.[0] ?? "(untitled)"}\nDOI: ${it.DOI ?? ""}\nauthors: ${(it.author ?? []).map((x) => x.family).filter(Boolean).slice(0, 4).join(", ")}\nyear: ${it.issued?.["date-parts"]?.[0]?.[0] ?? ""}`).join("\n\n") || "No matches.";
       },
     },
@@ -388,9 +388,9 @@ export function libraryToolDefs(): ToolDef[] {
       description: "Search Semantic Scholar for papers and citation counts.", params: { query: "search terms", limit: "max results (default 5)" },
       async run(a, c) {
         const res = await getJson<{ data?: { title?: string; abstract?: string; year?: number; citationCount?: number; url?: string; authors?: { name?: string }[] }[] }>(
-          `https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(s(a.query))}&limit=${num(a.limit, 5, 20)}&fields=title,abstract,year,citationCount,url,authors`,
+          `https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(s(a.query))}&limit=${num(a.limit, 5)}&fields=title,abstract,year,citationCount,url,authors`,
           { headers: d().secret("semanticscholar") ? { "x-api-key": d().secret("semanticscholar")! } : {}, signal: c.signal });
-        return (res.data ?? []).map((p, i) => `[${i + 1}] ${p.title ?? ""} (${p.year ?? "?"}) — ${p.citationCount ?? 0} citations\n${p.url ?? ""}\n${(p.abstract ?? "").slice(0, 500)}`).join("\n\n") || "No matches.";
+        return (res.data ?? []).map((p, i) => `[${i + 1}] ${p.title ?? ""} (${p.year ?? "?"}) — ${p.citationCount ?? 0} citations\n${p.url ?? ""}\n${p.abstract ?? ""}`).join("\n\n") || "No matches.";
       },
     },
     {
@@ -398,15 +398,15 @@ export function libraryToolDefs(): ToolDef[] {
       description: "Search arXiv (through the reader proxy, because arXiv sends no CORS headers).", params: { query: "search terms", limit: "max results (default 5)" },
       async run(a, c) {
         const q = encodeURIComponent(s(a.query));
-        const xml = await getJson<{ data?: { content?: string } }>(`https://r.jina.ai/http://export.arxiv.org/api/query?search_query=all:${q}&max_results=${num(a.limit, 5, 20)}`, { headers: { Accept: "application/json" }, signal: c.signal });
+        const xml = await getJson<{ data?: { content?: string } }>(`https://r.jina.ai/http://export.arxiv.org/api/query?search_query=all:${q}&max_results=${num(a.limit, 5)}`, { headers: { Accept: "application/json" }, signal: c.signal });
         const text = xml.data?.content ?? "";
-        const entries = [...text.matchAll(/<entry>([\s\S]*?)<\/entry>/g)].slice(0, 10);
-        if (!entries.length) return text.slice(0, 4000) || "No results (the arXiv API may be rate-limiting).";
+        const entries = [...text.matchAll(/<entry>([\s\S]*?)<\/entry>/g)];
+        if (!entries.length) return text || "No results (the arXiv API may be rate-limiting).";
         return entries.map((m, i) => {
           const t = /<title>([\s\S]*?)<\/title>/.exec(m[1])?.[1]?.trim() ?? "";
           const id = /<id>([\s\S]*?)<\/id>/.exec(m[1])?.[1]?.trim() ?? "";
           const sum = /<summary>([\s\S]*?)<\/summary>/.exec(m[1])?.[1]?.trim().replace(/\s+/g, " ") ?? "";
-          return `[${i + 1}] ${t}\n${id}\n${sum.slice(0, 400)}`;
+          return `[${i + 1}] ${t}\n${id}\n${sum}`;
         }).join("\n\n");
       },
     },
@@ -420,7 +420,7 @@ export function libraryToolDefs(): ToolDef[] {
         if (!r) throw new ApiError("invalid_config", "No repository is attached to this project.");
         const p = s(a.prefix);
         const files = (r.tree ?? []).filter((t) => t.type === "blob" && t.path.startsWith(p)).map((t) => t.path);
-        return (files.slice(0, 400).join("\n") + (files.length > 400 ? `\n… ${files.length - 400} more` : "")) || "No files matched (is the tree loaded?).";
+        return files.join("\n") || "No files matched (is the tree loaded?).";
       },
     },
     {
@@ -431,9 +431,9 @@ export function libraryToolDefs(): ToolDef[] {
         if (!r) throw new ApiError("invalid_config", "No repository is attached to this project.");
         const token = need("A GitHub token", d().secret("github"));
         const res = await getJson<{ items?: { path?: string; html_url?: string; text_matches?: { fragment?: string }[] }[] }>(
-          `https://api.github.com/search/code?q=${encodeURIComponent(`${s(a.query)} repo:${r.owner}/${r.name}`)}&per_page=${num(a.limit, 10, 30)}`,
+          `https://api.github.com/search/code?q=${encodeURIComponent(`${s(a.query)} repo:${r.owner}/${r.name}`)}&per_page=${num(a.limit, 10)}`,
           { headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github.text-match+json" }, signal: c.signal });
-        return (res.items ?? []).map((it, i) => `[${i + 1}] ${it.path}\n${(it.text_matches?.[0]?.fragment ?? "").slice(0, 300)}`).join("\n\n") || "No code matches.";
+        return (res.items ?? []).map((it, i) => `[${i + 1}] ${it.path}\n${it.text_matches?.[0]?.fragment ?? ""}`).join("\n\n") || "No code matches.";
       },
     },
     {
@@ -444,7 +444,7 @@ export function libraryToolDefs(): ToolDef[] {
         if (!r) throw new ApiError("invalid_config", "No repository is attached to this project.");
         const token = need("A GitHub token", d().secret("github"));
         const res = await getJson<{ sha?: string; commit?: { message?: string; author?: { name?: string; date?: string } } }[]>(
-          `https://api.github.com/repos/${r.owner}/${r.name}/commits?sha=${encodeURIComponent(s(a.branch) || r.branch)}&per_page=${num(a.limit, 10, 50)}`,
+          `https://api.github.com/repos/${r.owner}/${r.name}/commits?sha=${encodeURIComponent(s(a.branch) || r.branch)}&per_page=${num(a.limit, 10)}`,
           { headers: { Authorization: `Bearer ${token}` }, signal: c.signal });
         return res.map((x) => `${(x.sha ?? "").slice(0, 7)} ${x.commit?.author?.date?.slice(0, 10) ?? ""} ${x.commit?.author?.name ?? ""}\n  ${(x.commit?.message ?? "").split("\n")[0]}`).join("\n") || "No commits.";
       },
@@ -460,7 +460,7 @@ export function libraryToolDefs(): ToolDef[] {
           `https://api.github.com/repos/${r.owner}/${r.name}/compare/${encodeURIComponent(s(a.base) || r.defaultBranch)}...${encodeURIComponent(s(a.head) || r.branch)}`,
           { headers: { Authorization: `Bearer ${token}` }, signal: c.signal });
         const files = res.files ?? [];
-        return `${files.length} changed file(s), ${res.commits?.length ?? 0} commit(s):\n` + files.slice(0, 100).map((f) => `${f.status ?? "?"} ${f.filename} (+${f.additions ?? 0} −${f.deletions ?? 0})`).join("\n");
+        return `${files.length} changed file(s), ${res.commits?.length ?? 0} commit(s):\n` + files.map((f) => `${f.status ?? "?"} ${f.filename} (+${f.additions ?? 0} −${f.deletions ?? 0})`).join("\n");
       },
     },
 
@@ -472,7 +472,7 @@ export function libraryToolDefs(): ToolDef[] {
         const at = attachment(c, s(a.name));
         const body = textOf(at) || (at.dataUrl && /^data:text/.test(at.dataUrl) ? decodeURIComponent(at.dataUrl.split(",")[1] ?? "") : "");
         if (!body) throw new ApiError("invalid_config", `“${at.name}” is not a text attachment (${at.mime}).`);
-        return body.slice(0, 20_000);
+        return body;
       },
     },
     {
@@ -524,7 +524,7 @@ export function libraryToolDefs(): ToolDef[] {
         const buf = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
         const files = await readZip(buf.buffer as ArrayBuffer);
-        return `${files.length} member(s):\n` + files.map((f) => `--- ${f.path} ---\n${f.text.slice(0, 1500)}`).join("\n\n");
+        return `${files.length} member(s):\n` + files.map((f) => `--- ${f.path} ---\n${f.text}`).join("\n\n");
       },
     },
     {
@@ -547,7 +547,7 @@ export function libraryToolDefs(): ToolDef[] {
         catch { throw new ApiError("invalid_config", "Slides must be JSON: [{ \"title\": \"…\", \"bullets\": [\"…\"] }]."); }
         const { buildPptx } = await import("./ooxml");
         const title = s(a.title) || "Deck";
-        const zip = makeZip(buildPptx(title, slides.slice(0, 40)));
+        const zip = makeZip(buildPptx(title, slides));
         const name = `${title.replace(/[^\w\u0600-\u06FF -]/g, "").trim().slice(0, 60) || "deck"}.pptx`;
         D().saveMedia({ id: `pptx-${Date.now().toString(36)}`, kind: "image", prompt: name, modelKey: "local", url: `data:application/vnd.openxmlformats-officedocument.presentationml.presentation;base64,${toBase64(zip)}`, ts: Date.now(), status: "done" } as never);
         return `Created ${name} with ${slides.length} slide(s) and saved it to the media library.`;
@@ -565,7 +565,7 @@ export function libraryToolDefs(): ToolDef[] {
         const memories = (project?.memory ?? []).map((m) => ({ text: m, from: "project memory" }));
         const score = (t: string) => terms.reduce((n, term) => n + (t.toLowerCase().includes(term) ? 1 : 0), 0);
         const ranked = memories.map((m) => ({ ...m, s: score(m.text) })).filter((m) => m.s > 0).sort((x, y) => y.s - x.s);
-        const limit = num(a.limit, 5, 20);
+        const limit = num(a.limit, 5);
         if (!ranked.length) return `No memory matched “${s(a.query)}”. Project memory currently holds ${memories.length} entr${memories.length === 1 ? "y" : "ies"}.`;
         return ranked.slice(0, limit).map((m, i) => `[${i + 1}] (${m.from}) ${m.text}`).join("\n");
       },
@@ -632,7 +632,7 @@ export function libraryToolDefs(): ToolDef[] {
         const code = s(a.code);
         if (!code) throw new ApiError("invalid_config", "Code is required.");
         const { highlight } = await import("./highlight");
-        return highlight(code, s(a.language)).slice(0, 16_000);
+        return highlight(code, s(a.language));
       },
     },
 
@@ -666,7 +666,7 @@ export function libraryToolDefs(): ToolDef[] {
     {
       id: "sanitize_html", name: "sanitize_html", category: "custom", readOnly: true, sensitive: false,
       description: "Strip scripts, handlers and external references from untrusted HTML.", params: { html: "untrusted HTML" },
-      async run(a) { const clean = sanitizeHtml(s(a.html)); return `Removed ${s(a.html).length - clean.length} character(s) of unsafe markup.\n\n${clean.slice(0, 8000)}`; },
+      async run(a) { const clean = sanitizeHtml(s(a.html)); return `Removed ${s(a.html).length - clean.length} character(s) of unsafe markup.\n\n${clean}`; },
     },
     {
       id: "hash_secret", name: "hash_secret", category: "custom", readOnly: true, sensitive: false,
@@ -727,7 +727,7 @@ export function libraryToolDefs(): ToolDef[] {
         const unit = (m[2] ?? "m").toLowerCase();
         const ms = Number(m[1]) * (unit === "h" ? 3_600_000 : unit === "d" ? 86_400_000 : 60_000);
         D().scheduleRun?.({ id: `s-${Date.now().toString(36)}`, projectId: c.projectId, prompt: s(a.prompt), dueAt: Date.now() + ms });
-        return `Queued “${s(a.prompt).slice(0, 80)}” to run in ${after}. It runs while this app is open.`;
+        return `Queued “${s(a.prompt)}” to run in ${after}. It runs while this app is open.`;
       },
     },
     {
@@ -757,7 +757,7 @@ export function libraryToolDefs(): ToolDef[] {
         const t = setTimeout(() => ac.abort(), 30_000);
         try {
           const res = await fetch(url, { method, headers, body: method === "GET" || method === "DELETE" ? undefined : s(a.body) || undefined, signal: c.signal ?? ac.signal });
-          const body = (await res.text()).slice(0, 12_000);
+          const body = await res.text();
           return `${res.status} ${res.statusText}\n\n${body}`;
         } catch (e) {
           if (/Failed to fetch|load failed/i.test((e as Error).message))
@@ -778,12 +778,12 @@ export function libraryToolDefs(): ToolDef[] {
         for (const [path, ops] of Object.entries(spec.paths ?? {})) {
           for (const [method, op] of Object.entries(ops)) {
             if (!["get", "post", "put", "patch", "delete"].includes(method)) continue;
-            const params = (op.parameters ?? []).map((p) => p.name).filter(Boolean).slice(0, 8);
+            const params = (op.parameters ?? []).map((p) => p.name).filter(Boolean);
             rows.push(`${method.toUpperCase()} ${base}${path} — ${op.summary ?? op.operationId ?? "no summary"}${params.length ? ` · params: ${params.join(", ")}` : ""}`);
           }
         }
         if (!rows.length) throw new ApiError("invalid_config", "That document has no operations (is it OpenAPI/Swagger?).");
-        return `${rows.length} operation(s) reachable from ${base}:\n\n${rows.slice(0, 120).join("\n")}\n\nAdd the ones you need as custom HTTP tools with http_call or JSON tools — the browser can only call them if that host allows CORS.`;
+        return `${rows.length} operation(s) reachable from ${base}:\n\n${rows.join("\n")}\n\nAdd the ones you need as custom HTTP tools with http_call or JSON tools — the browser can only call them if that host allows CORS.`;
       },
     },
     {

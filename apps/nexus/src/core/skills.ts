@@ -59,7 +59,7 @@ export function splitSkillFiles(files: { path: string; text: string }[], src = "
   const own = files.find((f) => /^(\.\/)?skill\.md$/i.test(f.path));
   const references = files
     .filter((f) => f !== own && /^(references?|scripts?|assets?)\//i.test(f.path))
-    .map((f) => ({ name: f.path.replace(/^\.\//, ""), body: f.text.slice(0, 20_000) }));
+    .map((f) => ({ name: f.path.replace(/^\.\//, ""), body: f.text }));
   return { main: own?.text ?? src, references };
 }
 
@@ -77,7 +77,7 @@ export function parseSkillMd(src: string, files: { path: string; text: string }[
   const riskRaw = str("risk").toLowerCase();
   return {
     name: str("name") || firstHeading(split.main) || "Untitled skill",
-    description: str("description") || body.split(/\n{2,}/)[0]?.slice(0, 200) || "",
+    description: str("description") || body.split(/\n{2,}/)[0] || "",
     version: str("version") || "1.0.0",
     requiredTools: arr("required-tools").length ? arr("required-tools") : arr("allowed-tools"),
     optionalTools: arr("optional-tools"),
@@ -90,8 +90,8 @@ export function parseSkillMd(src: string, files: { path: string; text: string }[
       compatibility: str("compatibility") || "any",
       risk: riskRaw === "high" || riskRaw === "medium" ? riskRaw : "low",
       contextCost: Number(str("context-cost")) || DEFAULT_META.contextCost,
-      summary: str("summary") || body.slice(0, 240),
-      activation: section(split.main, /^##\s*(activation|when to use|usage|how to use|فعال\s*سازی)/im) || body.slice(0, 1200),
+      summary: str("summary") || body,
+      activation: section(split.main, /^##\s*(activation|when to use|usage|how to use|فعال\s*سازی)/im) || body,
       references: split.references,
       execution: parseSteps(body),
       enabled: str("enabled") !== "false",
@@ -120,7 +120,7 @@ function parseSteps(body: string): SkillMeta["execution"] {
   const out: SkillMeta["execution"] = [];
   for (const l of body.split(/\r?\n/)) {
     const m = /^\s*[-*]\s*\[([a-z0-9_:]+)\]\s*(.+)$/i.exec(l);
-    if (m) out.push({ name: m[2].split(":")[0].trim().slice(0, 60), tool: m[1], hint: m[2].slice(0, 240) });
+    if (m) out.push({ name: m[2].split(":")[0].trim(), tool: m[1], hint: m[2] });
   }
   return out;
 }
@@ -185,8 +185,8 @@ export function activate(text: string, skills: Skill[], classes: string[], limit
   }
   scored.sort((a, b) => b.priority - a.priority || (a.skill.meta ?? DEFAULT_META).contextCost - (b.skill.meta ?? DEFAULT_META).contextCost);
   const pool = scored.map((x) => x.skill);
-  const active = pool.slice(0, limit);
-  for (const s of pool.slice(limit)) skipped.push({ name: s.name, reason: "did not match the task closely enough" });
+  const active = limit > 0 ? pool.slice(0, limit) : pool;
+  for (const s of limit > 0 ? pool.slice(limit) : []) skipped.push({ name: s.name, reason: "did not match the task closely enough" });
   return { active, rows, skipped };
 }
 

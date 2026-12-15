@@ -183,7 +183,7 @@ function SkillCard({ s }: { s: Skill }) {
               <Select value={refName} onChange={(e) => setRefName(e.target.value)} aria-label={t("Reference file")}>
                 {m.references.map((r) => <option key={r.name} value={r.name}>{r.name}</option>)}
               </Select>
-              <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-bg/60 p-2 font-mono text-[11px]" dir="ltr">{ref?.body.slice(0, 4000)}</pre>
+              <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-bg/60 p-2 font-mono text-[11px]" dir="ltr">{ref?.body}</pre>
             </>
           )}
         </div>
@@ -197,7 +197,7 @@ function SkillCard({ s }: { s: Skill }) {
                 <code dir="ltr">{e.tool}</code><span className="min-w-0 flex-1 truncate text-muted">{e.hint}</span>
                 {r ? <Badge tone={r.status === "done" ? "ok" : r.status === "skipped" ? "info" : r.status === "denied" ? "warn" : "err"}>{r.status}</Badge>
                   : <Badge tone="warn">{m.enabled ? t("needs approval") : t("inert")}</Badge>}
-                {r?.output && <span className="w-full truncate font-mono text-[10px] text-muted" dir="ltr">{r.output.slice(0, 160)}</span>}
+                {r?.output && <span className="w-full truncate font-mono text-[10px] text-muted" dir="ltr">{r.output}</span>}
                 {r?.error && <span className="w-full text-[10px] text-red-300">{r.error}</span>}
               </div>
             );

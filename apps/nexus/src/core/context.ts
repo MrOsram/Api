@@ -54,7 +54,7 @@ export function buildContext(o: BuildOpts): BuiltContext {
   const budget = Math.max(500, o.budget);
   for (let i = msgs.length - 1; i >= 0; i--) {
     const t = msgsTok(msgs[i]);
-    if (used + t > budget * 0.8 && i < msgs.length - 1) break;
+    if (used + t > budget && i < msgs.length - 1) break;
     used += t; start = i;
   }
   const kept = msgs.slice(start);
@@ -64,13 +64,13 @@ export function buildContext(o: BuildOpts): BuiltContext {
     const covered = Math.min(o.priorSummary?.upTo ?? 0, dropped.length);
     const fresh = dropped.slice(covered);
     summaryText = [o.priorSummary?.text ?? "", fresh.length ? extractiveSummary(fresh) : ""].filter(Boolean).join("\n");
-    summaryText = compactSummary(summaryText, o.summaryMaxTokens ?? Math.min(8000, Math.max(300, Math.floor(budget * 0.15))));
+    summaryText = compactSummary(summaryText, o.summaryMaxTokens ?? Math.max(300, Math.floor(budget * 0.15)));
     // 3. relevance-based retrieval from dropped history
     if (o.query) {
       const q = words(o.query);
       const scored = dropped.map((m, i) => ({ m, i, s: [...words(m.content)].filter((w) => q.has(w)).length })).filter((x) => x.s >= 2).sort((a, b) => b.s - a.s).slice(0, 3);
       retrieved = scored.length;
-      extra = scored.sort((a, b) => a.i - b.i).map((x) => `(${x.m.role}) ${x.m.content.slice(0, 500)}`).join("\n---\n");
+      extra = scored.sort((a, b) => a.i - b.i).map((x) => `(${x.m.role}) ${x.m.content}`).join("\n---\n");
     }
   }
   const out: CtxMsg[] = [];

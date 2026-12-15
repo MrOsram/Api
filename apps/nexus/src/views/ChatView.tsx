@@ -33,7 +33,7 @@ function ToolEvents({ m }: { m: Message }) {
           </summary>
           <div className="space-y-1 border-t border-line p-2.5 font-mono text-[11px] text-muted" dir="ltr">
             <div><b>{t("args")}</b> {JSON.stringify(e.args, null, 1)}</div>
-            {(e.result || e.error) && <div className={e.error ? "text-red-400" : ""}><b>{e.error ? "error" : "result"}</b> {(e.error ?? e.result)!.slice(0, 1200)}</div>}
+            {(e.result || e.error) && <div className={e.error ? "text-red-400" : ""}><b>{e.error ? "error" : "result"}</b> {e.error ?? e.result}</div>}
           </div>
         </details>
       ))}

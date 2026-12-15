@@ -125,7 +125,7 @@ export function SkillsToolsView() {
   const blank = (): Skill => ({ id: uid(), name: "", description: "", instructions: "", requiredTools: [], permissions: [], dependencies: [], version: "1.0.0", scope: "global", versions: [], origin: "manual", trusted: true, createdAt: Date.now() });
   const t = useT();
   const loc = useLocale();
-  const logList = useMemo(() => Object.values(logs).sort((a, b) => b.ts - a.ts).slice(0, 100), [logs]);
+  const logList = useMemo(() => Object.values(logs).sort((a, b) => b.ts - a.ts), [logs]);
   const importText = (text: string, origin: string) => { const sk = parseSkill(text, origin); const id = saveSkill(sk); toastT("Imported “{name}” as untrusted guidance — review it before assigning", { name: sk.name }, "ok"); setEdit({ ...sk, id, createdAt: Date.now() }); };
   const fromUrl = async () => {
     setBusy(true);
@@ -137,7 +137,7 @@ export function SkillsToolsView() {
       if (m) u = `https://raw.githubusercontent.com/${m[1]}/${m[2]}/${m[3]}/${m[4]}`;
       if (!u.startsWith("https://")) throw new Error("Use https:// URL or owner/repo/path/SKILL.md");
       const r = await fetchChecked(u, {}, { timeoutMs: 20000 });
-      importText((await r.text()).slice(0, 40000), u.split("/").pop() ?? "skill"); setUrl("");
+      importText(await r.text(), u.split("/").pop() ?? "skill"); setUrl("");
     } catch (e) { toast((e as Error).message, "error"); } finally { setBusy(false); }
   };
   return (
@@ -155,7 +155,7 @@ export function SkillsToolsView() {
             {Object.keys(skills).length === 0 && <Empty icon="spark" title={t("No skills yet")} hint={t("Create a skill, import a Markdown/JSON file, or pull one from a GitHub repository.")} />}
             <div className="grid gap-3 sm:grid-cols-2">
               {Object.values(skills).map((s) => (
-                <Card key={s.id} className="space-y-2"><div className="flex items-start justify-between gap-2"><div className="min-w-0"><div className="truncate font-semibold">{s.name}</div><div className="line-clamp-2 text-xs text-muted">{s.description || s.instructions.slice(0, 100)}</div></div><Badge>v{s.version}</Badge></div>
+                <Card key={s.id} className="space-y-2"><div className="flex items-start justify-between gap-2"><div className="min-w-0"><div className="truncate font-semibold">{s.name}</div><div className="line-clamp-2 text-xs text-muted">{s.description || s.instructions}</div></div><Badge>v{s.version}</Badge></div>
                   <div className="flex flex-wrap gap-1"><Badge tone="info">{s.scope}</Badge>{!s.trusted && <Badge tone="warn">{t("imported · untrusted")}</Badge>}{s.requiredTools.map((t) => <Badge key={t}>{t}</Badge>)}</div>
                   <div className="flex gap-2"><Btn s="sm" icon="edit" onClick={() => setEdit(s)}>{t("Edit / assign")}</Btn><Btn s="sm" v="danger" icon="trash" onClick={() => remove("skills", s.id)}>{t("Delete")}</Btn></div></Card>
               ))}
