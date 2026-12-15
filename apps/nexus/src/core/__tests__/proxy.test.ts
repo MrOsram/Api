@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { chat, listModels, setProviderProxyVolatileToken } from "../providers/adapters";
+import { ApiError, chat, listModels, setProviderProxyVolatileToken } from "../providers/adapters";
 import { newConn, seedModels } from "../providers/catalog";
 
 /**
@@ -154,5 +154,20 @@ describe("provider proxy fallback", () => {
     expect(relayBody.path).toBe("/models");
     expect(relayBody.auth).toBe("bearer");
     expect(relayBody.apiKey).toBe("sk-test");
+  });
+
+  it("surfaces a JSON error object from a relayed model list instead of an empty list", async () => {
+    seedBackend();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: any) => {
+      const url = String(input);
+      if (url.startsWith("https://backend.example")) {
+        return new Response(JSON.stringify({ error: { message: "list unavailable for this key" } }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      throw new TypeError("Failed to fetch");
+    });
+    const err = await listModels(conn(), "sk-test").catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.kind).toBe("server");
+    expect(err.message).toContain("list unavailable for this key");
   });
 });
