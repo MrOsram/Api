@@ -1,9 +1,10 @@
 import type { AgentResult, Run, TaskState, TraceEvent } from "../core/types";
 import { normalizeBackendRoot, serverRequest } from "../core/backgroundRuns";
-import { getState, update } from "./store";
+import { flushNow, getState, update } from "./store";
 import { readAccountSessionToken } from "./session";
 
 const BACKEND_KEY = "aroman.backend.url";
+const REGISTRY_KEY = "aroman.background.runs";
 const TERMINAL = new Set(["completed", "partial", "failed", "cancelled"]);
 const pollers = new Map<string, number>();
 
@@ -64,28 +65,93 @@ export function backgroundConnection(): BackgroundConnection | null {
 }
 
 /** Submit only when every required provider key is already in the encrypted account vault. */
+export type BackgroundSubmitResult =
+  | { ok: true; id: string; status: string }
+  | { ok: false; reason: string };
+
 export async function submitBackgroundRun(
   payload: Record<string, unknown>,
   providerIds: string[],
-): Promise<{ id: string; status: string } | null> {
+): Promise<BackgroundSubmitResult> {
   const connection = backgroundConnection();
   const required = [...new Set(providerIds.filter(Boolean))];
-  if (!connection || !required.length) return null;
+  if (!connection) return { ok: false, reason: "Sign in to a personal Aroman account and configure the backend to run this task in the cloud." };
+  if (!required.length) return { ok: false, reason: "No server-compatible AI provider was selected." };
   try {
     const vault = await serverRequest<{ providers: { id: string }[] }>(
       connection.backend, connection.token, "/v1/account/providers",
     );
     const available = new Set((vault.providers || []).map((provider) => provider.id));
-    if (required.some((providerId) => !available.has(providerId))) return null;
+    const missing = required.filter((providerId) => !available.has(providerId));
+    if (missing.length) {
+      return { ok: false, reason: "The selected provider API key is not in your encrypted account vault. Open Settings → Personal account & workspace and upload the provider key to the vault." };
+    }
     const created = await serverRequest<{ id: string; status: string }>(
       connection.backend, connection.token, "/v1/runs",
       { method: "POST", body: JSON.stringify(payload) },
     );
-    return created.id && created.status === "queued" ? created : null;
-  } catch {
-    // The local runtime remains available when the account vault or cloud endpoint is not ready.
-    return null;
+    if (!created.id || created.status !== "queued") {
+      return { ok: false, reason: "The backend did not confirm that the task was queued." };
+    }
+    return { ok: true, id: created.id, status: created.status };
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : "The cloud backend could not accept this task." };
   }
+}
+
+interface RegisteredBackgroundRun {
+  remoteRunId: string;
+  localRunId?: string;
+  conversationId?: string;
+  messageId?: string;
+  cursor?: number;
+  createdAt: number;
+}
+
+function readRegistry(): RegisteredBackgroundRun[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(REGISTRY_KEY) || "[]");
+    return Array.isArray(parsed) ? parsed.filter((item) =>
+      item && typeof item.remoteRunId === "string" &&
+      (typeof item.localRunId === "string" || (typeof item.conversationId === "string" && typeof item.messageId === "string")),
+    ) : [];
+  } catch { return []; }
+}
+
+function writeRegistry(items: RegisteredBackgroundRun[]): void {
+  try { localStorage.setItem(REGISTRY_KEY, JSON.stringify(items.slice(-200))); }
+  catch { /* IndexedDB conversation/run records remain the secondary recovery source. */ }
+}
+
+/** Save a run-to-message link synchronously, before relying on debounced workspace persistence. */
+export function registerBackgroundRun(input: Omit<RegisteredBackgroundRun, "createdAt">): void {
+  const items = readRegistry();
+  const existing = items.find((item) => item.remoteRunId === input.remoteRunId);
+  const merged: RegisteredBackgroundRun = {
+    ...existing,
+    ...input,
+    // Preserve the Activity link when the chat layer adds its conversation link,
+    // and vice versa. A single remote run must update both projections.
+    localRunId: input.localRunId ?? existing?.localRunId,
+    conversationId: input.conversationId ?? existing?.conversationId,
+    messageId: input.messageId ?? existing?.messageId,
+    cursor: input.cursor ?? existing?.cursor,
+    createdAt: existing?.createdAt ?? Date.now(),
+  };
+  writeRegistry([...items.filter((item) => item.remoteRunId !== input.remoteRunId), merged]);
+}
+
+/** Persist the event cursor so reconnecting does not depend on the last UI flush. */
+function updateRegistryCursor(remoteRunId: string, cursor: number): void {
+  writeRegistry(readRegistry().map((item) => item.remoteRunId === remoteRunId ? { ...item, cursor } : item));
+}
+
+function forgetBackgroundRun(remoteRunId: string): void {
+  writeRegistry(readRegistry().filter((item) => item.remoteRunId !== remoteRunId));
+}
+
+export async function flushBackgroundLink(): Promise<void> {
+  try { await flushNow(); } catch { /* The localStorage registry still restores the remote run. */ }
 }
 
 function eventType(type: string): TraceEvent["type"] {
@@ -167,6 +233,7 @@ function applyRemoteMessage(conversationId: string, messageId: string, remote: R
     messages: current!.messages.map((message) => message.id !== messageId ? message : {
       ...message,
       streaming: false,
+      executionMode: "server",
       serverRunStatus: (["queued", "running", "completed", "partial", "failed", "cancelled"].includes(remote.status)
         ? remote.status : "error") as NonNullable<typeof message.serverRunStatus>,
       serverEventCursor: events?.nextCursor ?? message.serverEventCursor,
@@ -190,9 +257,10 @@ async function pollOnce(key: string, remoteRunId: string, localRunId?: string, c
     const remote = await serverRequest<RemoteRunDetails>(
       connection.backend, connection.token, `/v1/runs/${encodeURIComponent(remoteRunId)}`,
     );
+    const registryCursor = readRegistry().find((item) => item.remoteRunId === remoteRunId)?.cursor ?? 0;
     const cursor = conversationId && messageId
-      ? getState().conversations[conversationId]?.messages.find((message) => message.id === messageId)?.serverEventCursor ?? 0
-      : localRunId ? getState().runs[localRunId]?.serverEventCursor ?? 0 : 0;
+      ? getState().conversations[conversationId]?.messages.find((message) => message.id === messageId)?.serverEventCursor ?? registryCursor
+      : localRunId ? getState().runs[localRunId]?.serverEventCursor ?? registryCursor : registryCursor;
     let events: RemoteEventsResponse | undefined;
     try {
       events = await serverRequest<RemoteEventsResponse>(
@@ -200,9 +268,14 @@ async function pollOnce(key: string, remoteRunId: string, localRunId?: string, c
         `/v1/runs/${encodeURIComponent(remoteRunId)}/events?after=${cursor}`,
       );
     } catch { /* status/result remains authoritative if event history is unavailable */ }
+    if (events?.nextCursor !== undefined) updateRegistryCursor(remoteRunId, events.nextCursor);
     if (localRunId) applyRemoteRun(localRunId, remote, events);
     if (conversationId && messageId) applyRemoteMessage(conversationId, messageId, remote, events);
-    if (TERMINAL.has(remote.status)) { pollers.delete(key); return; }
+    if (TERMINAL.has(remote.status)) {
+      forgetBackgroundRun(remoteRunId);
+      pollers.delete(key);
+      return;
+    }
   } catch (error) {
     const status = (error as { status?: number })?.status;
     if (status === 401 || status === 404) {
@@ -215,6 +288,7 @@ async function pollOnce(key: string, remoteRunId: string, localRunId?: string, c
             : message),
         }));
       }
+      if (status === 404) forgetBackgroundRun(remoteRunId);
       pollers.delete(key);
       return;
     }
@@ -235,15 +309,56 @@ function watch(key: string, remoteRunId: string, localRunId?: string, conversati
 export function resumeBackgroundRuns(): void {
   if (typeof window === "undefined" || !backgroundConnection()) return;
   const state = getState();
+  const registered = readRegistry();
+  const seen = new Set<string>();
+
+  // localStorage is written synchronously at enqueue time. This registry is the
+  // primary recovery path; IndexedDB workspace records are a second source.
+  for (const item of registered) {
+    // Upgrade registry rows written by the previous release, which may contain
+    // only the Activity run ID and not the chat message that displays its result.
+    const linkedRun = item.localRunId
+      ? state.runs[item.localRunId]
+      : Object.values(state.runs).find((run) => run.serverRunId === item.remoteRunId);
+    const linkedMessage = item.conversationId && item.messageId
+      ? { conversationId: item.conversationId, messageId: item.messageId }
+      : Object.values(state.conversations).flatMap((conversation) =>
+          conversation.messages
+            .filter((message) => message.serverRunId === item.remoteRunId)
+            .map((message) => ({ conversationId: conversation.id, messageId: message.id })),
+        )[0];
+    const connection = {
+      remoteRunId: item.remoteRunId,
+      localRunId: item.localRunId ?? linkedRun?.id,
+      conversationId: item.conversationId ?? linkedMessage?.conversationId,
+      messageId: item.messageId ?? linkedMessage?.messageId,
+      cursor: item.cursor,
+    };
+    if (connection.localRunId || (connection.conversationId && connection.messageId)) {
+      registerBackgroundRun(connection);
+    }
+    seen.add(item.remoteRunId);
+    const key = connection.localRunId
+      ? `run:${connection.localRunId}`
+      : connection.conversationId && connection.messageId
+        ? `message:${connection.conversationId}:${connection.messageId}`
+        : `remote:${item.remoteRunId}`;
+    watch(key, item.remoteRunId, connection.localRunId, connection.conversationId, connection.messageId);
+  }
+
   for (const run of Object.values(state.runs)) {
-    if (run.serverRunId && !TERMINAL.has(run.status)) {
+    if (run.serverRunId && !TERMINAL.has(run.status) && !seen.has(run.serverRunId)) {
+      registerBackgroundRun({ remoteRunId: run.serverRunId, localRunId: run.id, cursor: run.serverEventCursor });
       watch(`run:${run.id}`, run.serverRunId, run.id);
+      seen.add(run.serverRunId);
     }
   }
   for (const conversation of Object.values(state.conversations)) {
     for (const message of conversation.messages) {
-      if (message.serverRunId && message.serverRunStatus && !TERMINAL.has(message.serverRunStatus) && message.serverRunStatus !== "error") {
+      if (message.serverRunId && message.serverRunStatus && !TERMINAL.has(message.serverRunStatus) && message.serverRunStatus !== "error" && !seen.has(message.serverRunId)) {
+        registerBackgroundRun({ remoteRunId: message.serverRunId, conversationId: conversation.id, messageId: message.id, cursor: message.serverEventCursor });
         watch(`message:${conversation.id}:${message.id}`, message.serverRunId, undefined, conversation.id, message.id);
+        seen.add(message.serverRunId);
       }
     }
   }

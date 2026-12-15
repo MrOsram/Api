@@ -10,7 +10,7 @@ import { createRun, executeRun, prepareResume, prepareRetry } from "../core/orch
 import { getRepo, getTree, parseRepo } from "../core/github";
 import { buildPlan } from "../core/graph";
 import { isServerRunnableProvider } from "../core/backgroundRuns";
-import { backgroundConnection, resumeBackgroundRuns, submitBackgroundRun } from "./backgroundExecution";
+import { backgroundConnection, flushBackgroundLink, registerBackgroundRun, resumeBackgroundRuns, submitBackgroundRun } from "./backgroundExecution";
 import { serverRequest } from "../core/backgroundRuns";
 
 // ---------- projects ----------
@@ -222,21 +222,23 @@ async function enqueueRemoteGraph(run: Run, graph: Graph): Promise<Run | null> {
   const snapshot = getState();
   const project = snapshot.projects[run.projectId];
   const agentIds = Object.keys(graph.nodes);
-  if (!agentIds.length || agentIds.length > 20 || graph.edges.some((edge) => ["approval", "feedback", "conditional"].includes(edge.type))) return null;
-
+  const browserOnly = (reason: string): null => { toast(reason, "info"); return null; };
+  if (!agentIds.length || agentIds.length > 20) return browserOnly("This graph cannot be queued in the cloud because it has no supported task nodes or exceeds the 20-task limit.");
+  if (graph.edges.some((edge) => ["approval", "feedback", "conditional"].includes(edge.type))) return browserOnly("This graph requires local approval or feedback-loop behavior and will run only while this page stays open.");
   const agents: Record<string, Agent> = {};
   const remoteAgents: Record<string, { name: string; role: string; description: string; model: string; providerId: string; tools: string[] }> = {};
   const selectedModels = new Map<string, ModelInfo>();
   for (const agentId of agentIds) {
     const agent = snapshot.agents[agentId];
-    if (!agent || agent.projectId !== run.projectId || agent.tools.length) return null;
+    if (!agent || agent.projectId !== run.projectId) return browserOnly("An agent in this graph is missing or belongs to another project; cloud execution was not started.");
+    if (agent.tools.length) return browserOnly(`Agent "${agent.name}" uses local tools. This graph will run in the browser and stop if the page is refreshed or closed.`);
     let model = agent.modelKey ? snapshot.models[agent.modelKey] : undefined;
     if (!model || model.kind !== "chat") {
       try { model = pickModel(undefined, run.objective, { auto: true, providerIds: project?.preferredProviders }).model; }
-      catch { return null; }
+      catch { return browserOnly("No supported chat model is available for this graph's cloud execution."); }
     }
     const provider = snapshot.providers[model.providerId];
-    if (!isServerRunnableProvider(provider)) return null;
+    if (!isServerRunnableProvider(provider)) return browserOnly(`Provider for "${agent.name}" is not supported by the cloud runtime. This graph will run in the browser.`);
     agents[agentId] = agent;
     selectedModels.set(agentId, model);
     remoteAgents[agentId] = {
@@ -250,7 +252,7 @@ async function enqueueRemoteGraph(run: Run, graph: Graph): Promise<Run | null> {
   }
 
   const plan = buildPlan(graph);
-  if (!plan.length || plan.length > 20) return null;
+  if (!plan.length || plan.length > 20) return browserOnly("The graph could not be converted into a valid cloud execution plan.");
   const tasks = plan.map((task) => {
     const agent = agents[task.agentId];
     const model = selectedModels.get(task.agentId)!;
@@ -285,8 +287,12 @@ async function enqueueRemoteGraph(run: Run, graph: Graph): Promise<Run | null> {
     tasks,
     agents: remoteAgents,
   }, providerIds);
-  if (!created) return null;
+  if (!created.ok) {
+    toast(created.reason, "info");
+    return null;
+  }
 
+  registerBackgroundRun({ remoteRunId: created.id, localRunId: run.id });
   const queued: Run = {
     ...run,
     status: "queued",
@@ -295,7 +301,8 @@ async function enqueueRemoteGraph(run: Run, graph: Graph): Promise<Run | null> {
     events: [...run.events, { ts: Date.now(), type: "info", text: "Queued for durable server execution; it continues after this page closes." }],
   };
   update("runs", run.id, queued);
-  resumeBackgroundRuns();
+  await flushBackgroundLink();
+  // The caller attaches any conversation message before starting the poller.
   return queued;
 }
 
@@ -334,7 +341,9 @@ export function startRun(projectId: string, objective: string): string {
   const graph = graphOf(projectId);
   const run = createRun(projectId, objective, graph);
   update("runs", run.id, run);
-  void dispatchRun(run, graph).catch((error) => toast(error instanceof Error ? error.message : "Could not start run", "error"));
+  void dispatchRun(run, graph)
+    .then(() => resumeBackgroundRuns())
+    .catch((error) => toast(error instanceof Error ? error.message : "Could not start run", "error"));
   return run.id;
 }
 

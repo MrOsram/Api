@@ -19,7 +19,7 @@ import { repoContext } from "../core/repoService";
 import { executeNaturalCommand } from "../core/naturalControl";
 import { blankAgent } from "../core/templates";
 import { buildBackgroundRunPayload, isServerRunnableProvider } from "../core/backgroundRuns";
-import { resumeBackgroundRuns, submitBackgroundRun } from "./backgroundExecution";
+import { flushBackgroundLink, registerBackgroundRun, resumeBackgroundRuns, submitBackgroundRun } from "./backgroundExecution";
 
 const controllers = new Map<string, AbortController>();
 export const isBusy = (convId: string) => controllers.has(convId);
@@ -202,6 +202,7 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
   }
   const asstId = uid();
   const asst: Message = { id: asstId, role: "assistant", content: "", ts: Date.now(), streaming: true, mode, agentId: agent?.id };
+  let backgroundNotice: string | undefined;
   update("conversations", convId, (c) => ({ ...c!, title: c!.title === "New chat" ? text.slice(0, 48) || "New chat" : c!.title, messages: [...prior, user, asst], updatedAt: Date.now() }));
   const ac = new AbortController();
   controllers.set(convId, ac); setBusy(convId, true);
@@ -246,17 +247,26 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
       const finalIndex = runnablePlan.agents.reduce((last, spec, index) => spec.final ? index : last, -1);
       const finalAgent = team[finalIndex < 0 ? team.length - 1 : finalIndex];
       if (run.serverRunId) {
+        registerBackgroundRun({
+          remoteRunId: run.serverRunId, localRunId: run.id,
+          conversationId: convId, messageId: asstId,
+        });
         const queuedMessage = s.settings.lang === "fa"
           ? "تیم ایجنت‌ها در سرور صف‌بندی شد و پس از بستن صفحه هم به کار ادامه می‌دهد."
           : "The agent team is queued on the server and will continue after this page closes.";
+        registerBackgroundRun({ remoteRunId: run.serverRunId, localRunId: run.id, conversationId: convId, messageId: asstId });
         patchMsg(convId, asstId, {
-          content: queuedMessage, streaming: false, agentId: finalAgent?.id, runId: run.id,
-          serverRunId: run.serverRunId, serverRunStatus: "queued",
+          content: queuedMessage, streaming: false, agentId: finalAgent?.id, runId: run.id, executionMode: "server",
+          serverRunId: run.serverRunId, serverRunStatus: run.status === "queued" ? "queued" : "running",
           notice: automaticTeamNotice(team.length, s.settings.lang, false),
         });
+        await flushBackgroundLink();
         resumeBackgroundRuns();
         return;
       }
+      backgroundNotice = s.settings.lang === "fa"
+        ? "این اجرا در مرورگر انجام می‌شود و با Refresh یا بستن صفحه متوقف خواهد شد؛ برای اجرای ابری، حساب شخصی و کلید Provider در Vault لازم است و گراف نباید ابزار محلی داشته باشد."
+        : "Browser-only execution: refreshing or closing this page will stop it. Cloud execution requires a personal account, a provider key in the account vault, and a graph without local tools.";
       const results = Object.values(run.tasks).flatMap((task) => task.result ? [task.result] : []);
       const usage = results.reduce<Usage>((total, result) => ({
         input: total.input + result.usage.input, output: total.output + result.usage.output,
@@ -337,16 +347,28 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
         };
         const payload = buildBackgroundRunPayload(remoteAgent, model, remoteProvider, transcript, conv.projectId);
         const created = await submitBackgroundRun(payload, [remoteProvider.id]);
-        if (created) {
+        if (created.ok) {
+          registerBackgroundRun({ remoteRunId: created.id, conversationId: convId, messageId: asstId });
           patchMsg(convId, asstId, {
             content: s.settings.lang === "fa" ? "در سرور صف‌بندی شد؛ حتی با بستن صفحه ادامه پیدا می‌کند." : "Queued on the server; execution continues after this page closes.",
-            streaming: false, modelKey: model.key, serverRunId: created.id, serverRunStatus: "queued",
+            streaming: false, modelKey: model.key, executionMode: "server", serverRunId: created.id, serverRunStatus: "queued",
             notice: "Durable cloud execution",
           });
           traceMsg(convId, asstId, { type: "info", text: "execution handed off to the durable server queue", detail: created.id });
+          await flushBackgroundLink();
           resumeBackgroundRuns();
           return;
         }
+        backgroundNotice = created.reason;
+      }
+      if (!backgroundNotice) {
+        backgroundNotice = images || !cloudSafeAttachments
+          ? "This request contains media or a non-text attachment and cannot continue in the cloud text runtime."
+          : agent.tools.length
+            ? "This agent uses local tools and will stop if the page is refreshed or closed."
+            : !isServerRunnableProvider(remoteProvider)
+              ? "The selected provider is not supported for durable server execution; this task will run in this browser."
+              : "Cloud execution is unavailable; this task will run in this browser.";
       }
       const r = await runAgent({
         agent, taskId: asstId, objective: lastUser.content, inputs: [], phase: "main", projectId: conv.projectId, signal: ac.signal,
@@ -411,16 +433,24 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
         };
         const payload = buildBackgroundRunPayload(remoteAgent, model, remoteProvider, transcript, conv.projectId);
         const created = await submitBackgroundRun(payload, [remoteProvider.id]);
-        if (created) {
+        if (created.ok) {
+          registerBackgroundRun({ remoteRunId: created.id, conversationId: convId, messageId: asstId });
           patchMsg(convId, asstId, {
             content: s.settings.lang === "fa" ? "در سرور صف‌بندی شد؛ حتی با بستن صفحه ادامه پیدا می‌کند." : "Queued on the server; execution continues after this page closes.",
             streaming: false, modelKey: model.key, serverRunId: created.id, serverRunStatus: "queued",
             notice: "Durable cloud execution",
           });
           traceMsg(convId, asstId, { type: "info", text: "chat request handed off to the durable server queue", detail: created.id });
+          await flushBackgroundLink();
           resumeBackgroundRuns();
           return;
         }
+        backgroundNotice = created.reason;
+      }
+      if (!backgroundNotice) {
+        if (images || !cloudSafeAttachments) backgroundNotice = "This request contains media or an attachment that is not supported by durable cloud text execution; it will run in this browser.";
+        else if (tools.length) backgroundNotice = "This request needs local tools; it will run in this browser and will stop if the page is refreshed or closed.";
+        else if (!isServerRunnableProvider(remoteProvider)) backgroundNotice = "The selected provider is not supported for durable server execution; this request will run in this browser.";
       }
       res = await converse({
         modelKey: model.key, system: sys, messages: [...history, lastUser], tools, ctx: { projectId: conv.projectId, agent: null, signal: ac.signal, depth: 0, makeImage: async (p) => { const r = await generateImageFor(p, undefined, { projectId: conv.projectId, signal: ac.signal }); return `Image generated and saved to Media library (${r.urls.length}).`; } },
@@ -433,7 +463,7 @@ export async function sendMessage(convId: string, o: SendOpts): Promise<void> {
     if (tm) clearTimeout(tm);
     const usage: Usage = res.usage;
     const warn = [pick.reason !== "selected by user" ? `Model: ${pick.reason}` : "", ...res.warnings, res.modelReported && res.modelReported !== model.id ? `Provider answered with model “${res.modelReported}”.` : ""].filter(Boolean);
-    patchMsg(convId, asstId, { content: res.transcript || res.text, streaming: false, usage, cost: res.cost, modelKey: res.modelKey, toolEvents: res.toolEvents.length ? res.toolEvents : undefined, notice: warn.join(" · ") || undefined });
+    patchMsg(convId, asstId, { content: res.transcript || res.text, streaming: false, usage, cost: res.cost, modelKey: res.modelKey, toolEvents: res.toolEvents.length ? res.toolEvents : undefined, notice: warn.join(" · ") || backgroundNotice, executionMode: backgroundNotice ? "browser" : undefined });
     traceMsg(convId, asstId, { type: "model", text: `${res.modelKey.split("::")[1] ?? res.modelKey} answered`, detail: `${usage.input + usage.output} tokens · ${usage.estimated ? "estimated" : "reported"}`, tokens: usage.input + usage.output });
     if (ctx.droppedCount) {
       updateConversation(convId, { summary: { text: ctx.summaryText, upTo: ctx.summarizedUpTo } });
