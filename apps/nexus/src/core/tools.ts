@@ -133,7 +133,7 @@ import type { ToolManifestEntry, ToolAvailability } from "./registry";
 
 const AVAILABILITY: Record<string, { a: ToolAvailability; note: string }> = {
   web_search: { a: "provider", note: "Runs through the configured search provider (Tavily key, or the keyless Wikipedia fallback). Coverage depends on that provider." },
-  fetch_url: { a: "network-limited", note: "A page can only read origins that allow cross-origin requests. Pages that block CORS fail here; opt in to the reader proxy in Settings to route around it." },
+  fetch_url: { a: "network-limited", note: "Browser-side reads depend on CORS or the optional reader proxy. Eligible signed-in background runs can read public HTTPS pages through the Cloudflare worker; private/local hosts and IP literals remain blocked." },
   repo_search: { a: "native", note: "Searches the index stored in this browser — no network call." },
   repo_read_file: { a: "native", note: "Reads through the GitHub contents API with a token you supply." },
   repo_tree: { a: "native", note: "Uses the tree already fetched for this repository." },
