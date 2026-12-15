@@ -302,7 +302,7 @@ async function enqueueRemoteGraph(run: Run, graph: Graph): Promise<Run | null> {
   };
   update("runs", run.id, queued);
   await flushBackgroundLink();
-  resumeBackgroundRuns();
+  // The caller attaches any conversation message before starting the poller.
   return queued;
 }
 
@@ -341,7 +341,9 @@ export function startRun(projectId: string, objective: string): string {
   const graph = graphOf(projectId);
   const run = createRun(projectId, objective, graph);
   update("runs", run.id, run);
-  void dispatchRun(run, graph).catch((error) => toast(error instanceof Error ? error.message : "Could not start run", "error"));
+  void dispatchRun(run, graph)
+    .then(() => resumeBackgroundRuns())
+    .catch((error) => toast(error instanceof Error ? error.message : "Could not start run", "error"));
   return run.id;
 }
 
