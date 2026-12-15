@@ -695,67 +695,86 @@ async function handleAgentRequest(request, env, url, method, isService) {
         now
       ).run();
       
-      // Insert tasks
+      // Keep task and agent primary keys unique across every run. The D1 schema
+      // uses globally unique IDs, while clients naturally reuse local IDs such as
+      // "task-1" and "agent-1" for each new run.
       const tasks = body.tasks && Array.isArray(body.tasks) ? body.tasks : [{
-        id: 'task-1',
-        agentId: 'agent-1',
+        id: "task-1",
+        agentId: "agent-1",
         objective: body.objective,
-        description: body.description || '',
-        instructions: body.instructions || '',
-        constraints: body.constraints || '',
-        outputFormat: body.outputFormat || 'Provide a clear, concise response.',
+        description: body.description || "",
+        instructions: body.instructions || "",
+        constraints: body.constraints || "",
+        outputFormat: body.outputFormat || "Provide a clear, concise response.",
         dependsOn: [],
       }];
-      
-      for (const task of tasks) {
+      if (!tasks.length || tasks.length > 20) {
+        throw new HttpError(400, "A run must contain between 1 and 20 tasks.");
+      }
+
+      const agents = body.agents && typeof body.agents === "object" && !Array.isArray(body.agents)
+        ? { ...body.agents } : {};
+      if (body.agent && typeof body.agent === "object" && !Array.isArray(body.agent)) agents["agent-1"] = body.agent;
+      if (!agents["agent-1"]) {
+        agents["agent-1"] = {
+          id: "agent-1",
+          name: body.agentName || "Server Agent",
+          role: body.agentRole || "autonomous agent",
+          description: body.agentDescription || "",
+          model: body.agentModel || "gpt-4o",
+          providerId: body.agentProviderId || "miarouter",
+          tools: [],
+        };
+      }
+      const storedAgentIds = new Map(
+        Object.keys(agents).map((localId) => [localId, `${runId}:${localId.slice(0, 120)}`]),
+      );
+      const storedTaskIds = new Map();
+      for (let index = 0; index < tasks.length; index++) {
+        const task = tasks[index] || {};
+        const localId = String(task.id || `task-${index + 1}`).slice(0, 120);
+        if (storedTaskIds.has(localId)) throw new HttpError(400, "Task IDs must be unique within a run.");
+        storedTaskIds.set(localId, `${runId}:${localId}`);
+      }
+
+      for (let index = 0; index < tasks.length; index++) {
+        const task = tasks[index] || {};
+        const localId = String(task.id || `task-${index + 1}`).slice(0, 120);
+        const localAgentId = String(task.agentId || "agent-1");
+        const dependencies = Array.isArray(task.dependsOn) ? task.dependsOn : [];
         await db.prepare(`
           INSERT INTO tasks (id, run_id, agent_id, objective, description, instructions, constraints, output_format, depends_on, status, created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)
         `).bind(
-          task.id || `task-${tasks.indexOf(task) + 1}`,
+          storedTaskIds.get(localId),
           runId,
-          task.agentId || 'agent-1',
-          task.objective || body.objective,
-          task.description || '',
-          task.instructions || '',
-          task.constraints || body.constraints || '',
-          task.outputFormat || body.outputFormat || 'Provide a clear, concise response.',
-          JSON.stringify(task.dependsOn || []),
+          storedAgentIds.get(localAgentId) || `${runId}:${localAgentId.slice(0, 120)}`,
+          String(task.objective || body.objective).slice(0, 20_000),
+          String(task.description || "").slice(0, 2_000),
+          String(task.instructions || "").slice(0, 40_000),
+          String(task.constraints || body.constraints || "").slice(0, 10_000),
+          String(task.outputFormat || body.outputFormat || "Provide a clear, concise response.").slice(0, 2_000),
+          JSON.stringify(dependencies.map((id) => storedTaskIds.get(String(id)) || `${runId}:${String(id).slice(0, 120)}`)),
           now
         ).run();
       }
-      
-      // Insert agents
-      const agents = body.agents || {};
-      if (body.agent) agents['agent-1'] = body.agent;
-      if (!agents['agent-1']) {
-        agents['agent-1'] = {
-          id: 'agent-1',
-          name: body.agentName || 'Server Agent',
-          role: body.agentRole || 'autonomous agent',
-          description: body.agentDescription || '',
-          model: body.agentModel || 'gpt-4o',
-          providerId: body.agentProviderId || 'miarouter',
-          tools: [],
-        };
-      }
-      
+
       for (const [agentId, agent] of Object.entries(agents)) {
         await db.prepare(`
-          INSERT OR REPLACE INTO agents (id, run_id, name, role, description, model, provider_id, tools)
+          INSERT INTO agents (id, run_id, name, role, description, model, provider_id, tools)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         `).bind(
-          agentId,
+          storedAgentIds.get(agentId),
           runId,
-          agent.name || 'Agent',
-          agent.role || '',
-          agent.description || '',
-          agent.model || 'gpt-4o',
-          agent.providerId || 'miarouter',
-          JSON.stringify(agent.tools || [])
+          String(agent.name || "Agent").slice(0, 120),
+          String(agent.role || "").slice(0, 300),
+          String(agent.description || "").slice(0, 2_000),
+          String(agent.model || "gpt-4o").slice(0, 200),
+          String(agent.providerId || "miarouter").slice(0, 120),
+          JSON.stringify(Array.isArray(agent.tools) ? agent.tools.slice(0, 100) : [])
         ).run();
       }
-      
+
       // Cloudflare Queue producers expose send(), not Array.push().
       // The scheduled sweep remains a durable fallback if delivery is unavailable.
       if (env.AGENT_RUN_QUEUE?.send) {
