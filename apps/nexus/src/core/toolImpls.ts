@@ -26,17 +26,38 @@ const need = (name: string, value: string | undefined): string => {
 
 async function getJson<T>(url: string, init: RequestInit = {}, timeoutMs = 20_000): Promise<T> {
   const ac = new AbortController();
-  const t = setTimeout(() => ac.abort(), timeoutMs);
+  let timedOut = false;
+  const t = setTimeout(() => { timedOut = true; ac.abort(); }, timeoutMs);
+  const external = init.signal;
+  const onAbort = () => ac.abort();
+  // The caller's signal has to reach the fetch: the run's Cancel aborts
+  // through it, and it was being dropped, so an aborted run still waited out
+  // every provider request.
+  external?.addEventListener("abort", onAbort, { once: true });
+  if (external?.aborted) ac.abort();
   try {
     const res = await fetch(url, { ...init, signal: ac.signal });
     if (!res.ok) throw new ApiError("server", `${new URL(url).host} answered ${res.status}. ${res.status === 401 || res.status === 403 ? "Check the key or its scope." : ""}`.trim());
-    return (await res.json()) as T;
+    const text = await res.text();
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      // A 200 that is HTML (captive portal, error page) must not surface as a
+      // bare SyntaxError about "<" — say what the host actually sent.
+      throw new ApiError("server", `${new URL(url).host} answered HTTP ${res.status} with a non-JSON body (${text.length} bytes).`);
+    }
   } catch (e) {
+    if (e instanceof ApiError) throw e;
+    if (external?.aborted) throw new ApiError("aborted", "Aborted");
+    if (timedOut) throw new ApiError("timeout", `Timed out after ${Math.round(timeoutMs / 1000)}s`);
     const msg = (e as Error).message;
     if (/Failed to fetch|NetworkError|load failed/i.test(msg))
       throw new ApiError("network", `${new URL(url).host} did not allow this page to call it (CORS or offline). Connect it through a proxy, or enable the reader proxy in Settings.`);
     throw e;
-  } finally { clearTimeout(t); }
+  } finally {
+    clearTimeout(t);
+    external?.removeEventListener("abort", onAbort);
+  }
 }
 
 /* ------------------------------- attachment helpers ------------------------ */
@@ -488,7 +509,13 @@ export function libraryToolDefs(): ToolDef[] {
         const where = s(a.where);
         let filtered = data;
         if (where) {
-          const [col, val] = where.split("=").map((x) => x.trim());
+          const eq = where.indexOf("=");
+          // A filter without "=" used to reach `val.toLowerCase()` as undefined
+          // and die with a raw TypeError; split on the first "=" so values may
+          // contain "=" too.
+          if (eq < 0) throw new ApiError("invalid_config", `Use where like “column=value” — got “${where}”.`);
+          const col = where.slice(0, eq).trim();
+          const val = where.slice(eq + 1).trim();
           const idx = head.findIndex((h) => h.trim().toLowerCase() === col.toLowerCase());
           if (idx < 0) throw new ApiError("invalid_config", `No column “${col}”. Columns: ${head.join(", ")}.`);
           filtered = data.filter((r) => (r[idx] ?? "").toLowerCase().includes(val.toLowerCase()));

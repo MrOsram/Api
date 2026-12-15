@@ -140,9 +140,12 @@ function SkillCard({ s }: { s: Skill }) {
   const [running, setRunning] = useState(false);
   const [refName, setRefName] = useState(m.references[0]?.name ?? "");
   const pid = useStore((x) => x.settings.activeProjectId);
-  const agents = useStore((x) => x.agents);
   const project = useStore((x) => x.projects[pid]);
-  const assignedTo = Object.values(agents).filter((a) => a.skillIds.includes(s.id)).map((a) => a.name);
+  // Only this project's agents: the assign button and Run steps are both
+  // scoped to pid, so an agent from another project must neither be shown as
+  // assigned here nor be handed the run (its permissions would gate a run
+  // that belongs to this project).
+  const assignedTo = Object.values(agentsAll).filter((a) => a.projectId === pid && a.skillIds.includes(s.id)).map((a) => a.name);
   const toggleEnabled = () => update("skills", s.id, (old) => ({ ...old!, meta: { ...m, enabled: !m.enabled } }));
   const ref = m.references.find((r) => r.name === refName);
   return (
@@ -169,7 +172,7 @@ function SkillCard({ s }: { s: Skill }) {
         <Btn s="sm" onClick={() => setOpen(open === "ref" ? null : "ref")}>{t("References")} ({m.references.length})</Btn>
         <Btn s="sm" onClick={() => setOpen(open === "exec" ? null : "exec")}>{t("Steps")} ({m.execution.length})</Btn>
         <Btn s="sm" onClick={() => {
-          const list = Object.values(agents).filter((a) => a.projectId === pid);
+          const list = Object.values(agentsAll).filter((a) => a.projectId === pid);
           const all = list.every((a) => a.skillIds.includes(s.id));
           list.forEach((a) => updateAgent(a.id, { skillIds: all ? a.skillIds.filter((x) => x !== s.id) : [...new Set([...a.skillIds, s.id])] }));
           if (project) updateProject(pid, { skillIds: all ? project.skillIds.filter((x) => x !== s.id) : [...new Set([...project.skillIds, s.id])] });
@@ -206,7 +209,7 @@ function SkillCard({ s }: { s: Skill }) {
             <div className="flex flex-wrap gap-1.5 pt-1">
               <Btn s="sm" v="primary" disabled={running || !m.enabled} onClick={async () => {
                 setRunning(true);
-                const agents = Object.values(agentsAll).filter((a) => a.skillIds.includes(s.id));
+                const agents = Object.values(agentsAll).filter((a) => a.projectId === pid && a.skillIds.includes(s.id));
                 const res = await runSkill({ skill: s, agent: agents[0] ?? null, projectId: pid, onStep: (r) => setSteps((prev) => [...(prev ?? []).filter((x) => x.name !== r.name), r]) });
                 setSteps(res.steps);
                 setRunning(false);
