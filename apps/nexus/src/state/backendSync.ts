@@ -169,10 +169,12 @@ export function beginWorkspaceSync(base: string, token: string, version: number)
       } else status("error", error instanceof Error ? error.message : String(error));
     } finally { polling = false; }
   };
+  const browserWindow = typeof window !== "undefined" ? window : undefined;
+  const browserDocument = typeof document !== "undefined" ? document : undefined;
   const wake = () => { if (active && !saving && !polling) void poll(); };
-  const onVisibility = () => { if (document.visibilityState === "visible") wake(); };
-  window.addEventListener("online", wake);
-  document.addEventListener("visibilitychange", onVisibility);
+  const onVisibility = () => { if (browserDocument?.visibilityState === "visible") wake(); };
+  browserWindow?.addEventListener("online", wake);
+  browserDocument?.addEventListener("visibilitychange", onVisibility);
   const pollTimer = setInterval(() => { void poll(); }, 20_000);
 
   function stop() {
@@ -181,8 +183,8 @@ export function beginWorkspaceSync(base: string, token: string, version: number)
     clearPending();
     clearTimeout(retryTimer);
     clearInterval(pollTimer);
-    window.removeEventListener("online", wake);
-    document.removeEventListener("visibilitychange", onVisibility);
+    browserWindow?.removeEventListener("online", wake);
+    browserDocument?.removeEventListener("visibilitychange", onVisibility);
     unsubscribe();
     if (stopCurrent === stop) stopCurrent = undefined;
     remoteVersion = undefined;
