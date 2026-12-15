@@ -804,7 +804,7 @@ export default {
       const method = request.method;
       if (url.pathname === "/health" && method === "GET") return json({
         ok: !!env.DB,
-        service: "aroman",
+        service: "aroman-cloudflare-backend",
         hasD1: !!env.DB,
         hasAssets: !!env.ASSETS,
         hasAgentQueue: !!env.AGENT_RUN_QUEUE,

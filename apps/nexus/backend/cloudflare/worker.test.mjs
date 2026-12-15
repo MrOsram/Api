@@ -173,7 +173,7 @@ const req = (path, { method = "GET", token, body, origin = "https://aroman.altio
     const health = await worker.fetch(req("/health"), bindings);
     assert.equal(health.status, 200);
     assert.deepEqual(await health.json(), {
-      ok: true, service: "aroman", hasD1: true, hasAssets: false,
+      ok: true, service: "aroman-cloudflare-backend", hasD1: true, hasAssets: false,
       hasAgentQueue: false, hasJobsQueue: true,
     });
     assert.equal(health.headers.get("access-control-allow-origin"), "https://aroman.altiora-ir.workers.dev");
