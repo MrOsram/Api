@@ -26,6 +26,18 @@ class MemoryD1 {
         if (sql.includes("SELECT version FROM workspaces")) return db.workspaces.has(a[0]) ? { version: db.workspaces.get(a[0]).version } : null;
         if (sql.includes("SELECT workspace_json,version FROM workspaces")) return db.workspaces.get(a[0]) || null;
         if (sql.includes("SELECT base_url,protocol,key_iv,key_ciphertext FROM providers")) return db.providers.get(`${a[0]}:${a[1]}`) || null;
+        if (sql.includes("SELECT id,status FROM runs WHERE id = ? AND owner_id = ?")) {
+          const row = db.runs.get(a[0]);
+          return row?.owner_id === a[1] ? { id: row.id, status: row.status } : null;
+        }
+        if (sql.includes("SELECT id,status FROM runs WHERE id = ?")) {
+          const row = db.runs.get(a[0]);
+          return row ? { id: row.id, status: row.status } : null;
+        }
+        if (sql.includes("SELECT status FROM runs WHERE id=?")) {
+          const row = db.runs.get(a[0]);
+          return row ? { status: row.status } : null;
+        }
         if (sql.includes("SELECT * FROM runs WHERE id = ? AND owner_id = ?")) {
           const row = db.runs.get(a[0]);
           return row?.owner_id === a[1] ? row : null;
@@ -65,21 +77,41 @@ class MemoryD1 {
           db.workspaces.set(a[1], { ...old, workspace_json: a[0] });
           return { meta: { changes: 1 } };
         }
-        if (sql.includes("INSERT INTO tasks")) { db.tasks.push({ id: a[0], run_id: a[1], agent_id: a[2], objective: a[3], depends_on: a[8], status: "queued" }); return { meta: { changes: 1 } }; }
+        if (sql.includes("INSERT INTO tasks")) { db.tasks.push({ id: a[0], run_id: a[1], agent_id: a[2], objective: a[3], description: a[4], instructions: a[5], constraints: a[6], output_format: a[7], depends_on: a[8], status: "queued", attempts: 0, result: null, error: null }); return { meta: { changes: 1 } }; }
         if (sql.includes("INSERT INTO agents")) { db.agents.push({ id: a[0], run_id: a[1], name: a[2], role: a[3], description: a[4], model: a[5], provider_id: a[6], tools: a[7] }); return { meta: { changes: 1 } }; }
         if (sql.includes("INSERT INTO runs")) {
-          db.runs.set(a[0], { id: a[0], owner_id: a[1], project_id: a[2], objective: a[3], description: a[4], instructions: a[5], constraints: a[6], output_format: a[7], webhook_url: a[8], status: "queued", created_at: a[9], started_at: null, completed_at: null, result: null });
+          db.runs.set(a[0], { id: a[0], owner_id: a[1], project_id: a[2], objective: a[3], description: a[4], instructions: a[5], constraints: a[6], output_format: a[7], webhook_url: a[8], status: "queued", created_at: a[9], started_at: null, heartbeat_at: null, completed_at: null, result: null });
           return { meta: { changes: 1 } };
         }
         if (sql.includes("UPDATE runs SET status = 'running'")) {
-          const row = db.runs.get(a[1]);
+          const runId = a.length > 2 ? a[2] : a[1];
+          const row = db.runs.get(runId);
           if (!row || row.status !== "queued") return { meta: { changes: 0 } };
           row.status = "running"; row.started_at = a[0];
+          if (a.length > 2) row.heartbeat_at = a[1];
           return { meta: { changes: 1 } };
         }
-        if (sql.includes("UPDATE runs SET status = ?, result = ?, completed_at = ?")) { const row = db.runs.get(a[3]); if (row) { row.status = a[0]; row.result = a[1]; row.completed_at = a[2]; } return { meta: { changes: row ? 1 : 0 } }; }
+        if (sql.includes("UPDATE runs SET heartbeat_at=?")) {
+          const row = db.runs.get(a[1]); if (row) row.heartbeat_at = a[0];
+          return { meta: { changes: row ? 1 : 0 } };
+        }
+        if (sql.includes("UPDATE runs SET status='cancelled'")) {
+          const row = db.runs.get(a[1]); if (row) { row.status = "cancelled"; row.completed_at = a[0]; row.heartbeat_at = null; }
+          return { meta: { changes: row ? 1 : 0 } };
+        }
+        if (sql.includes("UPDATE runs SET status='queued'")) {
+          const row = db.runs.get(a[0]); if (row?.status === "running") { row.status = "queued"; row.error = a[1] || null; row.heartbeat_at = null; }
+          return { meta: { changes: row?.status === "queued" ? 1 : 0 } };
+        }
+        if (sql.includes("UPDATE runs SET status = ?, result = ?, completed_at = ?")) { const row = db.runs.get(a[3]); if (row) { row.status = a[0]; row.result = a[1]; row.completed_at = a[2]; row.heartbeat_at = null; } return { meta: { changes: row ? 1 : 0 } }; }
         if (sql.includes("UPDATE runs SET status = ?")) { const row = db.runs.get(a[2]); if (row) { row.status = a[0]; row.started_at = a[1]; } return { meta: { changes: row ? 1 : 0 } }; }
         if (sql.includes("UPDATE runs SET result = ? WHERE id = ?")) { const row = db.runs.get(a[1]); if (row) row.result = a[0]; return { meta: { changes: row ? 1 : 0 } }; }
+        if (sql.includes("UPDATE tasks SET status='running'")) { const row = db.tasks.find((t) => t.id === a[0]); if (row) { row.status = "running"; row.attempts = (row.attempts || 0) + 1; row.error = null; } return { meta: { changes: row ? 1 : 0 } }; }
+        if (sql.includes("UPDATE tasks SET status='queued'")) { const rows = db.tasks.filter((t) => t.run_id === a[0] && t.status === "running"); rows.forEach((row) => { row.status = "queued"; row.error = null; }); return { meta: { changes: rows.length } }; }
+        if (sql.includes("UPDATE tasks SET status='cancelled'")) { const rows = db.tasks.filter((t) => t.run_id === a[1] && ["queued", "running"].includes(t.status)); rows.forEach((row) => { row.status = "cancelled"; }); return { meta: { changes: rows.length } }; }
+        if (sql.includes("UPDATE tasks SET status='skipped'")) { const row = db.tasks.find((t) => t.id === a[2]); if (row) { row.status = "skipped"; row.error = a[0]; row.completed_at = a[1]; } return { meta: { changes: row ? 1 : 0 } }; }
+        if (sql.includes("UPDATE tasks SET status='completed'")) { const row = db.tasks.find((t) => t.id === a[2]); if (row) { row.status = "completed"; row.result = a[0]; row.completed_at = a[1]; row.error = null; } return { meta: { changes: row ? 1 : 0 } }; }
+        if (sql.includes("UPDATE tasks SET status='failed'")) { const row = db.tasks.find((t) => t.id === a[2]); if (row) { row.status = "failed"; row.error = a[0]; row.completed_at = a[1]; } return { meta: { changes: row ? 1 : 0 } }; }
         if (sql.includes("UPDATE tasks SET status = 'skipped'")) { const row = db.tasks.find((t) => t.id === a[2]); if (row) { row.status = "skipped"; row.error = a[0]; } return { meta: { changes: row ? 1 : 0 } }; }
         if (sql.includes("UPDATE tasks SET status = 'completed'")) { const row = db.tasks.find((t) => t.id === a[2]); if (row) { row.status = "completed"; row.result = a[0]; } return { meta: { changes: row ? 1 : 0 } }; }
         if (sql.includes("UPDATE tasks SET status = 'failed'")) { const row = db.tasks.find((t) => t.id === a[2]); if (row) { row.status = "failed"; row.error = a[0]; } return { meta: { changes: row ? 1 : 0 } }; }
@@ -119,6 +151,7 @@ class MemoryD1 {
           db.accounts.push({ id: a[0], email: a[1], password_salt: a[2], password_hash: a[3], created_at: a[4] });
           return { meta: { changes: 1 } };
         }
+        if (sql.includes("INSERT INTO run_events")) { db.events.push({ id: db.events.length + 1, run_id: a[0], type: a[1], text: a[2], task_id: a[3], created_at: a[4] }); return { meta: { changes: 1 } }; }
         if (sql.includes("INSERT INTO sessions")) { db.sessions.push({ tokenHash: a[0], accountId: a[1], expiresAt: a[2] }); return { meta: { changes: 1 } }; }
         if (sql.includes("DELETE FROM sessions")) { const before = db.sessions.length; db.sessions = db.sessions.filter((x) => x.tokenHash !== a[0]); return { meta: { changes: before - db.sessions.length } }; }
         if (sql.includes("INSERT INTO providers")) {
@@ -144,6 +177,8 @@ class MemoryD1 {
         }
         if (sql.includes("SELECT * FROM runs WHERE owner_id = ? ORDER BY created_at DESC")) return { results: [...db.runs.values()].filter((run) => run.owner_id === a[0]) };
         if (sql.includes("SELECT * FROM runs ORDER BY created_at DESC")) return { results: [...db.runs.values()] };
+        if (sql.includes("SELECT id,type,text,task_id,created_at FROM run_events")) return { results: db.events.filter((event) => event.run_id === a[0] && event.id > a[1]).sort((x, y) => x.id - y.id).slice(0, 200) };
+        if (sql.includes("SELECT id FROM runs WHERE status='running'")) return { results: [...db.runs.values()].filter((run) => run.status === "running" && (run.heartbeat_at || run.started_at || "") < a[0]).map((run) => ({ id: run.id })) };
         if (sql.includes("FROM tasks WHERE run_id = ? AND status = 'queued'")) return { results: db.tasks.filter((t) => t.run_id === a[0] && t.status === "queued") };
         if (sql.includes("FROM agents WHERE run_id = ?")) return { results: db.agents.filter((x) => x.run_id === a[0]) };
         if (sql.includes("SELECT result FROM tasks WHERE run_id = ? AND status = 'completed'")) return { results: db.tasks.filter((t) => t.run_id === a[0] && t.status === "completed") };
