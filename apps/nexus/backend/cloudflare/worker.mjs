@@ -1418,8 +1418,13 @@ export default {
             }
           }
 
+          const latestRunStatus = await db.prepare("SELECT status FROM runs WHERE id=?").bind(run.id).first();
+          if (latestRunStatus?.status === "cancelled") {
+            await db.prepare("UPDATE runs SET heartbeat_at=NULL WHERE id=?").bind(run.id).run();
+            continue;
+          }
           const totalTasks = allTasks.length;
-          const skippedCount = allTasks.filter((task) => task.status === "skipped").length;
+          const skippedCount = [...stateById.values()].filter((status) => status === "skipped").length;
           const newStatus = totalTasks > 0 && completedCount + failedCount + skippedCount === totalTasks && failedCount === 0
             ? "completed"
             : completedCount > 0 ? "partial" : "failed";
