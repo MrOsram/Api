@@ -329,7 +329,7 @@ async function callServerAgentProvider({ providerId, providerConfig, apiKey, age
     ? { model, max_tokens: 4096, system: systemPrompt, messages: [{ role: "user", content: prompt }] }
     : protocol === "openai-responses"
       ? { model, instructions: systemPrompt, input: prompt, max_output_tokens: 4096 }
-      : { model, messages: [{ role: "system", content: systemPrompt }, { role: "user", content: prompt }] };
+      : { model, messages: [{ role: "system", content: systemPrompt }, { role: "user", content: prompt }], max_tokens: 4096 };
 
   const response = await fetch(url, {
     method: "POST",
