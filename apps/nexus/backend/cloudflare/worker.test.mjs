@@ -624,7 +624,7 @@ describe("provider bodies and malformed input", () => {
     assert.deepEqual(result.stats, { total: 3, completed: 2, failed: 0, skipped: 1 });
     const skipped = bindings.DB.tasks.find((task) => task.id === "task-2");
     assert.equal(skipped.status, "skipped");
-    assert.equal(skipped.error, "Dependencies not met: missing-task");
+    assert.equal(skipped.error, "Dependencies did not complete successfully: missing-task");
     const chained = bindings.DB.tasks.find((task) => task.id === "task-3");
     assert.equal(chained.status, "completed", "a task whose dependency completed in the same run is not skipped");
   });
