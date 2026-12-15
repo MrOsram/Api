@@ -1287,6 +1287,8 @@ const fa: Record<string, string> = {
   "CLOUD": "ابر",
   "SYNCING": "همگام‌سازی",
   "SYNCED": "همگام",
+  "CONNECTING": "در حال اتصال",
+  "RECONNECTING": "در حال اتصال مجدد",
   "CONFLICT": "تعارض",
   "OFFLINE": "آفلاین",
   "ATTENTION": "نیازمند بررسی",
