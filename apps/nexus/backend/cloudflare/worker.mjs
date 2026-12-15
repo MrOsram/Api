@@ -1065,6 +1065,7 @@ export default {
           const orderedTasks = [];
           while (pending.length) {
             const readyIndex = pending.findIndex((task) => parseJson(task.depends_on, []).every((dependencyId) => {
+              if (!statusById.has(dependencyId)) return true;
               const state = statusById.get(dependencyId);
               return state === "completed" || state === "failed" || state === "skipped" || state === "cancelled";
             }));
@@ -1072,6 +1073,8 @@ export default {
             orderedTasks.push(pending.splice(readyIndex, 1)[0]);
           }
 
+          const completedResultsById = new Map(allTasks.filter((task) => task.status === "completed")
+            .map((task) => [task.id, parseJson(task.result, {})]));
           const agentsResult = (await db.prepare("SELECT * FROM agents WHERE run_id = ?").bind(runId).all()).results || [];
           const agents = {};
           for (const agentRow of agentsResult) agents[agentRow.id] = { ...agentRow, tools: parseJson(agentRow.tools, []) };
@@ -1115,7 +1118,7 @@ export default {
             // Dependency edges now pass real prerequisite outputs into downstream work.
             const dependencyContext = dependencies.map((dependencyId) => {
               const source = tasksById.get(dependencyId);
-              const saved = parseJson(source?.result, {});
+              const saved = completedResultsById.get(dependencyId) || parseJson(source?.result, {});
               const sourceAgent = agents[source?.agent_id]?.name || source?.agent_id || dependencyId;
               const output = String(saved?.summary || saved?.result || "").slice(0, 12_000);
               return output ? `### ${sourceAgent} — ${source?.objective || dependencyId}\n${output}` : "";
@@ -1150,6 +1153,7 @@ export default {
                   .bind(record, completedAt, task.id).run();
                 await db.prepare("UPDATE runs SET heartbeat_at=? WHERE id=?").bind(completedAt, runId).run();
                 statusById.set(task.id, "completed");
+                completedResultsById.set(task.id, parseJson(record, {}));
                 await addEvent(db, runId, "task_complete", `Task ${task.id} completed`, task.id);
                 completedCount++;
                 lastError = null;
@@ -1265,10 +1269,28 @@ export default {
     const cleanupOnly = event.cron === "0 3 * * *";
 
     if (!cleanupOnly) {
+      // If an isolate was terminated during a provider request, recover stale runs
+      // from their last heartbeat and retain all completed task checkpoints.
+      const staleBefore = new Date(Date.now() - 10 * 60_000).toISOString();
+      const staleRuns = (await db.prepare(
+        "SELECT id FROM runs WHERE status='running' AND COALESCE(heartbeat_at,started_at) < ? ORDER BY COALESCE(heartbeat_at,started_at) ASC LIMIT 10"
+      ).bind(staleBefore).all()).results || [];
+      for (const stale of staleRuns) {
+        const recovered = await db.prepare(
+          "UPDATE runs SET status='queued',error='Recovered after worker interruption; completed task checkpoints were preserved.',heartbeat_at=NULL WHERE id=? AND status='running' AND COALESCE(heartbeat_at,started_at) < ?"
+        ).bind(stale.id, staleBefore).run();
+        if (recovered.meta?.changes) {
+          await db.prepare("UPDATE tasks SET status='queued',error=NULL,completed_at=NULL WHERE run_id=? AND status='running'")
+            .bind(stale.id).run();
+          await addEvent(db, stale.id, "run_recovered", "Recovered after a worker interruption; resuming unfinished tasks.");
+        }
+      }
+
       const runs = (await db.prepare("SELECT id FROM runs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 10").all()).results || [];
       for (const run of runs) {
         console.log("Processing queued run via cron:", run.id);
-        const claimed = await db.prepare("UPDATE runs SET status = 'running', started_at = ? WHERE id = ? AND status = 'queued'").bind(nowIso(), run.id).run();
+        const claimTime = nowIso();
+        const claimed = await db.prepare("UPDATE runs SET status = 'running', started_at = ?, heartbeat_at = ?, error = NULL WHERE id = ? AND status = 'queued'").bind(claimTime, claimTime, run.id).run();
         if (!claimed.meta?.changes) continue;
         try {
           const runData = await db.prepare("SELECT * FROM runs WHERE id = ?").bind(run.id).first();
@@ -1309,25 +1331,64 @@ export default {
 
           let completedCount = allTasks.filter((task) => task.status === 'completed').length;
           let failedCount = allTasks.filter((task) => task.status === 'failed').length;
-          for (const task of tasks) {
+          const taskById = new Map(allTasks.map((task) => [task.id, task]));
+          const stateById = new Map(allTasks.map((task) => [task.id, task.status]));
+          const pendingTasks = [...tasks];
+          const orderedTasks = [];
+          while (pendingTasks.length) {
+            const index = pendingTasks.findIndex((task) => parseJson(task.depends_on, []).every((dependencyId) => {
+              if (!stateById.has(dependencyId)) return true;
+              return ["completed", "failed", "skipped", "cancelled"].includes(stateById.get(dependencyId));
+            }));
+            if (index < 0) break;
+            orderedTasks.push(pendingTasks.splice(index, 1)[0]);
+          }
+          for (const task of pendingTasks) {
+            await db.prepare("UPDATE tasks SET status='failed',error=?,completed_at=? WHERE id=?")
+              .bind("Task dependency graph contains a cycle.", nowIso(), task.id).run();
+            stateById.set(task.id, "failed");
+            failedCount++;
+          }
+          for (const task of orderedTasks) {
+            const liveRun = await db.prepare("SELECT status FROM runs WHERE id=?").bind(run.id).first();
+            if (!liveRun || liveRun.status === "cancelled") break;
+            const dependencies = parseJson(task.depends_on, []);
+            if (!dependencies.every((dependencyId) => stateById.get(dependencyId) === "completed")) {
+              await db.prepare("UPDATE tasks SET status='skipped',error=?,completed_at=? WHERE id=?")
+                .bind(`Dependencies did not complete successfully: ${dependencies.join(", ")}`, nowIso(), task.id).run();
+              stateById.set(task.id, "skipped");
+              continue;
+            }
+            await db.prepare("UPDATE runs SET heartbeat_at=? WHERE id=?").bind(nowIso(), run.id).run();
+            await db.prepare("UPDATE tasks SET status='running',attempts=COALESCE(attempts,0)+1,error=NULL WHERE id=?").bind(task.id).run();
             try {
-              const agent = agents[task.agent_id] || agents["agent-1"];
+              const agent = agents[task.agent_id] || agents[`${run.id}:agent-1`];
               if (!agent) throw new Error(`Agent not found: ${task.agent_id}`);
               const providerId = agent.provider_id || "miarouter";
               const apiKey = providerKeys[providerId];
               if (!apiKey) throw new Error(`No API key for provider: ${providerId}`);
 
               const systemPrompt = `You are ${agent.name}, a ${agent.role || "helpful assistant"}.\n${agent.description || ""}\n${task.objective || ""}\n${task.instructions || ""}\n${task.constraints ? "Constraints: " + task.constraints : ""}\nOutput format: ${task.output_format || "Provide a clear, concise response."}`;
+              const dependencyContext = dependencies.map((dependencyId) => {
+                const source = taskById.get(dependencyId);
+                const stored = parseJson(source?.result, {});
+                const output = String(stored?.summary || stored?.result || "").slice(0, 12_000);
+                return output ? `### ${source?.objective || dependencyId}\n${output}` : "";
+              }).filter(Boolean).join("\n\n");
+              const objective = [task.objective || task.description || "Execute this task.",
+                dependencyContext ? `\n\n## Completed prerequisite-agent results\n${dependencyContext}` : ""].join("");
               const text = await callServerAgentProvider({
-                providerId, providerConfig: providerConfigs[providerId], apiKey, agent, systemPrompt,
-                objective: task.objective || task.description || "Execute this task.", env,
+                providerId, providerConfig: providerConfigs[providerId], apiKey, agent, systemPrompt, objective, env,
               });
               await db.prepare("UPDATE tasks SET status = 'completed', result = ?, completed_at = ? WHERE id = ?")
                 .bind(JSON.stringify({ taskId: task.id, agentId: task.agent_id, result: text, summary: text, completedAt: nowIso() }), nowIso(), task.id).run();
+              stateById.set(task.id, "completed");
+              await db.prepare("UPDATE runs SET heartbeat_at=? WHERE id=?").bind(nowIso(), run.id).run();
               completedCount++;
             } catch (err) {
-              await db.prepare("UPDATE tasks SET status = 'failed', error = ? WHERE id = ?")
-                .bind(err.message, task.id).run();
+              await db.prepare("UPDATE tasks SET status = 'failed', error = ?, completed_at = ? WHERE id = ?")
+                .bind(String(err.message || err).slice(0, 1000), nowIso(), task.id).run();
+              stateById.set(task.id, "failed");
               failedCount++;
             }
           }
@@ -1347,11 +1408,12 @@ export default {
             summary,
             stats: { total: totalTasks, completed: completedCount, failed: failedCount },
           });
-          await db.prepare("UPDATE runs SET status = ?, result = ?, completed_at = ? WHERE id = ?")
-            .bind(newStatus, result, nowIso(), run.id).run();
+          const finishedAt = nowIso();
+          await db.prepare("UPDATE runs SET status = ?, result = ?, completed_at = ?, heartbeat_at = NULL WHERE id = ?")
+            .bind(newStatus, result, finishedAt, run.id).run();
         } catch (err) {
           console.error("Error processing run:", err);
-          await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ? WHERE id = ?")
+          await db.prepare("UPDATE runs SET status = 'failed', error = ?, completed_at = ?, heartbeat_at = NULL WHERE id = ?")
             .bind(err.message, nowIso(), run.id).run();
         }
       }
