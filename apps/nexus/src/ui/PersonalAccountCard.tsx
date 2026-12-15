@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getState, saveSecret, useStore } from "../state/store";
+import { getState, saveSecret, type State, useStore } from "../state/store";
 import { translate } from "../core/i18n";
 import { applyWorkspace, beginWorkspaceSync, stopWorkspaceSync, workspaceSnapshot } from "../state/backendSync";
 import { Btn, Card, Field, Input, useT } from "./kit";
@@ -7,6 +7,7 @@ import { accountSessionEventName, anonymousTokenForBackend, backendUrlEventName 
 import { clearAccountSessionToken, readAccountSessionToken, writeAccountSessionToken } from "../state/session";
 
 type Account = { id: string; email: string };
+type WorkspaceSnapshot = { collections: Record<string, unknown>; settings: State["settings"] };
 type RemoteProvider = { id: string; baseUrl: string; protocol: string };
 const URL_KEY = "aroman.backend.url";
 
