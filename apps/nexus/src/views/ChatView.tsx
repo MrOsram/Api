@@ -234,7 +234,7 @@ export function ChatView() {
             {noProv ? (
               <div className="rounded-2xl border border-line bg-panel p-5 text-start shadow-sm shadow-black/5">
                 <div className="mb-1 font-semibold">{t("Add your first provider to start chatting")}</div>
-                <p className="mb-3 text-sm text-muted">{t("OpenAI, Anthropic, Gemini, DeepSeek, Mistral, xAI, Qwen, OpenRouter, MiaRouter, Coarena, local models, or any custom endpoint.")}</p>
+                <p className="mb-3 text-sm text-muted">{t("OpenAI, Anthropic, Gemini, DeepSeek, Mistral, xAI, Qwen, OpenRouter, MiaRouter, Coarena, pirouter, local models, or any custom endpoint.")}</p>
                 <Btn v="primary" icon="plug" onClick={() => patchSettings({ view: "providers" })}>{t("Add provider")}</Btn>
               </div>
             ) : (

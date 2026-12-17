@@ -87,6 +87,8 @@ const jobPresets = {
   miarouter: { apiUrl: "https://miarouter.online/v1/chat/completions", protocol: "openai-chat", modelStyle: "dash" },
   coarena: { apiUrl: "https://coarena.ai/api/v1/chat/completions", protocol: "openai-chat", modelStyle: "dash" },
   "coarena-anthropic": { apiUrl: "https://coarena.ai/api/v1/messages", protocol: "anthropic-messages", modelStyle: "dash" },
+  pirouter: { apiUrl: "https://api.pirouter.ai/v1/chat/completions", protocol: "openai-chat" },
+  "pirouter-anthropic": { apiUrl: "https://api.pirouter.ai/v1/messages", protocol: "anthropic-messages" },
 };
 
 class HttpError extends Error {
@@ -282,7 +284,7 @@ async function registerOrLogin(request, env, registering) {
   return json({ account, token: session, expiresAt: new Date(expiresAt).toISOString() }, registering ? 201 : 200);
 }
 
-const DEFAULT_PROVIDER_HOSTS = new Set(["miarouter.online", "coarena.ai", "api.openai.com", "api.anthropic.com", "generativelanguage.googleapis.com", "api.deepseek.com", "api.mistral.ai", "api.x.ai", "dashscope-intl.aliyuncs.com", "openrouter.ai"]);
+const DEFAULT_PROVIDER_HOSTS = new Set(["miarouter.online", "coarena.ai", "api.openai.com", "api.anthropic.com", "generativelanguage.googleapis.com", "api.deepseek.com", "api.mistral.ai", "api.x.ai", "dashscope-intl.aliyuncs.com", "openrouter.ai", "api.pirouter.ai"]);
 function validateProviderUrl(value, dev = false, env = {}) {
   let url;
   try { url = new URL(value); } catch { throw new HttpError(400, "Provider endpoint must be an absolute HTTPS URL."); }
@@ -303,6 +305,7 @@ function validateProviderUrl(value, dev = false, env = {}) {
 const DEFAULT_AGENT_PROVIDER_CONFIG = Object.freeze({
   miarouter: { baseUrl: "https://miarouter.online/v1", protocol: "openai-chat" },
   coarena: { baseUrl: "https://coarena.ai/api/v1", protocol: "openai-chat" },
+  pirouter: { baseUrl: "https://api.pirouter.ai/v1", protocol: "openai-chat" },
   openai: { baseUrl: "https://api.openai.com/v1", protocol: "openai-responses" },
   anthropic: { baseUrl: "https://api.anthropic.com", protocol: "anthropic-messages" },
 });

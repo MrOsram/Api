@@ -80,6 +80,7 @@ const SERVER_PROVIDERS = {
   miarouter: { apiUrl: 'https://miarouter.online/v1/chat/completions', protocol: 'openai-chat', modelStyle: 'dash' },
   coarena: { apiUrl: 'https://coarena.ai/api/v1/chat/completions', protocol: 'openai-chat', modelStyle: 'dash' },
   'coarena-anthropic': { apiUrl: 'https://coarena.ai/api/v1/messages', protocol: 'anthropic-messages', modelStyle: 'dash' },
+  pirouter: { apiUrl: 'https://api.pirouter.ai/v1/chat/completions', protocol: 'openai-chat' },
 };
 
 // Simple agent execution on server
@@ -190,10 +191,11 @@ async function executeRun(runningRun) {
     const providerKeys = {
       miarouter: serverConfig.miarouterApiKey || process.env.MIAROUTER_API_KEY || '',
       coarena: serverConfig.coarenaApiKey || process.env.COARENA_API_KEY || '',
+      pirouter: serverConfig.pirouterApiKey || process.env.PIROUTER_API_KEY || '',
     };
     
-    if (!providerKeys.miarouter && !providerKeys.coarena) {
-      throw new Error('No provider API keys configured on server. Use POST /v1/server/config to set miarouterApiKey or coarenaApiKey, or set environment variables.');
+    if (!providerKeys.miarouter && !providerKeys.coarena && !providerKeys.pirouter) {
+      throw new Error('No provider API keys configured on server. Use POST /v1/server/config to set miarouterApiKey, coarenaApiKey or pirouterApiKey, or set environment variables.');
     }
     
     // Build agent lookup from run data
@@ -797,6 +799,8 @@ const server = http.createServer(async (req, res) => {
         miarouter: { apiUrl: 'https://miarouter.online/v1/chat/completions', protocol: 'openai-chat', modelStyle: 'dash' },
         coarena: { apiUrl: 'https://coarena.ai/api/v1/chat/completions', protocol: 'openai-chat', modelStyle: 'dash' },
         'coarena-anthropic': { apiUrl: 'https://coarena.ai/api/v1/messages', protocol: 'anthropic-messages', modelStyle: 'dash' },
+        pirouter: { apiUrl: 'https://api.pirouter.ai/v1/chat/completions', protocol: 'openai-chat' },
+        'pirouter-anthropic': { apiUrl: 'https://api.pirouter.ai/v1/messages', protocol: 'anthropic-messages' },
       };
       const preset = providers[input.provider];
       if ((typeof input.apiUrl !== 'string' && !preset) || typeof input.apiKey !== 'string' || typeof input.model !== 'string' || !Array.isArray(input.messages) || input.messages.length < 1) return reply(400, { error: 'Expected apiUrl (or supported provider), apiKey, model, and at least one message.' });

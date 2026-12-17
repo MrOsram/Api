@@ -20,6 +20,7 @@ Built-in provider hosts currently allowlisted in `wrangler.toml`:
 - `api.deepseek.com`, `api.mistral.ai`, `api.x.ai`
 - `dashscope-intl.aliyuncs.com` (Qwen / DashScope)
 - `openrouter.ai`
+- `api.pirouter.ai` (pirouter)
 
 Custom provider hosts must be added as exact hostnames to `PROVIDER_HOST_ALLOWLIST` after operator review. When that variable is set, it is the explicit allowlist for the deployment; include every built-in host that should remain available.
 

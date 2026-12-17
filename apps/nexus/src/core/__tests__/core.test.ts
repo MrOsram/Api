@@ -133,11 +133,42 @@ describe("router", () => {
 describe("provider catalog & adapters", () => {
   it("registers all required providers", () => {
     const ids = PRESETS.map((p) => p.id);
-    for (const id of ["openai", "anthropic", "gemini", "deepseek", "mistral", "xai", "qwen", "openrouter", "miarouter", "coarena", "coarena-anthropic", "openai-compat", "anthropic-compat", "custom"]) expect(ids).toContain(id);
+    for (const id of ["openai", "anthropic", "gemini", "deepseek", "mistral", "xai", "qwen", "openrouter", "miarouter", "coarena", "coarena-anthropic", "pirouter", "pirouter-anthropic", "openai-compat", "anthropic-compat", "custom"]) expect(ids).toContain(id);
     expect(presetById("coarena")!.baseUrl).toBe("https://coarena.ai/api/v1");
     expect(presetById("coarena-anthropic")!.baseUrl).toBe("https://coarena.ai/api");
     expect(presetById("miarouter")!.baseUrl).toBe("https://miarouter.online/v1");
+    expect(presetById("pirouter")!.baseUrl).toBe("https://api.pirouter.ai/v1");
+    expect(presetById("pirouter-anthropic")!.baseUrl).toBe("https://api.pirouter.ai");
     expect(presetById("coarena")!.policyNotice).toMatch(/stores/);
+  });
+  it("seeds pirouter's public catalog on both protocol presets", () => {
+    const seeded = seedModels("pirouter", "p");
+    const ids = seeded.map((m) => m.id);
+    for (const id of ["openai/gpt-6.3-astra", "openai/gpt-6.3-astra-free", "openai/gpt-6.2-astra", "openai/gpt-6.2-sol", "anthropic/claude-opus-5.5", "anthropic/claude-fable-5.1", "google/gemini-4-neon", "deepseek/deepseek-v4.1-flash", "openai/gpt-image-2"]) expect(ids).toContain(id);
+    const astra = seeded.find((m) => m.id === "openai/gpt-6.3-astra")!;
+    expect(astra.contextWindow).toBe(1_050_000);
+    expect(astra.maxOutput).toBe(128_000);
+    expect(astra.priceIn).toBe(8);
+    expect(astra.priceOut).toBe(40);
+    expect(astra.efforts).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(astra.caps).toMatchObject({ streaming: true, tools: true, structured: true, imageInput: true, reasoning: true });
+    expect(seeded.find((m) => m.id === "openai/gpt-6.3-astra-free")).toMatchObject({ priceIn: 0, priceOut: 0, tier: 4 });
+    expect(seeded.find((m) => m.id === "openai/gpt-image-2")).toMatchObject({ kind: "image" });
+    // vendor-qualified ids keep their prefix and dots on the wire
+    const conn = newConn("pirouter", "p");
+    expect(conn.protocol).toBe("openai-chat");
+    expect(conn.auth).toBe("bearer");
+    expect(joinUrl(conn.baseUrl, conn.endpoints.chat)).toBe("https://api.pirouter.ai/v1/chat/completions");
+    expect(joinUrl(conn.baseUrl, conn.endpoints.models)).toBe("https://api.pirouter.ai/v1/models");
+    expect(wireId(conn, "anthropic/claude-opus-5.5")).toBe("anthropic/claude-opus-5.5");
+    // native Anthropic preset: bare host, /v1/messages, x-api-key, shared claude seeds
+    const ant = newConn("pirouter-anthropic", "pa");
+    expect(ant.protocol).toBe("anthropic-messages");
+    expect(ant.auth).toBe("x-api-key");
+    expect(ant.headers["anthropic-version"]).toBe("2023-06-01");
+    expect(joinUrl(ant.baseUrl, ant.endpoints.messages)).toBe("https://api.pirouter.ai/v1/messages");
+    expect(joinUrl(ant.baseUrl, ant.endpoints.models)).toBe("https://api.pirouter.ai/v1/models");
+    expect(seedModels("pirouter-anthropic", "pa").map((m) => m.id)).toEqual(["anthropic/claude-fable-5.1", "anthropic/claude-opus-5.5", "anthropic/claude-sonnet-5.5"]);
   });
   it("includes gpt-6.3-astra on MiaRouter with gateway-safe chat metadata", () => {
     const m = seedModels("miarouter", "mia").find((x) => x.id === "gpt-6.3-astra")!;
@@ -256,6 +287,44 @@ describe("adapters with mocked network (not a real provider)", () => {
     expect(body.max_tokens).toBe(1000);
     expect(result.text).toBe("MiaRouter Astra reply");
     expect(result.protocolUsed).toBe("openai-chat");
+  });
+
+  it("calls pirouter's OpenAI-compatible route with the vendor-qualified model id intact", async () => {
+    let url = "", body: any, headers: HeadersInit | undefined;
+    vi.stubGlobal("fetch", vi.fn(async (u: string, init: RequestInit) => {
+      url = u; body = JSON.parse(init.body as string); headers = init.headers;
+      return new Response(JSON.stringify({ model: "openai/gpt-6.3-astra", choices: [{ message: { content: "pi reply" }, finish_reason: "stop" }], usage: { prompt_tokens: 7, completion_tokens: 2 } }), { status: 200 });
+    }));
+    const conn = newConn("pirouter", "pi");
+    const model = seedModels("pirouter", "pi").find((m) => m.id === "openai/gpt-6.3-astra")!;
+    const result = await chat({ conn, apiKey: "pi-test-key", model, messages: [{ role: "user", content: "hello" }], reasoning: "high", maxOutput: 1000 });
+    expect(url).toBe("https://api.pirouter.ai/v1/chat/completions");
+    expect((headers as Record<string, string>).Authorization).toBe("Bearer pi-test-key");
+    expect(body.model).toBe("openai/gpt-6.3-astra");
+    expect(body.reasoning_effort).toBe("high");
+    expect(body.max_tokens).toBe(1000);
+    expect(result.text).toBe("pi reply");
+    expect(result.protocolUsed).toBe("openai-chat");
+  });
+
+  it("reads pirouter's catalog: name, per-token prices, efforts and the $0 free tier", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ data: [
+      { id: "openai/gpt-6.2-sol", name: "openai: GPT-6.2 Sol", context_length: 1_050_000, top_provider: { max_completion_tokens: 128_000 }, pricing: { prompt: "0.000002", completion: "0.00001", input_cache_read: "0.0000001" }, supported_parameters: ["tools", "response_format", "reasoning"], reasoning: { supported_efforts: ["max", "high", "low"] } },
+      { id: "openai/gpt-6.3-astra-free", name: "openai: GPT-6.3 Astra (Free)", pricing: { prompt: "0.000008", completion: "0.00004" } },
+    ] }), { status: 200, headers: { "content-type": "application/json" } })));
+    const live = await listModels(newConn("pirouter", "pi"), "k");
+    const sol = live.find((m) => m.id === "openai/gpt-6.2-sol")!;
+    expect(sol.name).toBe("openai: GPT-6.2 Sol");
+    expect(sol.contextWindow).toBe(1_050_000);
+    expect(sol.maxOutput).toBe(128_000);
+    expect(sol.priceIn).toBe(2);
+    expect(sol.priceOut).toBe(10);
+    expect(sol.priceCached!).toBeCloseTo(0.1, 9);
+    expect(sol.efforts).toEqual(["low", "high", "max"]); // ascending, gateway order dropped
+    expect(sol.caps).toMatchObject({ tools: true, structured: true, reasoning: true });
+    const free = live.find((m) => m.id === "openai/gpt-6.3-astra-free")!;
+    expect(free.priceIn).toBe(0); // free tier bills at $0, not the catalog's nominal rates
+    expect(free.priceOut).toBe(0);
   });
 
   it("falls back from Responses to Chat Completions when the endpoint is missing", async () => {

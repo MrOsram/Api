@@ -953,6 +953,25 @@ describe("server-agent provider connection resolution", () => {
     }, { PROVIDER_HOST_ALLOWLIST: "gateway.example" }).url, "https://gateway.example/v1/chat/completions");
   });
 
+  it("resolves the pirouter aliases and accepts its host on the built-in allowlist", async () => {
+    // built-in alias (no saved connection) uses the OpenAI-compatible route
+    assert.deepEqual(agentProviderEndpoint("pirouter"), { url: "https://api.pirouter.ai/v1/chat/completions", protocol: "openai-chat" });
+    // a saved connection id on the native Anthropic route keeps /v1/messages
+    assert.deepEqual(agentProviderEndpoint("saved-pirouter", {
+      baseUrl: "https://api.pirouter.ai", protocol: "anthropic-messages",
+    }), { url: "https://api.pirouter.ai/v1/messages", protocol: "anthropic-messages" });
+    // without PROVIDER_HOST_ALLOWLIST the built-in default set still approves the host
+    assert.equal(agentProviderEndpoint("pirouter", undefined, {}).url, "https://api.pirouter.ai/v1/chat/completions");
+
+    // the job preset accepts provider "pirouter" with no apiUrl (202, not the 400 for an unknown provider)
+    const bindings = env();
+    const register = await worker.fetch(req("/v1/auth/register", { method: "POST", body: { email: "pirouter-jobs@example.com", password: "a-strong-personal-password" } }), bindings);
+    const token = (await register.json()).token;
+    const response = await worker.fetch(req("/v1/jobs", { method: "POST", token, body: { provider: "pirouter", apiKey: "pi-job-key", model: "openai/gpt-6.3-astra", messages: [{ role: "user", content: "hello" }] } }), bindings);
+    assert.equal(response.status, 202);
+    assert.equal(bindings.DB.jobs.get((await response.json()).id).input_json.startsWith("aroman-encrypted:v1:"), true);
+  });
+
   it("runs a queued task with the signed-in account's encrypted key and saved endpoint", async (t) => {
     const originalFetch = globalThis.fetch;
     t.after(() => { globalThis.fetch = originalFetch; });
