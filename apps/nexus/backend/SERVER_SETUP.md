@@ -6,7 +6,7 @@ This backend enables autonomous agent execution that continues even when clients
 
 - **Independent Execution**: Agent runs execute on the server without client connection
 - **Persistence**: Run state persists across server restarts
-- **Multiple Providers**: Support for MiaRouter, Coarena, and compatible OpenAI endpoints
+- **Multiple Providers**: Support for MiaRouter, Coarena, pirouter, and compatible OpenAI endpoints
 - **Configuration**: API keys managed via API or environment variables
 - **Status Tracking**: Real-time run status and events
 
@@ -53,7 +53,8 @@ Content-Type: application/json
 
 {
   "miarouterApiKey": "sk-...",
-  "coarenaApiKey": "sk-..."
+  "coarenaApiKey": "sk-...",
+  "pirouterApiKey": "pi-..."
 }
 ```
 
@@ -111,7 +112,7 @@ Server (Node.js)
     | Call provider API
     | Store results
     v
-Provider (MiaRouter/Coarena)
+Provider (MiaRouter/Coarena/pirouter)
 ```
 
 ## Limitations

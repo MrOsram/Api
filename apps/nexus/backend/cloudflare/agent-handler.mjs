@@ -216,6 +216,7 @@ async function callProvider(providerId, apiKey, model, messages, maxOutput) {
   const endpoints = {
     miarouter: 'https://miarouter.online/v1/chat/completions',
     coarena: 'https://coarena.ai/api/v1/chat/completions',
+    pirouter: 'https://api.pirouter.ai/v1/chat/completions',
     openai: 'https://api.openai.com/v1/chat/completions',
     anthropic: 'https://api.anthropic.com/v1/messages',
   };
@@ -358,11 +359,12 @@ async function processRun(runId, env) {
   const providerKeys = {
     miarouter: config.miarouterApiKey || env.MIAROUTER_API_KEY || '',
     coarena: config.coarenaApiKey || env.COARENA_API_KEY || '',
+    pirouter: config.pirouterApiKey || env.PIROUTER_API_KEY || '',
     openai: config.openaiApiKey || env.OPENAI_API_KEY || '',
     anthropic: config.anthropicApiKey || env.ANTHROPIC_API_KEY || '',
   };
   
-  if (!providerKeys.miarouter && !providerKeys.coarena && !providerKeys.openai && !providerKeys.anthropic) {
+  if (!providerKeys.miarouter && !providerKeys.coarena && !providerKeys.pirouter && !providerKeys.openai && !providerKeys.anthropic) {
     await updateRun(db, runId, 'failed', null, 'No provider API keys configured');
     await addEvent(db, runId, 'run_failed', 'No provider API keys configured');
     return;

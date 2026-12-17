@@ -11,6 +11,26 @@ const E_EFF: Effort[] = ["low", "medium", "high", "xhigh", "max"];
 const s = (id: string, name: string, o: Partial<Seed> = {}): Seed => ({ id, name, ...o });
 const fullCaps: ModelCaps = { streaming: true, tools: true, structured: true, imageInput: true, reasoning: true };
 
+/** pirouter catalog seeds, read from the public `GET /v1/models` (no key) on 2026-12-17. Prices are USD per 1M tokens. */
+const PIROUTER_CLAUDE: Seed[] = [
+  s("anthropic/claude-fable-5.1", "Claude Fable 5.1", { contextWindow: 1_000_000, maxOutput: 128_000, priceIn: 10, priceOut: 50, priceCached: 0.25, tier: 4, efforts: E_EFF,
+    caps: { streaming: true, tools: true, reasoning: true, imageInput: true, structured: false }, note: "Thinking is mandatory on this gateway (always on, adaptive)." }),
+  s("anthropic/claude-opus-5.5", "Claude Opus 5.5", { contextWindow: 1_000_000, maxOutput: 128_000, priceIn: 4, priceOut: 20, priceCached: 0.2, tier: 4, efforts: E_EFF,
+    caps: { streaming: true, tools: true, reasoning: true, imageInput: true, structured: false }, note: "Thinking is mandatory on this gateway (always on, adaptive)." }),
+  s("anthropic/claude-sonnet-5.5", "Claude Sonnet 5.5", { contextWindow: 1_000_000, maxOutput: 128_000, priceIn: 2, priceOut: 10, priceCached: 0.1, tier: 3, efforts: E_EFF,
+    caps: { streaming: true, tools: true, reasoning: true, imageInput: true, structured: false } }),
+];
+const PIROUTER_GPT: Seed[] = [
+  s("openai/gpt-6.3-astra", "GPT-6.3 Astra", { contextWindow: 1_050_000, maxOutput: 128_000, priceIn: 8, priceOut: 40, priceCached: 0.4, tier: 4, efforts: E_EFF,
+    caps: { ...fullCaps }, note: "Reasoning is mandatory on this gateway (always on, adaptive)." }),
+  s("openai/gpt-6.3-astra-free", "GPT-6.3 Astra (Free)", { contextWindow: 640_000, maxOutput: 128_000, priceIn: 0, priceOut: 0, tier: 4, efforts: ["low", "medium", "high"],
+    caps: { ...fullCaps }, note: "Limited-time free tier: billed at $0, rate-limited, 512K input (alias gpt-6.3-astra:free). Availability: pirouter.ai/events." }),
+  s("openai/gpt-6.2-astra", "GPT-6.2 Astra", { contextWindow: 1_050_000, maxOutput: 128_000, priceIn: 8, priceOut: 40, priceCached: 0.4, tier: 4, efforts: E_EFF,
+    caps: { ...fullCaps }, note: "Reasoning is mandatory on this gateway (always on, adaptive)." }),
+  s("openai/gpt-6.2-sol", "GPT-6.2 Sol", { contextWindow: 1_050_000, maxOutput: 128_000, priceIn: 2, priceOut: 10, priceCached: 0.1, tier: 3, efforts: E_EFF,
+    caps: { ...fullCaps } }),
+];
+
 export const DEFAULT_ENDPOINTS: Endpoints = { chat: "/chat/completions", responses: "/responses", messages: "/v1/messages", models: "/models" };
 
 export const PRESETS: ProviderPreset[] = [
@@ -122,6 +142,24 @@ export const PRESETS: ProviderPreset[] = [
     headers: { "anthropic-version": "2023-06-01" }, endpoints: { models: "/v1/models" }, docs: "https://coarena.ai/developers",
     policyNotice: "Coarena stores every request and response of its Model API, whatever the client's `store` setting says. Do not send private or confidential data.",
     seed: [s("claude-fable-5", "Claude Fable 5", { tier: 3, caps: { streaming: true } })],
+  },
+  {
+    id: "pirouter", name: "pirouter", baseUrl: "https://api.pirouter.ai/v1", protocol: "openai-chat", auth: "bearer",
+    docs: "https://app.pirouter.ai/sign-in?lang=en",
+    note: "OpenAI-compatible gateway; one key also covers the Anthropic protocol (see the “pirouter (Anthropic)” preset) and /v1/responses. Model IDs are vendor-qualified (openai/gpt-6.3-astra, anthropic/claude-opus-5.5, google/gemini-4-neon); shorter aliases and `:free` free-tier names resolve too. Use “Fetch models” for the live catalog (GET /v1/models needs no key); seed prices come from that public catalog and may drift.",
+    seed: [...PIROUTER_GPT, ...PIROUTER_CLAUDE,
+      s("google/gemini-4-neon", "Gemini 4 Neon", { contextWindow: 1_048_576, maxOutput: 65_536, priceIn: 3, priceOut: 15, priceCached: 0.15, tier: 4, efforts: ["low", "medium", "high", "xhigh"],
+        caps: { streaming: true, tools: true, structured: true, imageInput: true, reasoning: true, audioIn: true, videoIn: true } }),
+      s("deepseek/deepseek-v4.1-flash", "DeepSeek V4.1 Flash", { contextWindow: 1_024_000, maxOutput: 384_000, priceIn: 0.3, priceOut: 1.2, priceCached: 0.006, tier: 2, efforts: E_EFF,
+        caps: { streaming: true, tools: true, structured: true, imageInput: true, reasoning: true }, note: "Dated release (0910); the alias deepseek-flash-latest moves to newer versions as they are listed." }),
+      s("openai/gpt-image-2", "GPT Image 2", { kind: "image", caps: {} }),
+    ],
+  },
+  {
+    id: "pirouter-anthropic", name: "pirouter (Anthropic)", baseUrl: "https://api.pirouter.ai", protocol: "anthropic-messages", auth: "x-api-key",
+    headers: { "anthropic-version": "2023-06-01" }, endpoints: { models: "/v1/models" }, docs: "https://app.pirouter.ai/sign-in?lang=en",
+    note: "Same key, host and catalog as the pirouter preset, on the native Anthropic Messages endpoint (POST /v1/messages). GPT text models also accept this protocol; other models answer 422 listing the endpoints they serve.",
+    seed: [...PIROUTER_CLAUDE],
   },
   { id: "openai-compat", name: "OpenAI-compatible (custom)", baseUrl: "", protocol: "openai-chat", auth: "bearer", seed: [] },
   { id: "anthropic-compat", name: "Anthropic-compatible (custom)", baseUrl: "", protocol: "anthropic-messages", auth: "x-api-key", headers: { "anthropic-version": "2023-06-01" }, endpoints: { models: "/v1/models" }, seed: [] },

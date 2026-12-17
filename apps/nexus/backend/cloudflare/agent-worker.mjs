@@ -238,9 +238,10 @@ async function processRun(runId) {
   const providerKeys = {
     miarouter: config.miarouterApiKey || '',
     coarena: config.coarenaApiKey || '',
+    pirouter: config.pirouterApiKey || '',
   };
   
-  if (!providerKeys.miarouter && !providerKeys.coarena) {
+  if (!providerKeys.miarouter && !providerKeys.coarena && !providerKeys.pirouter) {
     await updateRun(db, runId, 'failed', null, 'No provider API keys configured');
     await addEvent(db, runId, 'run_failed', 'No provider API keys configured');
     return;
@@ -372,6 +373,7 @@ async function callProvider(providerId, apiKey, model, messages, maxOutput) {
   const endpoints = {
     miarouter: 'https://miarouter.online/v1/chat/completions',
     coarena: 'https://coarena.ai/api/v1/chat/completions',
+    pirouter: 'https://api.pirouter.ai/v1/chat/completions',
   };
   
   const url = endpoints[providerId];

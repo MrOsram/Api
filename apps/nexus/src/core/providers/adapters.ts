@@ -531,16 +531,32 @@ export async function chat(req: ChatRequest): Promise<ChatResult> {
 }
 
 // ---------- models listing ----------
+/** Catalogs in OpenRouter's response shape (OpenRouter itself, pirouter) carry `name` and per-token `pricing`; others must not be read as if they did. */
+const openStyleCatalog = (conn: ProviderConn) => conn.presetId === "openrouter" || conn.presetId === "pirouter" || conn.presetId === "pirouter-anthropic";
 function mapModels(j: any, conn: ProviderConn): (Partial<ModelInfo> & { id: string })[] {
   const arr: any[] = Array.isArray(j) ? j : j.data ?? j.models ?? [];
   const num = (x: unknown) => (typeof x === "number" && x > 0 ? x : undefined);
+  const openStyle = openStyleCatalog(conn);
   return arr.filter((m) => m && (m.id || m.name)).map((m) => {
     const id = String(m.id ?? m.name).replace(/^models\//, "");
     const per = (p: unknown) => { const n = Number(p); return Number.isFinite(n) && n > 0 ? n * 1_000_000 : undefined; };
-    const out: Partial<ModelInfo> & { id: string } = { id, name: m.display_name ?? m.displayName ?? m.name_display ?? (conn.presetId === "openrouter" ? m.name : undefined) ?? id, caps: {} };
+    const out: Partial<ModelInfo> & { id: string } = { id, name: m.display_name ?? m.displayName ?? m.name_display ?? (openStyle ? m.name : undefined) ?? id, caps: {} };
     out.contextWindow = num(m.context_length) ?? num(m.context_window) ?? num(m.inputTokenLimit) ?? num(m.max_context_length);
     out.maxOutput = num(m.top_provider?.max_completion_tokens) ?? num(m.max_output_tokens) ?? num(m.outputTokenLimit);
-    if (m.pricing && conn.presetId === "openrouter") { out.priceIn = per(m.pricing.prompt); out.priceOut = per(m.pricing.completion); out.priceCached = per(m.pricing.input_cache_read); }
+    if (m.pricing && openStyle) {
+      // Free-tier models (…-free, …:free) list the paid model's rates but bill at $0.
+      if (/(^|[:/-])free$/.test(id)) { out.priceIn = 0; out.priceOut = 0; }
+      else { out.priceIn = per(m.pricing.prompt); out.priceOut = per(m.pricing.completion); out.priceCached = per(m.pricing.input_cache_read); }
+    }
+    // pirouter reports the exact effort set per model (`reasoning.supported_efforts`);
+    // keep only levels this workspace can send, in ascending order.
+    if (conn.presetId === "pirouter" || conn.presetId === "pirouter-anthropic") {
+      const valid = new Set<string>(["none", "low", "medium", "high", "xhigh", "max"]);
+      const supported: unknown[] = Array.isArray(m.reasoning?.supported_efforts) ? m.reasoning.supported_efforts : [];
+      const efforts = supported.filter((x): x is Effort => typeof x === "string" && valid.has(x))
+        .sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
+      if (efforts.length) out.efforts = efforts;
+    }
     if (m.architecture?.input_modalities) {
       const im: string[] = m.architecture.input_modalities, om: string[] = m.architecture.output_modalities ?? [];
       out.caps = { imageInput: im.includes("image"), audioIn: im.includes("audio"), videoIn: im.includes("video"), files: im.includes("file"), imageGen: om.includes("image") || undefined };

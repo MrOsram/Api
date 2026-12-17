@@ -4,7 +4,7 @@ A standalone Node.js 20+ backend provides individual accounts, tenant-isolated w
 
 The production product is a full-stack deployment. After sign-in, the account panel synchronizes workspace collections and settings, restores the cloud copy or asks which copy to use when local data differs. Version checks prevent silent cross-device overwrites. Provider keys can be explicitly uploaded/imported through the encrypted account vault.
 
-The API complements the React frontend; this is **not** a server-side copy of the full Aroman runtime: browser tools, local files, and UI multi-step orchestration still run in the browser. The `provider` aliases `miarouter`, `coarena`, and `coarena-anthropic` preconfigure their endpoints for background jobs; other providers can use the supported protocols directly.
+The API complements the React frontend; this is **not** a server-side copy of the full Aroman runtime: browser tools, local files, and UI multi-step orchestration still run in the browser. The `provider` aliases `miarouter`, `coarena`, `coarena-anthropic`, `pirouter` and `pirouter-anthropic` preconfigure their endpoints for background jobs; other providers can use the supported protocols directly.
 
 ## Deploy
 
@@ -98,7 +98,7 @@ Provider keys are never auto-created, guessed, or shared: a user must manually s
 
 ### Background jobs
 
-- `POST /v1/jobs` — JSON `{ "apiUrl":"https://provider.example/v1/chat/completions", "apiKey":"...", "model":"...", "protocol":"openai-chat", "messages":[{"role":"user","content":"..."}] }`; returns `202 {id,status}`. `protocol` may be `openai-chat` (default), `openai-responses`, or `anthropic-messages`; `apiUrl` must be that protocol's full request endpoint unless using `provider: "miarouter"`, `"coarena"`, or `"coarena-anthropic"`, which supply the endpoint and protocol automatically. Optional `maxOutput` and provider-specific `headers` are also accepted. Personal users can only read, cancel, or list their own jobs; the trusted operator token has administrative access.
+- `POST /v1/jobs` — JSON `{ "apiUrl":"https://provider.example/v1/chat/completions", "apiKey":"...", "model":"...", "protocol":"openai-chat", "messages":[{"role":"user","content":"..."}] }`; returns `202 {id,status}`. `protocol` may be `openai-chat` (default), `openai-responses`, or `anthropic-messages`; `apiUrl` must be that protocol's full request endpoint unless using `provider: "miarouter"`, `"coarena"`, `"coarena-anthropic"`, `"pirouter"` or `"pirouter-anthropic"`, which supply the endpoint and protocol automatically. Optional `maxOutput` and provider-specific `headers` are also accepted. Personal users can only read, cancel, or list their own jobs; the trusted operator token has administrative access.
 - `GET /v1/jobs/:id` — status, timestamps, attempts, result or sanitized failure.
 - `DELETE /v1/jobs/:id` — cancels queued work (running requests return `409`); calling it for a terminal job explicitly erases that job and its encrypted prompt/result for this owner.
 - `GET /v1/jobs` — most recent 100 jobs owned by this account.

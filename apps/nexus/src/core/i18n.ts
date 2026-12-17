@@ -1013,7 +1013,7 @@ const fa: Record<string, string> = {
   "A static web app cannot drive Chromium. Reading uses": "یک اپ وبِ استاتیک نمی‌تواند Chromium را اجرا کند. خواندن از",
   "Acknowledge & enable": "تأیید و فعال‌سازی",
   "Actual (provider-reported)": "واقعی (اعلام‌شده توسط سرویس‌دهنده)",
-  "Add OpenAI, Anthropic, Gemini, DeepSeek, Mistral, xAI, Qwen, OpenRouter, MiaRouter, Coarena or any compatible endpoint.": "OpenAI، Anthropic، Gemini، DeepSeek، Mistral، xAI، Qwen، OpenRouter، MiaRouter، Coarena یا هر نقطه‌ی پایانی سازگار را اضافه کنید.",
+  "Add OpenAI, Anthropic, Gemini, DeepSeek, Mistral, xAI, Qwen, OpenRouter, MiaRouter, Coarena, pirouter or any compatible endpoint.": "OpenAI، Anthropic، Gemini، DeepSeek، Mistral، xAI، Qwen، OpenRouter، MiaRouter، Coarena، pirouter یا هر نقطه‌ی پایانی سازگار را اضافه کنید.",
   "Add agents from the left list, then drag from a node's right port to another node to connect them.": "از فهرست سمت راست ایجنت اضافه کنید، سپس از درگاه سمت چپ هر گره به گرهٔ دیگر بکشید تا به هم متصل شوند.",
   "Agent graph canvas. Drag nodes, connect ports, Delete removes selection.": "بوم گراف ایجنت. گره‌ها را جابه‌جا کنید، درگاه‌ها را وصل کنید، کلید Delete انتخاب را حذف می‌کند.",
   "Attach a repository to let agents search, read and review code with local, incremental indexing.": "یک مخزن متصل کنید تا ایجنت‌ها با نمایه‌سازی محلی و افزایشی، کد را جستجو، مطالعه و بازبینی کنند.",
@@ -1351,8 +1351,8 @@ const fa: Record<string, string> = {
   "Local-first multi-agent workspace": "فضای کاری چند‌ایجنتِ محلی‌محور",
   "Bring your own API keys; nothing leaves your browser except calls to the providers you choose.":
     "کلیدهای API خودتان را بیاورید؛ هیچ‌چیز از مرورگر شما خارج نمی‌شود جز فراخوانی ارائه‌دهنده‌هایی که خودتان انتخاب می‌کنید.",
-  "OpenAI, Anthropic, Gemini, DeepSeek, Mistral, xAI, Qwen, OpenRouter, MiaRouter, Coarena, local models, or any custom endpoint.":
-    "OpenAI، Anthropic، Gemini، DeepSeek، Mistral، xAI، Qwen، OpenRouter، MiaRouter، Coarena، مدل‌های محلی یا هر نقطه‌پایان سفارشی.",
+  "OpenAI, Anthropic, Gemini, DeepSeek, Mistral, xAI, Qwen, OpenRouter, MiaRouter, Coarena, pirouter, local models, or any custom endpoint.":
+    "OpenAI، Anthropic، Gemini، DeepSeek، Mistral، xAI، Qwen، OpenRouter، MiaRouter، Coarena، pirouter، مدل‌های محلی یا هر نقطه‌پایان سفارشی.",
   "Verification": "راستی‌آزمایی",
   "issue(s)": "مورد",
   "pass": "قبول",
